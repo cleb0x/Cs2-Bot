@@ -68,11 +68,11 @@ await test('gait: a teammate\'s sighting, own contact and time pressure lower th
   const body = w.bodies.get(p.pid);
   const e = [...w.memory.T.enemies.values()].find((q) => !q.dead);
   Object.assign(e, { x: p.x + 700, y: p.y, t: w.t, source: 'heard', seen_by: [] });
-  w._gaitTC = { T: { tick: w.tick, last: -1e9 }, CT: { tick: -1, last: -1e9 } };
+  w.memory.T.lastSeenT = -Infinity;
   w.sees.set(p.pid, new Set()); body.hurtBy = null;          // no own contact in the first two cases
   const calm = G.stealth(w, p, body).s;
   // a teammate sees an enemy somewhere else: the team contact age resets for everybody
-  w._gaitTC = { T: { tick: w.tick, last: w.t }, CT: { tick: -1, last: -1e9 } };
+  w.memory.T.lastSeenT = w.t;
   const team = G.stealth(w, p, body).s;
   body.hurtBy = { pid: e.pid, t: w.t };
   const hurt = G.stealth(w, p, body).s;
@@ -81,10 +81,33 @@ await test('gait: a teammate\'s sighting, own contact and time pressure lower th
   Object.assign(e, { x: p.x + 2900, y: p.y });
   for (const q of w.memory.T.enemies.values()) if (q !== e) q.dead = true;
   body.hurtBy = null;
-  w._gaitTC = { T: { tick: w.tick, last: -1e9 }, CT: { tick: -1, last: -1e9 } };
+  w.memory.T.lastSeenT = -Infinity;
   const far = G.stealth(w, p, body).s;
   assert.ok(far < calm - 1, `far ${far.toFixed(2)} vs near ${calm.toFixed(2)}`);
   console.log(`     stealth drive (logit): enemy heard 700 u away ${calm.toFixed(2)}; + teammate contact ${team.toFixed(2)}; + own hit ${hurt.toFixed(2)}; enemy 2900 u away ${far.toFixed(2)}`);
+});
+
+await test('gait: the team contact age is the team memory\'s, whoever is moving (a sighting while nobody calls the gait counts)', async () => {
+  // the walk choice is off, so no body evaluates the stealth drive during the run: the team memory alone records
+  // the time of the last sighting, and the age read later is exact
+  const sim = await createSim({ ctx });
+  sim.loadScenario(await scenario('full_round_rifles'), { seed: 3 });
+  const w = sim.world;
+  G.on.walk = false;
+  try {
+    const seesNow = (team) => [...w.memory[team].enemies.values()].some((e) => !e.dead && e.seen_by.length);
+    // ground truth: the last tick at which any T saw a CT (read from the memory every tick by the test); the gait's age
+    // is read only afterwards, so nothing refreshes it in between
+    let first = null, last = null;
+    while (w.t < 90 && sim.step(1)) {
+      if (seesNow('T')) { last = w.t; if (first == null) first = w.t; }
+      if (last != null && w.t - last > 1.5) break;
+    }
+    assert.ok(first != null && last != null, 'a T sees a CT within 90 s');
+    const want = Math.min(M.gait.team_contact_cap_s, w.t - last);
+    assert.ok(want > 1 && Math.abs(G.teamContact(w, 'T') - want) < 1e-9, `age ${G.teamContact(w, 'T')} vs ${want.toFixed(3)} s since the last sighting`);
+    console.log(`     T sightings from ${first.toFixed(2)} s to ${last.toFixed(2)} s with the walk choice off; age read ${want.toFixed(2)} s later is exact`);
+  } finally { G.on.walk = true; }
 });
 
 await test('gait: corners are pushed off the wall by the measured clearance, the path stays walkable', async () => {

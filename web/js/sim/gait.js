@@ -93,15 +93,11 @@ export function makeGait(M) {
   }
   const K_NEAR = 16;
 
-  // team contact age (s since any teammate saw an enemy), cached per tick and team
+  // team contact age (s since any teammate saw an enemy): the team memory records the time of its last sighting at
+  // every update (TeamMemory.lastSeenT), whoever is moving
   const teamContact = (world, team) => {
-    const tc = world._gaitTC || (world._gaitTC = { T: { tick: -1, last: -1e9 }, CT: { tick: -1, last: -1e9 } });
-    const c = tc[team];
-    if (c.tick !== world.tick) {
-      c.tick = world.tick;
-      for (const e of world.memory[team].enemies.values()) if (!e.dead && e.seen_by && e.seen_by.length) { c.last = world.t; break; }
-    }
-    return Math.min(g.team_contact_cap_s ?? 20, world.t - c.last);
+    const last = world.memory[team].lastSeenT;
+    return Math.min(g.team_contact_cap_s ?? 20, world.t - (last ?? -Infinity));
   };
 
   // stealth drive s = w . x (GAIT_FEATURES of build_movement.py, same order)
@@ -460,6 +456,6 @@ export function makeGait(M) {
   }
 
   // G.on: switches for ablation runs (all on by default)
-  const G = { v, R, W, on: { walk: true, crouch: true, shuffle: true, stops: true, corners: true, peek: true, afterKill: true }, stealth, drive, shapePath, peekPlan, afterKill, anchor, goalFor, duckWait, audible: (world, p) => audibleDistance(world, p, v) };
+  const G = { v, R, W, on: { walk: true, crouch: true, shuffle: true, stops: true, corners: true, peek: true, afterKill: true }, stealth, teamContact, drive, shapePath, peekPlan, afterKill, anchor, goalFor, duckWait, audible: (world, p) => audibleDistance(world, p, v) };
   return G;
 }
