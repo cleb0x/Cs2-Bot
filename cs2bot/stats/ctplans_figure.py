@@ -6,7 +6,7 @@
 --before / --after: globs of tools/simulate.mjs summaries (full_round_rifles, the same seeds), pooled.
 Row 1: CT positions 20-45 s (pro heatmap, bots before, bots after) and the Pearson correlation of the bots' CT
 position heatmaps with the pros' by phase. Row 2: calibration of the fitted rotation and leave hazards on val / test
-(ctplans.json), rotation timing quantiles (pro: ctplans.json validation, bots: summary.ct_plans), grenades per round by
+(ctplans.json), rotation timing quantiles (pro full-buy rounds: ctplans.json validation, bots: summary.ct_plans), grenades per round by
 side and kind (pro full buy: the runner's utility.json reference, bots before / after).
 """
 from __future__ import annotations
@@ -97,7 +97,7 @@ def main(argv=None):
     # rotation timing
     ax = fig.add_subplot(gs[1, 1])
     qs = ["p10", "p25", "p50", "p75", "p90"]
-    V = D["validation"]["all"]
+    V = D["validation"]["full_buy"]                            # rounds where both teams bought fully (full_round_rifles)
     ca = [json.load(open(f))["ct_plans"] for f in fa]
     for row, key, lab in ((1, "rotation_start_s", "start (s into the round)"), (0, "rotation_after_first_info_s", "after first info on that side (s)")):
         pv = [V[key][q] for q in qs]
@@ -106,7 +106,7 @@ def main(argv=None):
         ax.plot(av, [row - 0.12] * 5, "o-", color=AFTER, ms=5)
         ax.text(1, row + 0.3, lab, fontsize=8)
     rp = float(np.mean([c["rotations_per_round"] for c in ca]))
-    ax.plot([], [], "o-", color=PRO, label=f"pros: {V['rotations_per_round']:.2f} per round")
+    ax.plot([], [], "o-", color=PRO, label=f"pros (full buy): {V['rotations_per_round']:.2f} per round")
     ax.plot([], [], "o-", color=AFTER, label=f"bots after: {rp:.2f} per round")
     ax.set_yticks([]); ax.set_ylim(-0.5, 1.7); ax.set_xlabel("p10 / p25 / p50 / p75 / p90 (s)")
     ax.set_title("CT rotations (same definition for pros and bots)", fontsize=9); ax.legend(fontsize=8, loc="upper right")
