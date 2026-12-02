@@ -265,11 +265,11 @@ export class Body {
       if (tg && tg.alive) this.lost = { pid: this.target, x: tg.x, y: tg.y, z: tg.z, t: w.t };
       else this.lost = null;
       this._releaseTail('lost');
-      this.target = null; this.pull = null; this.shotPlan = null;
+      this.target = null; this.pull = null; this.shotPlan = null; this._endStrafe();
     }
     if (this.target != null) {
       const tg = w.byPid.get(this.target);
-      if (!tg || !tg.alive) { this._releaseTail('kill'); this.target = null; this.pull = null; this.shotPlan = null; this.lost = null; }
+      if (!tg || !tg.alive) { this._releaseTail('kill'); this.target = null; this.pull = null; this.shotPlan = null; this.lost = null; this._endStrafe(); }
     }
     if (this.target == null && vis.size) {
       let best = null, bs = Infinity;
@@ -284,7 +284,7 @@ export class Body {
         if (s < bs) { bs = s; best = e; }
       }
       if (best != null) {
-        this.target = best; this.lost = null;
+        this.target = best; this.lost = null; this._endStrafe();
         const tg = w.byPid.get(best);
         // the aim controller plans the primary flick from the crosshair's offset to the aim point (aim.js), on the
         // exposed part of the target
@@ -624,7 +624,7 @@ export class Body {
     const w = this.w, p = this.p;
     if (this.cmd.action || this.cmd.urgent || p.planting || p.defusing) return false;
     if (this.strafe && w.t < this.strafe.until) return true;
-    if (this.strafe) { this.strafe = null; this.strafeEnd = w.t; }
+    this._endStrafe();
     const r = this.react.get(this.target), wpn = w.weapon(p);
     if (!r || !r.pulls || !wpn || this.shotPlan || this.tail) return false;
     const rate = this.am.strafeRate ? this.am.strafeRate(wpn.category) : 0;
@@ -637,6 +637,10 @@ export class Body {
   }
 
   _strafe() { return this.strafe ? [this.strafe.dx, this.strafe.dy] : null; }
+
+  // a strafe ends when its key-hold time is over (at that time) or when a pull, a decided shot or a target change
+  // takes over (now); the end time sets the A-D-A-D alternation of the next strafe
+  _endStrafe() { if (this.strafe) { this.strafeEnd = Math.min(this.w.t, this.strafe.until); this.strafe = null; } }
 
   // peek primitive: out to the spot (wide: run past the edge; jiggle: touch it and come back), hold, back
   _peek() {
@@ -700,7 +704,7 @@ export class Body {
     if (this.shotPlan) {
       // decided while moving: the stop input went in, the shot follows after the measured stop-to-shot time
       if (w.t >= this.shotPlan.at && w.t + 1e-9 >= p.next_fire && !this._mateInLine(dist)) {
-        this.shotPlan = null;
+        this.shotPlan = null; this._endStrafe();
         this.pull = { fired: 0, t0: w.t, cont: true, moving: false };
         r.pulls = (r.pulls || 0) + 1;
         this._bullet(cat, hd, this._subtickView(this.rng()));
@@ -724,9 +728,10 @@ export class Body {
     // shoots without stopping (the measured share that still pushes the keys at the shot)
     if (w.speed(p) > 0.34 * w.maxSpeed(p) && this.am.stopPlan) {
       const sp = this.am.stopPlan(cat, this.rng);
+      this._endStrafe();
       if (sp.stop && sp.delay > 0.5 * DT) { this.shotPlan = { at: w.t + sp.delay }; return; }
       this.pull = { fired: 0, t0: w.t, cont: true, moving: !sp.stop };
-    } else this.pull = { fired: 0, t0: w.t, cont: true, moving: false };
+    } else { this._endStrafe(); this.pull = { fired: 0, t0: w.t, cont: true, moving: false }; }
     r.pulls = (r.pulls || 0) + 1;
     this._bullet(cat, hd, this._subtickView(this.am.pullMoment(hz.s, this.rng)));
   }
