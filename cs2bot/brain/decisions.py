@@ -28,6 +28,7 @@ from pathlib import Path
 import numpy as np
 
 from cs2bot import paths
+from cs2bot.attribution import ATTRIBUTION
 
 from . import constants as C
 from . import kcache
@@ -738,6 +739,13 @@ def evaluate_run(tr=None, va=None, te=None):
         for k, pr in P.items():
             ok = np.isfinite(pr).all(1)
             ev[split][k] = metrics(pr[ok], y[ok])
+        # a learned brain that covers only part of the decisions: every model on that same subset (like for like)
+        for tag in ("smoke_v1", "smoke_v2"):
+            k = f"brain_{tag}"
+            if k in P and not np.isfinite(P[k]).all():
+                ok = np.isfinite(P[k]).all(1)
+                ev[split][f"subset_{tag}"] = {kk: {q: v for q, v in metrics(pr[ok], y[ok]).items() if q in ("n", "accuracy", "log_loss", "macro_f1", "ece")}
+                                              for kk, pr in P.items()}
         cm = {}
         for cname, mask in combos(d).items():
             row = dict(n=int(mask.sum()), pros={k: round(float(v), 4) for k, v in zip(C.INTENTS, np.eye(NI)[y[mask]].mean(0))} if mask.any() else None)
@@ -750,11 +758,35 @@ def evaluate_run(tr=None, va=None, te=None):
         np.save(RUN / f"probs_{split}.npy", P["mlp"].astype(np.float32))
     res["eval"] = ev
     res["prior"] = {k: round(float(v), 4) for k, v in zip(C.INTENTS, prior)}
+    res["whatif"] = whatif(models["mlp"], va, te)
     (RUN / "results.json").write_text(json.dumps(res, indent=1))
     for split in ("val", "test"):
         for k, v in ev[split].items():
             if isinstance(v, dict) and "accuracy" in v:
                 print(f"{split:5s} {k:22s} acc {v['accuracy']:.4f} logloss {v['log_loss']:.4f} f1 {v['macro_f1']:.3f} ece {v['ece']:.4f} n {v['n']}")
+
+
+def whatif(model_ms, va, te) -> dict:
+    """Counterfactual of the fitted model on the val + test decisions with own HP <= 20, a known enemy with known HP
+    <= 50 and at least one teammate alive: the mean predicted distribution with the nearest teammate set 300 u away
+    vs nobody within 1000 u (every other input unchanged)."""
+    m, mean, std = model_ms
+    n = {k: i for i, k in enumerate(NAMES)}
+    X = np.concatenate([va["X"], te["X"]])
+    sel = ((X[:, n["hp"]] * 100 <= 20) & ((X[:, n["e1_seen"]] + X[:, n["e1_heard"]]) > 0) & (X[:, n["e1_hp"]] * 100 <= 50)
+           & (X[:, n["mates_alive"]] > 0))
+    Xs = X[sel].copy()
+    close, alone = Xs.copy(), Xs.copy()
+    close[:, n["near_mate_dist"]] = 300.0 / 3000.0
+    close[:, n["mates_500"]] = np.maximum(close[:, n["mates_500"]], 0.25)
+    close[:, n["mates_1000"]] = np.maximum(close[:, n["mates_1000"]], 0.25)
+    alone[:, n["near_mate_dist"]] = np.maximum(alone[:, n["near_mate_dist"]], 1500.0 / 3000.0)
+    alone[:, n["mates_500"]] = 0.0
+    alone[:, n["mates_1000"]] = 0.0
+    out = dict(n=int(sel.sum()))
+    for k, Z in (("mate_300u", close), ("alone", alone)):
+        out[k] = {kk: round(float(v), 4) for kk, v in zip(C.INTENTS, predict(m, Z, mean, std).mean(0))}
+    return out
 
 
 def _contact_share(split):
@@ -806,6 +838,7 @@ def cmd_export(args):
                call_delay_s=C.CALL_DELAY_S, norm=dict(mean=[float(x) for x in ck["mean"]], std=[float(x) for x in ck["std"]]),
                layers=layers, params=res["params"]["mlp"], trained_on=res["n"], metrics=slim,
                source="cs2bot/brain/decisions.py (fit on the train split, early stopping on val; docs/SIM.md)")
+    doc.update(ATTRIBUTION)
     EXPORT.parent.mkdir(parents=True, exist_ok=True)
     txt = json.dumps(doc, separators=(",", ":"))
     EXPORT.write_text(txt)
@@ -840,8 +873,8 @@ def cmd_figure(args):
     COL = {"pros": "#257de0", "mlp": "#f47230", "logistic": "#00b894", "hand_set_rules": "#f2a600",
            "brain_smoke_v1": "#ee7fac", "brain_smoke_v2": "#6a4ce2", "prior": "#9c9c9c"}
     LAB = {"pros": "Pros (observed)", "mlp": "Measured model (MLP, interactions)", "logistic": "Main effects only (logistic)",
-           "hand_set_rules": "Former hand-set weights", "brain_smoke_v1": "Learned brain, smoke v1 (shipped)",
-           "brain_smoke_v2": "Learned brain, smoke v2 (retrained)", "prior": "Constant prior"}
+           "hand_set_rules": "Former hand-set weights", "brain_smoke_v1": "Learned brain, smoke v1 (main; its rows only)",
+           "brain_smoke_v2": "Learned brain, smoke v2 (this branch)", "prior": "Constant prior"}
     plt.rcParams.update({"font.size": 9, "axes.edgecolor": INK2, "axes.labelcolor": INK, "xtick.color": INK2,
                          "ytick.color": INK2, "text.color": INK, "axes.spines.top": False, "axes.spines.right": False})
     fig = plt.figure(figsize=(15, 10.5), dpi=110)
@@ -856,7 +889,9 @@ def cmd_figure(args):
                       alpha=1.0 if split == "test" else 0.55)
         for x_, v in zip(xs + o, vals):
             ax.text(x_, v + 0.02, f"{v:.2f}", ha="center", va="bottom", fontsize=7.5, color=INK2)
-    ax.set_xticks(xs, [LAB[k].replace(" (", "\n(") for k in keys], fontsize=7.5)
+    SHORT = {"prior": "Constant\nprior", "hand_set_rules": "Former\nhand-set\nweights", "brain_smoke_v1": "Learned brain\nsmoke v1 (main)\n*its rows only",
+             "brain_smoke_v2": "Learned brain\nsmoke v2\n(this branch)", "logistic": "Main effects\nonly\n(logistic)", "mlp": "Measured\nmodel (MLP,\ninteractions)"}
+    ax.set_xticks(xs, [SHORT[k] for k in keys], fontsize=7.5)
     ax.set_ylabel("log-loss (lower is better)")
     ax.set_title("(a) Held-out log-loss of the pro's next intent in contact (light: val, dark: test)", loc="left", fontsize=10)
     ax.yaxis.grid(True, color=GRID)
@@ -889,7 +924,7 @@ def cmd_figure(args):
     ax.set_axisbelow(True)
     # ---- (c) combinations (val + test pooled, weighted by n)
     combs = list(ev["test"]["combinations"].keys())
-    show = ["hold", "peek", "push", "fall_back", "rotate"]
+    show = ["peek", "push", "fall_back", "rotate"]          # hold is the rest (printed in the panel)
     series = [k for k in ("pros", "mlp", "logistic", "hand_set_rules") if k == "pros" or k in ev["test"]]
     for ci, cname in enumerate(combs):
         ax = fig.add_subplot(gs[1 + ci // 3, ci % 3 if ci // 3 == 0 else ci % 3])
@@ -905,30 +940,51 @@ def cmd_figure(args):
             ax.bar(np.arange(len(show)) + (si - (len(series) - 1) / 2) * width, vals, width=width * 0.92,
                    color=COL[k], label=LAB[k] if ci == 0 else None, edgecolor="white", linewidth=1)
         ax.set_xticks(np.arange(len(show)), [s_.replace("_", " ") for s_ in show], fontsize=8)
-        ax.set_ylim(0, 1)
+        ax.set_ylim(0, 0.25)
         ax.yaxis.grid(True, color=GRID)
         ax.set_axisbelow(True)
-        ax.set_title(f"({chr(99 + ci)}) {cname}  (n {n:,})", loc="left", fontsize=9)
+        hold = {k: (sum(r["n"] * r[k]["hold"] for r in rows if r.get(k)) / max(1, sum(r["n"] for r in rows if r.get(k)))) for k in series}
+        ax.text(0.99, 0.97, "hold: " + " / ".join(f"{hold[k] * 100:.0f}%" for k in series), transform=ax.transAxes, ha="right",
+                va="top", fontsize=7.5, color=INK2)
+        p0, p1, p2 = [q.replace("enemy damaged (<=50)", "enemy HP <= 50").replace("mate <=500u", "teammate <= 500 u")
+                      .replace("HP<=20", "own HP <= 20").replace("HP>70", "own HP > 70") for q in cname.split(", ")]
+        ax.set_title(f"({chr(99 + ci)}) {p0} · {p1}\n{p2}  (n {n:,}, val + test)", loc="left", fontsize=8.5)
         if ci % 3 == 0:
             ax.set_ylabel("share of decisions")
     fig.legend(*fig.axes[2].get_legend_handles_labels(), loc="lower center", ncol=4, frameon=False, fontsize=9,
                bbox_to_anchor=(0.5, 0.005))
-    ax_extra = fig.add_subplot(gs[1:, 3])
+    # ---- (i) what-if: the same low-HP decisions against a damaged enemy, with a teammate close vs alone
+    ax = fig.add_subplot(gs[1, 3])
+    wi = res.get("whatif")
+    if wi:
+        xs = np.arange(len(show))
+        for si, (k, col, lab) in enumerate((("mate_300u", COL["mlp"], "teammate 300 u away"), ("alone", "#3a3a3a", "nobody within 1000 u"))):
+            ax.bar(xs + (si - 0.5) * 0.38, [wi[k][q] for q in show], width=0.36, color=col, edgecolor="white", label=lab)
+        ax.set_xticks(xs, [s_.replace("_", " ") for s_ in show], fontsize=8)
+        ax.set_ylim(0, 0.25)
+        ax.text(0.01, 0.97, f"hold: {wi['mate_300u']['hold'] * 100:.0f}% / {wi['alone']['hold'] * 100:.0f}%", transform=ax.transAxes,
+                ha="left", va="top", fontsize=7.5, color=INK2)
+        ax.yaxis.grid(True, color=GRID)
+        ax.set_axisbelow(True)
+        ax.legend(frameon=False, fontsize=7.5, loc="upper right", bbox_to_anchor=(1.0, 0.88))
+        ax.set_title(f"(i) What-if, measured model, HP <= 20 · enemy\nHP <= 50: only the teammate moves (n {wi['n']:,})", loc="left", fontsize=8.5)
+    ax_extra = fig.add_subplot(gs[2, 3])
     ax_extra.axis("off")
     txt = ["Inputs: everything the player knows at once",
            "(own state, every teammate, his view of the",
            "enemies = own perception + calls after",
-           f"{C.CALL_DELAY_S:.3f} s, known damage, scoreboard,",
+           f"{C.CALL_DELAY_S:.4g} s, known damage, scoreboard,",
            "clock, bomb, recent deaths / kills / hits,",
            "smokes, fires and flashes near him).",
-           "", "Target: the pro's labelled intent over the",
-           "next 2 s (docs/BRAIN.md rules), in contact.", "",
+           "Target: the pro's labelled intent over the",
+           "next 2 s (docs/BRAIN.md rules), in contact.",
            f"Fit on {res['n']['train']:,} train decisions (30 matches);",
-           f"val {res['n']['val']:,} / test {res['n']['test']:,} (5 + 5 matches).", "",
-           "Bars (c)-(h): the mean predicted",
-           "distribution over the decisions of that",
-           "combination vs the pros' actual choices."]
-    ax_extra.text(0.0, 0.98, "\n".join(txt), va="top", ha="left", fontsize=9, color=INK, family="DejaVu Sans")
+           f"val {res['n']['val']:,} / test {res['n']['test']:,} (5 + 5 matches).",
+           "(c)-(h): mean predicted distribution over",
+           "the decisions of that combination (val + test)",
+           "vs the pros' actual choices; hold = the rest",
+           "(pros / MLP / logistic / hand-set)."]
+    ax_extra.text(0.0, 1.0, "\n".join(txt), va="top", ha="left", fontsize=8.5, color=INK, family="DejaVu Sans")
     fig.suptitle("Measured decisions: what pros chose in the same combination of circumstances", fontsize=13, x=0.01, ha="left")
     out = Path(args.out)
     out.parent.mkdir(parents=True, exist_ok=True)
