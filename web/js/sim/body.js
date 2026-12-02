@@ -213,7 +213,7 @@ export class Body {
     if (this.lost && w.t - this.lost.t < 1.0) return { ang: angTo(this.lost.x, this.lost.y, this.lost.z + 56), engage: false };
     // turn toward a hit from an unseen attacker if the team knows where the shot came from (shot sound)
     if (this.hurtBy && w.t - this.hurtBy.t < 1.2 && this.hurtBy.pid != null) {
-      const e = w.memory[p.team].enemies.get(this.hurtBy.pid);
+      const e = w.memory[p.team].view(p.pid).get(this.hurtBy.pid);   // [team-decisions] his own knowledge
       if (e && w.t - e.t < 1.5) return { ang: angTo(e.x, e.y, e.z + 56), engage: false };
     }
     const lk = this.cmd.look;

@@ -76,6 +76,7 @@ export class World {
     this._initSmokes(scenario);
     this.nades = new Grenades(this);
     this.memory = { T: new TeamMemory('T'), CT: new TeamMemory('CT') };
+    this._hurtIdx = 0;
     this._seedKnowledge(scenario);
   }
 
@@ -198,7 +199,9 @@ export class World {
     if (team === 'T' || b.state === 'planted' || b.state === 'defused' || b.state === 'exploded') return b;
     return { state: 'none', x: null, y: null, z: null, site: null, planted_t: null };
   }
-  knownEnemyHp(team, pid) { return Math.max(1, 100 - (this.knownDamage[team].get(pid) || 0)); }
+  // [team-decisions] what the team knows of an enemy's HP: 100 minus the damage it dealt that has been called
+  // (pass viewer = an own pid to add the damage he dealt himself and has not called yet)
+  knownEnemyHp(team, pid, viewer = null) { return this.memory[team].knownHp(pid, viewer); }
 
   // ------------------------------------------------------------------ the tick
   step() {
@@ -298,8 +301,15 @@ export class World {
         }
       }
     }
-    this.memory.T.update(this, this.seenPairs, sounds);
-    this.memory.CT.update(this, this.seenPairs, sounds);
+    // [team-decisions] damage dealt since the last update: the shooter knows it at once, his team after the call
+    // delay (knowledge.js TeamMemory, docs/BRAIN.md)
+    const hurts = [];
+    for (; this._hurtIdx < this.events.length; this._hurtIdx++) {
+      const ev = this.events[this._hurtIdx];
+      if (ev.type === 'hurt' && ev.attacker != null) hurts.push({ attacker: ev.attacker, victim: ev.pid, dmg: ev.dmg });
+    }
+    this.memory.T.update(this, this.seenPairs, sounds, hurts);
+    this.memory.CT.update(this, this.seenPairs, sounds, hurts);
   }
 
   _move(p) {
