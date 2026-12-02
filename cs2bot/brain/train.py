@@ -8,7 +8,8 @@ Config keys (defaults in DEFAULT, the smoke preset in SMOKE): data_dir, train_sp
 train_matches / val_matches (optional id lists), max_train_samples / max_val_samples, model {d, layers,
 heads, mlp_ratio, dropout}, batch_size, lr, weight_decay, warmup_steps, epochs, max_minutes, grad_clip,
 eval_every (steps), patience (evals without val improvement), loss_weights {intent, move, look, survive,
-win, grid}, intent_weight_power (class weight = freq^-power), seed, amp (CUDA only), out.
+win, grid}, intent_weight_power (class weight = freq^-power), seed, amp (CUDA only), amp_dtype (auto | bf16 | fp16;
+auto = bf16 on compute capability >= 8, else fp16 with GradScaler), out.
 
 Writes <out>/config.json, log.jsonl (one JSON line per log/eval), checkpoint_best.pt (lowest val loss),
 checkpoint_last.pt, norm.npz and summary.json. Logs are plain text/JSON (no TensorBoard).
@@ -139,6 +140,20 @@ def merge(base: dict, over: dict) -> dict:
     return out
 
 
+def choose_amp_dtype(pref, device):
+    """AMP dtype: 'bf16' / 'fp16' force one; 'auto' uses bf16 only on GPUs with native bf16 (compute capability
+    >= 8.0) and fp16 with GradScaler below that (Pascal/Volta/Turing, where bf16 would only be emulated)."""
+    if pref == "bf16":
+        return torch.bfloat16
+    if pref == "fp16":
+        return torch.float16
+    if pref != "auto":
+        raise ValueError(f"amp_dtype must be auto|bf16|fp16, got {pref!r}")
+    if device.type == "cuda" and torch.cuda.get_device_capability(device)[0] >= 8:
+        return torch.bfloat16
+    return torch.float16
+
+
 def train(cfg: dict, device_name: str | None = None) -> dict:
     seed_all(cfg["seed"])
     device = pick_device(device_name)
@@ -191,7 +206,7 @@ def train(cfg: dict, device_name: str | None = None) -> dict:
         return cfg["lr"] * (0.05 + 0.95 * 0.5 * (1 + math.cos(math.pi * q)))
 
     use_amp = bool(cfg.get("amp")) and device.type == "cuda"
-    amp_dtype = torch.bfloat16 if (use_amp and torch.cuda.is_bf16_supported()) else torch.float16
+    amp_dtype = choose_amp_dtype(cfg.get("amp_dtype", "auto"), device) if use_amp else torch.float16
     scaler = torch.amp.GradScaler("cuda", enabled=use_amp and amp_dtype == torch.float16)
     amp_ctx = (lambda: torch.autocast("cuda", dtype=amp_dtype)) if use_amp else None
     w = cfg["loss_weights"]
@@ -209,6 +224,26 @@ def train(cfg: dict, device_name: str | None = None) -> dict:
     v0 = evaluate_loss(model, va, device, w, intent_w, amp_ctx=amp_ctx)
     log(dict(event="eval", step=0, epoch=0, val=v0))
     hist.append(dict(step=0, val=v0["total"]))
+    def eval_and_save(step, epoch):
+        """Evaluate, save checkpoint_last (and checkpoint_best on improvement). Returns True to stop early."""
+        nonlocal best, best_step, bad, last_eval_step
+        v = evaluate_loss(model, va, device, w, intent_w, amp_ctx=amp_ctx)
+        log(dict(event="eval", step=step, epoch=epoch, val=v))
+        hist.append(dict(step=step, val=v["total"]))
+        ck = dict(state_dict=model.state_dict(), model_cfg=model.cfg, cfg=cfg, step=step, epoch=epoch, val=v,
+                  intent_weights=iw.tolist(), feature_version=C.FEATURE_VERSION,
+                  train_matches=tr["match_ids"], val_matches=va["match_ids"])
+        torch.save(ck, out / "checkpoint_last.pt")
+        last_eval_step = step
+        if v["total"] < best - 1e-4:
+            best, best_step, bad = v["total"], step, 0
+            torch.save(ck, out / "checkpoint_best.pt")
+        else:
+            bad += 1
+        return bad >= cfg["patience"]
+
+    last_eval_step = 0
+    epoch = 0
     for epoch in range(cfg["epochs"]):
         perm = rng.permutation(n)
         for s in range(steps_per_epoch):
@@ -237,19 +272,7 @@ def train(cfg: dict, device_name: str | None = None) -> dict:
                          ms_per_batch=round(1000 * float(np.median(batch_times[-50:])), 1)))
             minutes = (time.time() - t_train) / 60
             if step % cfg["eval_every"] == 0 or (cfg.get("max_minutes") and minutes >= cfg["max_minutes"]):
-                v = evaluate_loss(model, va, device, w, intent_w, amp_ctx=amp_ctx)
-                log(dict(event="eval", step=step, epoch=epoch, val=v))
-                hist.append(dict(step=step, val=v["total"]))
-                ck = dict(state_dict=model.state_dict(), model_cfg=model.cfg, cfg=cfg, step=step, epoch=epoch, val=v,
-                          intent_weights=iw.tolist(), feature_version=C.FEATURE_VERSION,
-                          train_matches=tr["match_ids"], val_matches=va["match_ids"])
-                torch.save(ck, out / "checkpoint_last.pt")
-                if v["total"] < best - 1e-4:
-                    best, best_step, bad = v["total"], step, 0
-                    torch.save(ck, out / "checkpoint_best.pt")
-                else:
-                    bad += 1
-                if bad >= cfg["patience"]:
+                if eval_and_save(step, epoch):
                     stop_reason = "early_stopping"
                     break
                 if cfg.get("max_minutes") and minutes >= cfg["max_minutes"]:
@@ -258,6 +281,9 @@ def train(cfg: dict, device_name: str | None = None) -> dict:
         else:
             continue
         break
+    if step > 0 and last_eval_step != step:
+        # steps after the last periodic eval (epochs ran out): evaluate and save so checkpoint_last is the last model
+        eval_and_save(step, epoch)
     if not (out / "checkpoint_best.pt").exists():
         v = evaluate_loss(model, va, device, w, intent_w, amp_ctx=amp_ctx)
         ck = dict(state_dict=model.state_dict(), model_cfg=model.cfg, cfg=cfg, step=step, epoch=epoch, val=v,
