@@ -35,7 +35,7 @@ from . import constants as C
 from . import kcache
 from . import knowledge as K
 
-FEATURE_VERSION = "decide-features-v1"
+FEATURE_VERSION = "decide-features-v2"     # v2: the plan facts of the player's own team (planfacts.py)
 OUT_DIR = kcache.DECISIONS_DIR      # $CS2_DECISIONS_DIR, default $CS2_PROCESSED/decisions (samples, runs)
 FOURIER_F = (1.0, 2.0, 4.0, 8.0)
 WGROUPS = ("pistol", "smg", "rifle", "sniper", "other")
@@ -56,8 +56,15 @@ NAMES = (["side_T", "hp", "armor", "helmet"] + [f"w_{g}" for g in WGROUPS]
             "e1_cos", "e1_via_team", "e2_dist", "e2_age", "known_1000", "known_2000", "see_n", "en_hp_sum",
             "min_hp_near", "t", "left", "planted", "bomb_loose", "site_A", "site_B", "since_plant", "bomb_dist",
             "bomb_known", "defending", "e_near_bomb", "dist_A", "dist_B", "md_age", "md_dist", "kill_age", "hurt_age", "hurt_dmg3", "smokes_near",
-            "fires_near", "nades_near"])
+            "fires_near", "nades_near"]
+         # the plan facts of his own team (planfacts.py; tplan.js planFacts / ctplan.js rotationFacts in the simulator)
+         + ["plan_T_known", "plan_T_left", "plan_T_entered", "plan_T_to_entry", "plan_T_since_entry", "plan_T_dist",
+            "plan_T_on_target", "plan_CT_rot", "plan_CT_rot_since", "plan_CT_rot_dist"])
 NF = len(NAMES)
+# raw plan facts (planfacts.FIELDS) and their normalisation caps (s, u)
+PLAN_FIELDS = ("T_known", "T_left", "T_entered", "T_to_entry", "T_since_entry", "T_dist", "T_on_target",
+               "CT_rot", "CT_rot_since", "CT_rot_dist")
+PLAN_CAPS = dict(to_entry_s=30.0, since_entry_s=20.0, dist_u=3000.0, rot_s=25.0)
 
 
 def wgroup_table() -> dict:
@@ -186,11 +193,27 @@ def build(r: dict) -> tuple[np.ndarray, np.ndarray]:
              cap10(kill_age), cap10(hurt_age), np.minimum(f("hurt_dmg3"), 100.0) / 100.0,
              np.minimum(f("smokes_near"), 3.0) / 3.0, np.minimum(f("fires_near"), 2.0) / 2.0,
              np.minimum(f("nades_near"), 3.0) / 3.0]
+    # ---- the plan facts of his own team (raw seconds / units; T_to_entry = inf when the plan's entry is unknown)
+    pc = PLAN_CAPS
+    te = f("T_to_entry")
+    cols += [f("T_known"), f("T_left"), f("T_entered"),
+             np.where(np.isfinite(te), np.minimum(np.maximum(te, 0.0), pc["to_entry_s"]) / pc["to_entry_s"], 1.0),
+             np.clip(f("T_since_entry"), 0.0, pc["since_entry_s"]) / pc["since_entry_s"],
+             np.clip(f("T_dist"), 0.0, pc["dist_u"]) / pc["dist_u"], f("T_on_target"), f("CT_rot"),
+             np.clip(f("CT_rot_since"), 0.0, pc["rot_s"]) / pc["rot_s"], np.clip(f("CT_rot_dist"), 0.0, pc["dist_u"]) / pc["dist_u"]]
     X = np.stack([np.broadcast_to(c, (N,)) for c in cols], -1)
     assert X.shape[1] == NF, (X.shape, NF)
-    contact = ((seen_now.sum(1) > 0) | (has1 & (a1 <= CONTACT["age_s"]) & (d1 <= CONTACT["dist"]))
-               | (hurt_age <= CONTACT["hurt_s"])
-               | ((md_age <= CONTACT["mate_death_s"]) & (md_dist <= CONTACT["mate_death_dist"])))
+    G = CONTACT
+    if G is None:                       # no gate: the model decides every decision
+        contact = np.ones(N, bool)
+    else:
+        contact = has1 & (a1 <= G["age_s"]) & (d1 <= G["dist"])
+        if G.get("seen", True):
+            contact |= seen_now.sum(1) > 0
+        if G.get("hurt_s", 0) > 0:
+            contact |= hurt_age <= G["hurt_s"]
+        if G.get("mate_death_s", 0) > 0:
+            contact |= (md_age <= G["mate_death_s"]) & (md_dist <= G["mate_death_dist"])
     return X.astype(np.float32), contact
 
 
@@ -204,10 +227,16 @@ SELF_FIELDS = ("hp", "armor", "helmet", "has_bomb", "has_defuser", "vx", "vy", "
                "x", "y", "z", "yaw")
 
 
-def arrays_from_world(world: dict, snap: dict, side: str, pid: int, recent: dict) -> dict:
+def plan_defaults() -> dict:
+    """Raw plan facts of a player without a plan (CT not rotating, T after the plant or without a known target)."""
+    return {k: (np.inf if k == "T_to_entry" else 0.0) for k in PLAN_FIELDS}
+
+
+def arrays_from_world(world: dict, snap: dict, side: str, pid: int, recent: dict, plan: dict | None = None) -> dict:
     """N = 1 raw arrays for player `pid` of `side`: world = CONTRACTS world (own players only are read, plus
     `utility` {flash, smoke, he, molotov} of the player), snap = TeamMemory.snapshot() of his team, recent =
-    {md_age, md_dist, kill_age, hurt_age, hurt_dmg3, smokes_near, fires_near, nades_near} (None = never)."""
+    {md_age, md_dist, kill_age, hurt_age, hurt_dmg3, smokes_near, fires_near, nades_near} (None = never), plan = the
+    raw plan facts of his own team (PLAN_FIELDS; missing keys = plan_defaults(); T_to_entry None = unknown)."""
     me = next(p for p in world["players"] if p["pid"] == pid)
     mates = sorted([p for p in world["players"] if p["team"] == side and p["pid"] != pid], key=lambda p: p["pid"])[:4]
     view = K.snapshot_view(snap, pid)
@@ -249,11 +278,15 @@ def arrays_from_world(world: dict, snap: dict, side: str, pid: int, recent: dict
         r[k] = np.array([np.inf if v is None else float(v)])
     for k in ("hurt_dmg3", "smokes_near", "fires_near", "nades_near"):
         r[k] = np.array([float(recent.get(k) or 0.0)])
+    pd_ = plan_defaults()
+    for k in PLAN_FIELDS:
+        v = (plan or {}).get(k, pd_[k])
+        r[k] = np.array([np.inf if v is None else float(v)])
     return r
 
 
-def from_world(world, snap, side, pid, recent):
-    X, contact = build(arrays_from_world(world, snap, side, pid, recent))
+def from_world(world, snap, side, pid, recent, plan=None):
+    X, contact = build(arrays_from_world(world, snap, side, pid, recent, plan))
     return X[0], bool(contact[0])
 
 
@@ -270,8 +303,11 @@ def match_extras(mid: str) -> dict:
     return dict(inv=st, ev=ev)
 
 
-def round_samples(rd, kn: dict, lb: dict, extras: dict, stride: int = STRIDE, raw_out: list | None = None) -> dict:
-    """Samples of one recorded round, both sides: X [M, NF], contact [M], intent [M], plus keys."""
+def round_samples(rd, kn: dict, lb: dict, extras: dict, stride: int = STRIDE, raw_out: list | None = None,
+                  plan: dict | None = None) -> dict:
+    """Samples of one recorded round, both sides: X [M, NF], contact [M], intent [M], plus keys. plan = the round's
+    raw plan facts (planfacts.round_facts: [S, 10] per field on the 4 Hz grid of the decision samples, players in
+    the round's pid order); None = plan_defaults() for everyone."""
     import pandas as pd
     import polars as pl
     a = rd.a
@@ -402,6 +438,13 @@ def round_samples(rd, kn: dict, lb: dict, extras: dict, stride: int = STRIDE, ra
                 age = (di - t0) / C.TICK_RATE
                 na += ((age >= 0) & (age <= RECENT["nade_s"]) & (np.hypot(px - x, py - y) <= RECENT["nade_dist"])).astype(np.float64)
             r["nades_near"] = na
+            pd_ = plan_defaults()
+            for k in PLAN_FIELDS:
+                if plan is None:
+                    r[k] = np.full(D, pd_[k])
+                else:
+                    s4 = np.minimum(di // (C.TICK_RATE // 4), plan[k].shape[0] - 1)
+                    r[k] = plan[k][s4, plan["_j"][int(rd.pids[j])]].astype(np.float64)
             X, contact = build(r)
             if raw_out is not None:
                 raw_out.append((side, int(rd.pids[j]), rd.start_tick + di, sel, r))
@@ -418,15 +461,33 @@ def round_samples(rd, kn: dict, lb: dict, extras: dict, stride: int = STRIDE, ra
     return res
 
 
-def build_match(mid: str) -> dict:
+def match_plans(mid: str, split: str) -> dict:
+    """round_idx -> the round's raw plan facts (planfacts.round_facts on the 4 Hz extraction of
+    cs2bot/stats/ctplans_extract.py, built and cached on first use), with "_j" = pid -> column."""
+    from cs2bot.stats import ctplans_extract as E
+    from . import planfacts as PF
+    N = E.nav()
+    F = PF.Fields(N)
+    out = {}
+    for r in E.load(mid, split)["rounds"]:
+        f = PF.round_facts(r, N, F)
+        f["_j"] = {int(p): j for j, p in enumerate(r["pids"])}
+        out[int(r["round_idx"])] = f
+    return out
+
+
+def build_match(mid: str, split: str = "") -> dict:
     from . import kcache
     from . import labels as LB
     rounds, kns = kcache.load(mid)
     ex = match_extras(mid)
+    plans = match_plans(mid, split)
     parts = []
     for rd, kn in zip(rounds, kns):
         lb = LB.round_labels(rd, kn)
-        s = round_samples(rd, kn, lb, ex)
+        pl_ = plans.get(int(rd.round_idx))
+        assert pl_ is not None, (mid, rd.round_idx)
+        s = round_samples(rd, kn, lb, ex, plan=pl_)
         if s:
             parts.append(s)
     if not parts:
@@ -442,7 +503,7 @@ def _build_one(mid, split, force):
         if m.get("feature_version") == FEATURE_VERSION and m.get("call_delay") == C.CALL_DELAY_S:
             return m
     t0 = time.time()
-    d = build_match(mid)
+    d = build_match(mid, split)
     f.parent.mkdir(parents=True, exist_ok=True)
     m = dict(match=mid, split=split, feature_version=FEATURE_VERSION, call_delay=C.CALL_DELAY_S, n=0, n_contact=0)
     if d:
@@ -478,6 +539,10 @@ def load_split(split: str, contact_only: bool = True) -> dict:
         z = dict(np.load(f))
         if not len(z.get("tick", [])):
             continue
+        # the gate is recomputed from the features with the current CONTACT (decisions_study.gate_mask = build()'s rule),
+        # so a gate chosen by `decisions gate` needs no rebuild
+        from .decisions_study import gate_mask, gate_vars
+        z["contact"] = gate_mask(gate_vars(z["X"]), CONTACT)
         sel = z["contact"] if contact_only else np.ones(len(z["tick"]), bool)
         d = {k: v[sel] for k, v in z.items()}
         d["match"] = np.array([mid] * int(sel.sum()))
@@ -705,7 +770,8 @@ def cmd_train(args):
     import torch
     torch.set_num_threads(args.threads)
     t0 = time.time()
-    tr, va, te = load_split("train"), load_split("val"), load_split("test")
+    contact_only = args.pop == "contact"
+    tr, va, te = load_split("train", contact_only), load_split("val", contact_only), load_split("test", contact_only)
     print({k: len(v["tick"]) for k, v in (("train", tr), ("val", va), ("test", te))}, flush=True)
     mean = tr["X"].mean(0).astype(np.float64)
     std = np.maximum(tr["X"].std(0).astype(np.float64), 0.1)
@@ -718,6 +784,8 @@ def cmd_train(args):
     assert all(k in NAMES for k in drop), drop
     inputs = [i for i, k in enumerate(NAMES) if k not in drop] if drop else None
     res["dropped_inputs"] = drop
+    res["pop"] = args.pop          # the training population: 'contact' (the gate's decisions) or 'all' decisions
+    res["gate"] = CONTACT
     models = {}
     for name, hidden, lr, ep in (("logistic", (), 2e-2, min(args.epochs, 12)), ("mlp", tuple(args.hidden), args.lr, args.epochs)):
         m = make_model(hidden, dropout=0.0 if not hidden else args.dropout, inputs=inputs)
@@ -729,7 +797,14 @@ def cmd_train(args):
     res["params"] = {k: int(sum(p_.numel() for p_ in m.parameters())) for k, m in models.items()}
     res["train_seconds"] = round(time.time() - t0, 1)
     (RUN / "results.json").write_text(json.dumps(res, indent=1))
-    evaluate_run(tr, va, te)
+    # the MLP's probabilities of EVERY val / test decision (the gate and commitment studies read them)
+    for split, d in (("val", va if not contact_only else None), ("test", te if not contact_only else None)):
+        d = d or load_split(split, False)
+        np.save(RUN / f"probs_all_{split}.npy", predict(models["mlp"], d["X"], mean, std).astype(np.float32))
+    if contact_only:
+        evaluate_run(tr, va, te, baseline=args.baseline)
+    else:
+        evaluate_run(None, None, None, baseline=args.baseline)
 
 
 def _load_pt(name, run=None):
@@ -740,8 +815,10 @@ def _load_pt(name, run=None):
     return m, ck["mean"], ck["std"]
 
 
-def evaluate_run(tr=None, va=None, te=None):
-    """Metrics of the saved models and the baselines on val and test (writes results.json 'eval')."""
+def evaluate_run(tr=None, va=None, te=None, baseline=None):
+    """Metrics of the saved models and the baselines on val and test, on the decisions in contact (writes
+    results.json 'eval'); baseline = an earlier export (decisions.json) scored on the same decisions with the features
+    it knows (its feature_names are a prefix of NAMES), and the intent mix by plan phase."""
     tr = tr or load_split("train")
     va = va or load_split("val")
     te = te or load_split("test")
@@ -749,6 +826,11 @@ def evaluate_run(tr=None, va=None, te=None):
     ytr = tr["intent"].astype(np.int64)
     prior = (np.bincount(ytr, minlength=NI) + 1.0) / (len(ytr) + NI)
     models = {k: _load_pt(k) for k in ("logistic", "mlp")}
+    base = None
+    if baseline:
+        bm, bmean, bstd, bdoc = load_export(baseline)
+        assert list(NAMES[:len(bdoc["feature_names"])]) == list(bdoc["feature_names"]), "baseline features are not a prefix"
+        base = (bm, bmean, bstd, len(bdoc["feature_names"]))
     # ablations (other run dirs, e.g. CS2_DECISIONS_RUN=run_allinputs ... train --drop): the same MLP with other inputs,
     # evaluated on the same decisions
     for rdir, key in ABLATIONS.items():
@@ -760,6 +842,8 @@ def evaluate_run(tr=None, va=None, te=None):
         P = {"prior": np.broadcast_to(prior, (len(y), NI))}
         for k, (m, mean, std) in models.items():
             P[k] = predict(m, d["X"], mean, std)
+        if base:
+            P["former_shipped"] = predict(base[0], d["X"][:, :base[3]], base[1], base[2])
         for tag in brain_tags():
             bp = brain_probs_for(d, tag)
             ok = np.isfinite(bp).all(1)
@@ -789,6 +873,18 @@ def evaluate_run(tr=None, va=None, te=None):
                     row[k] = {kk: round(float(v), 4) for kk, v in zip(C.INTENTS, pr[ok].mean(0))}
             cm[cname] = row
         ev[split]["combinations"] = cm
+        # the intent mix in contact by plan phase (planfacts.py): pros vs the mean predicted distribution, log-loss
+        from .decisions_study import phase_masks
+        ph = {}
+        for nm, msk in phase_masks(d).items():
+            row = dict(n=int(msk.sum()), pros={k: round(float(v), 4) for k, v in zip(C.INTENTS, np.eye(NI)[y[msk]].mean(0))} if msk.any() else None)
+            for k, pr in P.items():
+                ok = msk & np.isfinite(pr).all(1)
+                if ok.any() and k in ("prior", "mlp", "logistic", "former_shipped"):
+                    row[k] = {kk: round(float(v), 4) for kk, v in zip(C.INTENTS, pr[ok].mean(0))}
+                    row[k + "_log_loss"] = round(float(-np.log(np.maximum(pr[ok][np.arange(int(ok.sum())), y[ok]], 1e-12)).mean()), 4)
+            ph[nm] = row
+        ev[split]["phases"] = ph
         np.save(RUN / f"probs_{split}.npy", P["mlp"].astype(np.float32))
     res["eval"] = ev
     res["prior"] = {k: round(float(v), 4) for k, v in zip(C.INTENTS, prior)}
@@ -854,6 +950,46 @@ def _contact_share(split):
     return [con / max(tot, 1)]
 
 
+def cmd_gate(args):
+    """The contact gate by held-out log-likelihood over every decision (decisions_study.gate_study) -> RUN/gate.json.
+    Inside a gate: the MLP trained on every decision (--all-run); outside: the plan proxy. The MLP of RUN (trained on
+    the current gate's decisions) is scored on the current gate too."""
+    from . import decisions_study as DSt
+    splits = {k: load_split(k, False) for k in ("train", "val", "test")}
+    ytr = splits["train"]["intent"].astype(np.int64)
+    prior = np.bincount(ytr, minlength=NI) / len(ytr)
+    run_all = OUT_DIR / args.all_run
+    P_all = {k: np.load(run_all / f"probs_all_{k}.npy").astype(np.float64) for k in ("val", "test")}
+    P_gate = {k: np.load(RUN / f"probs_all_{k}.npy").astype(np.float64) for k in ("val", "test")} if (RUN / "probs_all_val.npy").exists() else None
+    out = DSt.gate_study(splits, P_all, prior, dict(CONTACT), P_gate)
+    # the training population: the gated MLP against the all-decisions MLP on the decisions in contact (current gate)
+    pop = {}
+    for k in ("val", "test"):
+        c = DSt.gate_mask(DSt.gate_vars(splits[k]["X"]), CONTACT)
+        y = splits[k]["intent"].astype(np.int64)[c]
+        pop[k] = {"all_decisions": metrics(P_all[k][c], y)["log_loss"], "gate_decisions": metrics(P_gate[k][c], y)["log_loss"] if P_gate else None}
+    out["population_in_contact"] = pop
+    out["all_run"] = args.all_run
+    (RUN / "gate.json").write_text(json.dumps(out, indent=1))
+    print(json.dumps({k: v for k, v in out.items() if k != "grid"}, indent=1))
+
+
+def cmd_commit(args):
+    """The measured commitment (decisions_study.commit_study) with the MLP of RUN -> RUN/commit.json."""
+    from . import decisions_study as DSt
+    m, mean, std = _load_pt("mlp")
+    pairs = {}
+    for k in ("train", "val", "test"):
+        d = load_split(k, False)
+        c = DSt.gate_mask(DSt.gate_vars(d["X"]), CONTACT)
+        P = predict(m, d["X"], mean, std)
+        pairs[k] = DSt.commit_pairs(d, c, P)
+        del d, P
+    out = DSt.commit_study(pairs)
+    (RUN / "commit.json").write_text(json.dumps(out, indent=1))
+    print(json.dumps(out, indent=1))
+
+
 def cmd_dump_val_test(args):
     """X of the val/test contact samples as raw float32 for the JS evaluation of the former hand-set scores."""
     RUN.mkdir(parents=True, exist_ok=True)
@@ -884,12 +1020,25 @@ def cmd_export(args):
     ev = res["eval"]
     slim = {sp: {k: {kk: v[kk] for kk in ("n", "accuracy", "log_loss", "brier", "macro_f1", "ece")} for k, v in ev[sp].items()
                  if isinstance(v, dict) and "accuracy" in v} for sp in ev}
-    doc = dict(format="cs2bot-decisions", version=1, feature_version=FEATURE_VERSION, intents=list(C.INTENTS),
+    commit = None
+    if (RUN / "commit.json").exists():
+        cj = json.loads((RUN / "commit.json").read_text())
+        f = cj["fits"][cj["choice"]]
+        assert cj["choice"] == "events_tau", "decide.js keepProb implements the events_tau form"
+        commit = dict(form=cj["choice"], features=f["features"], w=f["w"], step_s=cj["step_s"],
+                      val_nll=round(f["val"], 4), test_nll=round(f["test"], 4))
+    gate = None
+    if (RUN / "gate.json").exists():
+        gj = json.loads((RUN / "gate.json").read_text())
+        gate = dict(choice=gj["choice"], best=gj["best"], former=gj["former"], eps=gj["eps"],
+                    splits=gj["splits"], population_in_contact=gj.get("population_in_contact"))
+    doc = dict(format="cs2bot-decisions", version=2, feature_version=FEATURE_VERSION, intents=list(C.INTENTS),
                feature_names=list(NAMES), fourier_freqs=list(FOURIER_F), bounds=C.bounds(),
-               sites={k: list(v) for k, v in SITES.items()}, contact=CONTACT, recent=RECENT,
+               sites={k: list(v) for k, v in SITES.items()}, contact=CONTACT, recent=RECENT, plan_caps=PLAN_CAPS,
                call_delay_s=C.CALL_DELAY_S, norm=dict(mean=[float(x) for x in ck["mean"]], std=[float(x) for x in ck["std"]]),
                inputs=ck.get("inputs"), dropped_inputs=res.get("dropped_inputs", []),
-               layers=layers, params=res["params"]["mlp"], trained_on=res["n"], metrics=slim,
+               layers=layers, params=res["params"]["mlp"], trained_on=res["n"], train_population=res.get("pop", "contact"),
+               metrics=slim, commit=commit, gate_study=gate,
                source="cs2bot/brain/decisions.py (fit on the train split, early stopping on val; docs/SIM.md)")
     doc.update(ATTRIBUTION)
     out = Path(args.out) if getattr(args, "out", None) else EXPORT
@@ -1069,6 +1218,11 @@ def main(argv=None) -> int:
     t.add_argument("--threads", type=int, default=2)
     t.add_argument("--seed", type=int, default=0)
     t.add_argument("--drop", nargs="*", default=list(DEFAULT_DROP), help="feature names the models do not read (still computed); --drop with no names = every input")
+    t.add_argument("--pop", choices=("contact", "all"), default="contact", help="training population: the gate's decisions or all")
+    t.add_argument("--baseline", default=None, help="an earlier decisions.json scored on the same decisions (e.g. main's)")
+    gp = sub.add_parser("gate")
+    gp.add_argument("--all-run", default="run_all", help="run dir of the MLP trained on every decision (train --pop all)")
+    sub.add_parser("commit")
     sub.add_parser("dump")
     sub.add_parser("eval")
     ex = sub.add_parser("export")
@@ -1090,6 +1244,10 @@ def main(argv=None) -> int:
         cmd_build(args)
     elif args.cmd == "brainprobs":
         cmd_brainprobs(args)
+    elif args.cmd == "gate":
+        cmd_gate(args)
+    elif args.cmd == "commit":
+        cmd_commit(args)
     return 0
 
 
