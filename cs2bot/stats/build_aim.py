@@ -255,6 +255,14 @@ def measure(ds):
                                                       float(g["tduck"][first_shot]), (first_shot - k0) / TPS))
             # ---- flick: needed when the 3-D error to the chest is > 5 deg at the appearance and not pre-fired
             moving_toward0 = s[k0] > A.V_ON
+            if not aimed and not g["prefired"]:
+                # how a flick-needed appearance (yaw error >= 5 deg) starts: the crosshair already turning toward the
+                # enemy, a detected submovement after the appearance, or none (the error closes slowly / the target
+                # walks into the crosshair)
+                sub0 = A.find_submovement(s, k0, stop=nk)
+                case = ("chest_within_5" if ec[k0] <= 5.0 else "moving_toward" if moving_toward0 else "no_submovement" if sub0 is None
+                        else "onset_at_appearance" if sub0[0] <= k0 else "flick")
+                R.setdefault("flick_cases", []).append((case, (first_shot - k0) / TPS if first_shot is not None else None))
             if ec[k0] > 5.0 and not g["prefired"]:
                 stop = nk if first_shot is None else min(nk, first_shot + 1)
                 sub = A.find_submovement(s, k0 if not moving_toward0 else k0, stop=nk)
@@ -410,6 +418,16 @@ def fit_controller(R):
         by_amplitude=rows, dependence=dep,
         onset_after_appearance_s=_q([f["on_rel"] for f in fl]),
     )
+    fc = R.get("flick_cases", [])
+    if fc:
+        cases = {}
+        for c_ in sorted(set(x[0] for x in fc)):
+            z = [x[1] for x in fc if x[0] == c_]
+            sh_ = [v for v in z if v is not None]
+            cases[c_] = dict(share=round(len(z) / len(fc), 4), n=len(z), share_shot=round(len(sh_) / len(z), 4), first_shot_s=_q(sh_))
+        out["flick"]["appearance_cases"] = dict(
+            note="appearances with a yaw error >= 5 deg, not pre-fired: how the crosshair starts (moving_toward = already turning toward "
+                 "the enemy faster than 60 deg/s at the appearance)", n=len(fc), cases=cases)
     # minimum-jerk equivalent duration: the duration of a min-jerk movement with the measured amplitude and peak
     # speed (1.875 x moved amplitude / peak speed); its log-law in the amplitude and log scatter
     mjD = np.array([f["mjD"] for f in fl])
