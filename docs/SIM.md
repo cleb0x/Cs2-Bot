@@ -45,6 +45,8 @@ The second round (seed 24, "B rush") starts with CT HE grenades on the T approac
 | `web/js/sim/world.js` | World state, the 64 Hz tick, perception, firing, damage, bomb, round end, events |
 | `web/js/sim/nav.js` | Nav mesh: point → area lookup, heights, A* with a funnel, keep-on-nav movement, reachability |
 | `web/js/sim/movement.js` | CS ground movement (friction, acceleration, mode speeds) |
+| `web/js/sim/gait.js` | How pros drive that physics (measured, `movement.json`): walk / run from the team memory, crouching at holds, corner clearance, peek profiles, repositioning after a kill (see "Movement") |
+| `web/js/sim/movestats.js` | Movement statistics with one definition for pros and bots (path windows, corner clearance) and the runner's movement recorder |
 | `web/js/sim/combat.js` | Hit chance, hitgroups, the CS damage and armor formula, trigger pulls, reload proxies |
 | `web/js/sim/grenades.js` | Flashbang, HE and molotov / incendiary rules: throws, blindness, damage, fires, extinguishing, team knowledge of fires and detonations |
 | `web/js/sim/utility.js` | The rule brain's grenade use (lineups from `utility.json`) |
@@ -61,6 +63,7 @@ The second round (seed 24, "B rush") starts with CT HE grenades on the T approac
 | `tools/sim_pro_reference.py` | Pro round outcomes per buy type, written to `web/data/sim/pro_reference.json` |
 | `cs2bot/stats/build_utility.py` | Pro grenade usage and grenade rules measured from the 40 annotated matches, written to `web/data/stats/utility.json` |
 | `cs2bot/stats/build_behaviour.py` | Pro view, movement and grenade reactions at 64 Hz (the grenade-reaction parameters and the "Movement and view" reference), written to `web/data/stats/behaviour.json` |
+| `cs2bot/stats/build_movement.py`, `tools/movement_geometry.mjs` | Pro movement measured from the 40 annotated matches, written to `web/data/stats/movement.json` (see "Movement") |
 | `tools/sim_compare.mjs`, `tools/sim_timeline.mjs` | Realism targets of runner summaries (outcomes, reach, reaction, pulls, heatmap correlations); deaths by phase and alive counts at the plant against pro numbers |
 
 **Tick order** (`World.step`, dt = 1/64 s):
@@ -390,8 +393,8 @@ Definitions for the table:
 **Turning the intent into a body command:**
 
 - hold: stay, or go to the hold spot, walking.
-- peek: a peek spot against the threat. A wide swing when trading or healthy; a jiggle at HP ≤ 40 or against an AWP.
-- push: go toward the threat or the plan goal; walk when an unseen enemy is within 900 u.
+- peek: a peek spot against the threat, executed with the profile of a pro peek from a similar situation (`gait.js` `peekPlan`, see "Movement"); without `movement.json` the old hand-set choice (a wide swing when trading or healthy, a jiggle at HP ≤ 40 or against an AWP).
+- push: go toward the threat or the plan goal. Walk or run is decided by the measured gait (see "Movement"), not by the brain; the brain's own run / walk choices remain only without `movement.json` (and for the learned brain, whose model outputs the mode).
 - fall_back: a cover spot 140-600 u away, out of LOS of all known threats and toward home.
 - rotate, plant, defuse: the plan goal.
 
