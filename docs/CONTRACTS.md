@@ -222,6 +222,46 @@ g.bulletPunch() -> { pitch, yaw } (deg added to the eye angles); weaponMode(weap
 - `duration` and `plant_t` are quantile dicts in seconds of live time (freeze end → event).
 - The rule brain reads `full_buy.plant_t` / `other.plant_t` to time T executes; if the file is missing it falls back to `combat.json` `times`.
 
+**Economy** (`web/data/stats/economy.json`, written by `python -m cs2bot.stats.build_economy`; method and numbers in docs/SIM.md "Economy"). The simulator loads it if present (`ctx.economy`); without it a match buys nothing beyond the kept weapons and the rule brain keeps its old save rules.
+```json
+{ "version": 1, "kind": "cs2bot-economy", "source": "...",
+  "rules": { "convars": { "<name>": 0 }, "buy_sides": { "<item id>": ["T", "CT"] }, "round_end_money": { "<rule>": { "n": 0, "match": 0, "share": 0 } },
+             "kill_awards": { "<weapon name>": { "n": 0, "match": 0, "share": 0 } }, "bomb_awards": {}, "half_start_money": {}, "max_money_seen": 16000 },
+  "classes": { "names": ["pistol", "eco", "force", "full"], "borders": [7250, 14450], "kde": {}, "hltv_convention": {} },
+  "team_buy": { "classes": ["eco", "force", "full"], "features": [], "mean": [], "std": [], "weights": [[]], "l2": 0, "eval": { "val": {}, "test": {} } },
+  "baskets": { "columns": ["cls", "money", "held", "awper", "prim", "sec", "armor", "kit", "smoke", "flash", "he", "molotov", "decoy", "armor0", "helmet0", "kit0", "prim0",
+                           "smoke_fe", "flash_fe", "he_fe", "molotov_fe", "decoy_fe", "armor_fe", "kit_fe"],
+               "rows": { "T": [[]], "CT": [[]] }, "bandwidth": 300, "min_n": 30, "eval": {} },
+  "drops": { "features": [], "mean": [], "std": [], "logit_weights": [], "logit_bias": 0, "weapons": { "T_other": { "<item id>": 0 } }, "donor": { "rank_1": { "n": 0, "share": 0 } }, "rate": {}, "eval": {} },
+  "saves": { "features": [], "mean": [], "std": [], "logit_weights": [], "logit_bias": 0, "defaults": { "money": 0, "team_money": 0, "own_level": 0 }, "eval": {} },
+  "pickups": { "features": [], "mean": [], "std": [], "logit_weights": [], "logit_bias": 0, "radius_u": 128, "dz_u": 64, "sample_hz": 8, "window_s": 1,
+               "train_share_by_category": {}, "pickups_per_round": 0, "eval": {} },
+  "reference": { "...": "the same block as pro_reference.json economy" }, "meta": {} }
+```
+- Logistic models: `P = softmax(W z + b)` (team buy, classes in `classes` order) or `sigmoid(logit_weights . z + logit_bias)` (drops, saves, pickups), with `z = (x - mean) / std` over `features` in order.
+- `baskets.rows[side]` are the train player buys (one array per buy, columns as listed; `cls` indexes `classes.names`, item ids from `weapons.json`); `*_fe` is what the pro held at freeze end (grenade counts, armor 0 none / 1 kevlar / 2 with helmet, kit), the loadout the simulator completes.
+- `drops.candidates`, `pickups.radius_u` / `dz_u` / `sample_hz` / `window_s` define the situations the models were fitted on; the simulator uses the same definitions.
+
+**Full matches** (`web/js/sim/match.js`, `web/js/sim/economy.js`):
+```js
+import { Match } from './sim/match.js';
+const m = new Match(sim, { seed, maxOvertimes: 8, brains: { A: 'rules', B: 'rules' } });   // team A = pids 0-4, starts as T
+m.playRound();   // buy phase -> round in the sim -> rewards; returns the round record
+m.play();        // until a team wins; m.summary() = { seed, over, winner: 'A'|'B'|null, score: { A, B }, rounds, awpers }
+m.prepareRound(); m.loadRound(); /* sim.step(...) until the round is over */ m.finishRound();   // step-wise (Sandbox)
+m.scoreboard();  // { round, half, score, sides, over, winner, teams: { A|B: { name, side, score, loss_level, next_loss_bonus, players: [{ pid, name, money, awper, inv }] } } }
+```
+- A round's scenario is a normal scenario (`players[]` with the bought loadout, `spawn: "random"`) plus `economy: { money: { pid: money at freeze end }, cls: { T, CT }, level_next: { T, CT } }`, which the in-round economy (saves, pickups, kill-award money) reads.
+- Round record (`m.history[i]`, `finishRound()`): `{ n, round, half: { half, ot, start, label }, seed, sides: { A, B }, winner_side, winner_team, reason, duration, plant, score_before, score_after, teams: { A|B: { side, cls, cls_value, value, probs, drops: [{ from, to, weapon, p }], loss_level_paid, survivors, players: [{ pid, name, awper, money_start, spent, bought: [item id | 'kevlar' | 'vesthelm' | 'helmet' | 'kit'], received_from, dropped_to, money_freeze_end, value, primary, armor, helmet, kit, alive, reward: { team, kills, bomb, ct_bonus }, money_end, kill_list }] } }, saves: [{ pid, team, t, p, planted }], pickups: [{ pid, id, from, own, t, p }], kills }`. `cls` is the class the team chose, `cls_value` the class of the equipment it ended up with (the one compared with pros).
+
+**Match summary** (`web/data/sim/sim_match.json`, written by `tools/simulate_match.mjs`): a runner summary (`kind: 'cs2bot-sim-summary'`, the fields above) of the rounds in which both teams bought full, with `reference` = the pro full-buy group, plus:
+- `match: { matches, seed, rounds, full_buy_rounds, list: [{ seed, winner, score, rounds }] }`;
+- `economy: { rounds, team_rounds, class_mix: { T|CT: { pistol|second|third|later|overtime: { n, pistol, eco, force, full } } }, class_mix_by_round_of_half: { T|CT: [{ round, n, pistol, eco, force, full }] }, matchup: { "<own>_vs_<enemy>": { win, n } }, pistol_conversion: { share, n }, pistol_t_win: { share, n }, eco_vs_full_win, force_vs_full_win, money_start, money_freeze_end (quantiles), save: { survivors_per_lost_round, share_of_players, by_side: { T, CT }, n, hazard_saves_per_round }, drops_per_team_round, pickups_per_round, rounds_per_match: { p10..p90, mean, n, overtime_share }, t_win_by_half: { first|second|overtime: { t_win, n } }, kill_awards_per_team_round, equipment_value: { pistol|eco|force|full: quantiles }, intent_vs_value, match_winners }`;
+- `reference.economy`: the pro numbers with the same definitions over all rounds of the 40 matches (`pro_reference.json` `economy`);
+- `rounds_list_match` with `rounds_list_match_columns` (`seed, n, A_side, A_class, B_class, A_value, B_value, winner_team, reason, duration`).
+
+`pro_reference.json` also has `economy` (written by `tools/sim_pro_reference.py`, or `--economy-only`): the block above for the pros, plus `class_borders` and `definition`.
+
 ## Scorecard: `web/data/sim/scorecard.json`
 Written by `node tools/scorecard.mjs` (method and thresholds in `docs/SCORECARD.md`, which the same script generates). One entry per `web/data/sim/sim_*.json`.
 ```json
@@ -232,7 +272,7 @@ Written by `node tools/scorecard.mjs` (method and thresholds in `docs/SCORECARD.
                              "measure": "pts|rel|tv|pearson|count", "status": "close|off|far|n/a", "sev": 0, "note": "" } ] } ] }
 ```
 - `share` values are 0-1 (`diff` in points); `quantiles` are `{p10..p90}`; `vector` rows add `labels[]` with `bot[]`/`pro[]` (distributions are normalised); `heatmap` rows have `key`, `pearson`, `intersection` (`diff` = r) and refer to `heatmaps.maps[key]` of the run's file and of `data/stats/heatmaps.json`. `sev` = difference / "off" threshold (1.0 = border of far).
-- Simulated replays for the blind test: `web/data/sim_replays/` (replay format v1 plus `seed` in `index.json`), written by `tools/export_sim_replays.mjs`.
+- Simulated replays for the blind test: `web/data/sim_replays/` (replay format v1 plus `seed` in `index.json`), written by `tools/export_sim_replays.mjs`. By default each is a round of a simulated match: `index.json` rows add `source: 'match'`, `match_round` (1-based), `buy: { T, CT }` (team classes) and `score` (before the round); `round_idx` is the 0-based round number of the match.
 - Blind-test clips: `web/data/blindtest/`, written by `tools/export_blindtest.py` from `web/data/replays/` and `web/data/sim_replays/` (rerun it after either changes). Both sources sit in one folder under opaque ids: `index.json` is `[{id, file, duration}]` (no source, seed or split), `cNNNN.json` is replay format v1 without `match_id`, `round_idx`, `start_tick`, `winner`, `reason`, `places` and the per-track `place`, whitespace-padded to a multiple of 64 KB, and `answers.json` (`{id: {src, match_id, round_idx, winner, reason, duration, seed?}}`) is fetched by the tab only after a guess. The two sources have the same number of clips, so a uniform pick is a fair coin. Tells that remain: the round length (`n`), play style, and anyone who opens `answers.json` by hand. `window.cs2Blind` (test hook that exposes the answer) exists only with `?test=1` in the page URL.
 
 ## Pros vs bots: `web/js/sim/recorded.js`, `web/data/pvb/`
