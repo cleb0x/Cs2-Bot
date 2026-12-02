@@ -1,5 +1,6 @@
 // T plan targets of the simulator against the pros (docs/SIM.md "T plans: copied from pro rounds").
 //   node tools/tplans_check.mjs --rounds 300 --seed 1 [--scenario full_round_rifles] [--root <checkout>] [--out file.json]
+//        [--summary-out runner.json]   (also the runner summary of tools/simulate.mjs --no-labels for the same rounds)
 // Runs rounds with the rule brains and measures, with the definitions of cs2bot/stats/build_tplans.py (brain-agnostic,
 // so `--root` can point at another checkout for a 'before' run):
 //   commit: the first T on a site (nav place BombsiteX inside the map.json outline), its time (observed and Kaplan-Meier
@@ -17,14 +18,18 @@ const argv = process.argv.slice(2);
 const arg = (k, d) => { const i = argv.indexOf('--' + k); return i >= 0 && argv[i + 1] && !argv[i + 1].startsWith('--') ? argv[i + 1] : d; };
 const root = resolve(arg('root', here));
 const rounds = +arg('rounds', 50), seed0 = +arg('seed', 1), scenario = arg('scenario', 'full_round_rifles');
-const out = arg('out', null);
+const out = arg('out', null), summaryOut = arg('summary-out', null);
 const { createSim, makeFileFetch } = await import(pathToFileURL(resolve(root, 'web/js/sim/index.js')).href);
+const REC = summaryOut ? await import(pathToFileURL(resolve(root, 'web/js/sim/recorder.js')).href) : null;
+const MOV = summaryOut ? await import(pathToFileURL(resolve(root, 'web/js/sim/movestats.js')).href) : null;
 const { holdLocal } = await import(pathToFileURL(resolve(here, 'web/js/sim/movestats.js')).href);
 const pro = JSON.parse(await fs.readFile(resolve(here, 'web/data/stats/tplans.json'), 'utf8'));
 
 const sim = await createSim({ base: root + '/web/', fetch: makeFileFetch((p) => fs.readFile(p)) });
 try { sim.ctx.behaviour = JSON.parse(await fs.readFile(resolve(root, 'web/data/stats/behaviour.json'), 'utf8')); } catch { sim.ctx.behaviour = null; }
 await sim.setBrain('T', 'rules'); await sim.setBrain('CT', 'rules');
+const agg = REC ? new REC.Aggregator(sim.ctx) : null;
+const moveRecs = [];
 
 function polyContains(poly, x, y) {
   let inside = false;
@@ -62,6 +67,8 @@ const res = [];
 for (let i = 0; i < rounds; i++) {
   await sim.loadScenarioByName(scenario, { seed: seed0 + i });
   const w = sim.world;
+  const rec = REC ? REC.attachRecorder(w, { labels: false }) : null;
+  const mrec = MOV ? MOV.attachMoveRecorder(w, sim.ctx.movement) : null;
   const S = new Map();               // pid -> 16 Hz samples before the plant
   const entry = { A: null, B: null };
   let plantT = null, plantSite = null, lastDeath = 0;
@@ -83,6 +90,8 @@ for (let i = 0; i < rounds; i++) {
     for (const p of w.players) if (p.team === 'T' && !p.alive && S.has(p.pid) && !S.get(p.pid).dead) { S.get(p.pid).dead = true; lastDeath = w.t; }
   }
   if (w.bomb.state === 'planted' && plantT == null) { plantT = w.bomb.planted_t; plantSite = w.bomb.site; }
+  if (rec) agg.add(rec.finish());
+  if (mrec) moveRecs.push(mrec.finish());
   // build_tplans.commit_of: the target site = the plant site (first entry onto it), else the first entry; censored
   // when the last T died, else at the round end
   const first = ['A', 'B'].filter((k) => entry[k] != null).sort((a, b) => entry[a] - entry[b])[0] || null;
@@ -168,3 +177,10 @@ console.log(`hold s, contact            ${f(summary.hold_s.contact)}   pro train
 console.log(`hold s, no contact         ${f(summary.hold_s.no_contact)}   pro train ${f(D.train.no_contact)}, test ${f(D.test.no_contact)}`);
 console.log(`reasons ${JSON.stringify(summary.reasons)}`);
 if (out) { await fs.writeFile(resolve(out), JSON.stringify(summary)); console.log(`wrote ${out}`); }
+if (agg) {
+  const S = agg.summary({ created: new Date().toISOString().slice(0, 10), scenario, brains: { T: 'rules', CT: 'rules' }, seed: seed0, smoke_model: null, perf: null });
+  S.reference = REC.proReference(sim.ctx.combat, sim.ctx.proRef, sim.scenario.reference || 'all', sim.ctx.utility, sim.ctx.behaviour, sim.ctx.aim);
+  if (moveRecs.length) { S.movement = MOV.movementSummary(moveRecs, sim.ctx.nav); S.reference.movement = MOV.movementReference(sim.ctx.movement); }
+  await fs.writeFile(resolve(summaryOut), JSON.stringify(S));
+  console.log(`wrote ${summaryOut}`);
+}

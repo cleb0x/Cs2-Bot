@@ -355,8 +355,8 @@ The first shot of an engagement goes at the flick's end plus the measured delay;
 
 - **Steering:** players follow the funnel path. A corner is reached within 22 u, with corner blending within 70 u and braking to stop on the goal. If a corner gets no closer for 1.5 s, the path is re-planned.
 - **Peeks:** the peek spot is the nearest straight-line-walkable point (16 directions × 6 radii, 32-260 u) with LOS from its eye to the threat's head.
-  - A wide swing continues 60 u past that point and holds 0.8-1.6 s.
-  - A jiggle touches the spot and returns to cover.
+  - A swing continues past that point by the library peek's overshoot and stays out for its measured hold (`hold_s`, see "T plans"), longer while a target is in sight (until 0.4 s after it; `body.js`).
+  - A jiggle touches the spot, stays the library peek's time to the loss of sight and returns to cover.
 - **Weapons:**
   - with an empty magazine in a fight the player switches to the pistol, otherwise reloads;
   - tactical reload below 40% after 2.5 s with nothing seen;
@@ -368,35 +368,10 @@ The first shot of an engagement goes at the flick's end plus the measured delay;
 
 **Strategic layer (team, 8 Hz)**
 
-- **T plans** are weighted 50% A and 50% B. B executes through the tunnels fail more often, so this gives the measured plant split: 56% A in the 100-round run against 58% A in the data.
-
-  | Plan | Weight | Roles |
-  |---|---|---|
-  | A split (long + short) | 0.26 | long, short, long, lower_a, lurk_b |
-  | A long take | 0.17 | long ×3, short, lurk_lower |
-  | A short | 0.07 | short ×2, long, lower_a, lurk_b |
-  | B tunnels | 0.24 | b_tunnels ×3, lower_b, lurk_long |
-  | B mid split | 0.17 | b_tunnels ×2, mid_doors_b ×2, lurk_long |
-  | B rush | 0.09 | b_tunnels ×3, lower_b, lurk_long |
-
-  The bomb carrier gets the first role.
-- **Routes** are place sequences, for example:
-  - long: `OutsideLong → LongDoors (hold) → LongA (hold) → BombsiteA`;
-  - short: `TopofMid (hold) → Middle (hold) → Catwalk (hold) → ShortStairs → BombsiteA`;
-  - b_tunnels: `OutsideTunnel → UpperTunnel (hold) → BombsiteB`.
-- **Route spots:**
-  - hold stops: a spot from `T_hold_pre` in that place, weighted by exp(−1.5 × exposure). Exposure is the summed value of strong CT hold spots (`CT_hold_pre` ≥ 0.3) in LOS, because pros hold the default out of sight.
-  - pass stops: `T_pos_0_20` / `T_pos_20_45`;
-  - site stops: `T_hold_post`.
-- **Timing:**
-  - The execute arrival is drawn from the measured **plant times** of full-buy rounds (`pro_reference.json`; p25/50/75 = 61/84/97 s, minus 5 s). For other loadouts the 'other' group is used. A rush goes at 22-38 s.
-  - The arrival is capped at 80 s, because the measured times include tactical pauses.
-  - Each hold stop is released at min(the next place's measured first-arrival time − travel, the execute time − remaining travel), after holding at least 2-5 s. Arrival times come from `combat.json` `times.T` with a team-correlated quantile draw.
-  - Lurkers hold until 4-12 s after the execute, then rotate.
-  - The last 28 s force the execute.
+- **T plans: copied from pro rounds** (`tplan.js`, `data/stats/tplans.json`; section "T plans: copied from pro rounds" below). At freeze end the T team samples one train pro round of its buy class from a library of 438 and every bot follows one pro's route: the places he passed through and the areas he held (spot, view yaw, until when), with his timing. The commit (the first T on the target site) is re-timed by the measured commit hazard with the bots' own numbers, the measured switch hazard can move the target to the other site after the first entry, and the bomb carrier plants where and when his pro did (or as soon as the clock leaves only the plant time). The former hand-set plan table (6 plans with weights and roles), the routes, the exposure-weighted hold spots (`EXPOSURE_K` 1.5), the release rule (2-5 s minimum holds, team-correlated first-arrival draws), the lurk timing (4-12 s after the execute), the rush window (22-38 s), the 80 s cap on the execute and the forced execute in the last 28 s are gone.
 - **Utility and the plant:**
-  - The execute throws up to 2 smokes on the strongest measured T smoke spots (`T_util_smoke`) within 1000 u of the site: B doors and window for B, CT cross and under A for A.
-  - The carrier plants on a spot drawn from `plant_X` inside the plant zone.
+  - The execute throws up to 2 smokes on the strongest measured T smoke spots (`T_util_smoke`) within 1000 u of the site: B doors and window for B, CT cross and under A for A. The execute utility is timed from the plan's predicted commit (`P.arrive`, 8 s before it the phase becomes `execute`; the throw offsets are the utility planner's).
+  - The carrier plants on the library plant spot when it is within 500 u, else on a spot drawn from `plant_X` inside the plant zone (nearer spots weighted up).
   - A dropped bomb is fetched by the closest T.
 - **T save:** not planted, < 30 s left, ≤ 2 Ts against ≥ 2 more CTs. The Ts hide toward T spawn and hold fire unless shot.
 - **CT setups:**
@@ -473,7 +448,7 @@ Definitions for the table:
 **Turning the intent into a body command:**
 
 - hold: stay, or go to the hold spot, walking.
-- peek: a peek spot against the threat, executed with the profile of a pro peek from a similar situation (`gait.js` `peekPlan`, see "Movement"); without `movement.json` the old hand-set choice (a wide swing when trading or healthy, a jiggle at HP ≤ 40 or against an AWP).
+- peek: a peek spot against the threat, executed as one pro peek from a similar situation (`gait.js` `peekPlan`, see "Movement"): its kind (a jiggle when the pro lost sight again moving back, else a swing), keys, overshoot and how long he stayed out (the jiggle's time to the loss of sight; otherwise `hold_s`, the measured time from his stop at the peek to his next move or the loss of sight). The former hand-set kind rule (jiggle at HP ≤ 40 or against an AWP, wide when trading or above 60 HP) and the uniform 0.8-1.6 s hold are gone; without `movement.json` there is no peek library and the peek walks toward the threat.
 - push: go toward the threat or the plan goal. Walk or run is decided by the measured gait (see "Movement"), not by the brain; the brain's own run / walk choices remain only without `movement.json` (and for the learned brain, whose model outputs the mode).
 - fall_back: a cover spot 140-600 u away, out of LOS of all known threats and toward home.
 - rotate, plant, defuse: the plan goal.
@@ -730,7 +705,7 @@ Proxies and choices that are not measurements:
 - the hold area around the brain's fixed spot: the 1.5 × / 2 × radius limits (the pro radius is around a moving 4 s centre), the 8-direction key quantisation of a press back toward the spot, the 24 u wall probe that turns a press around (or ends it) before a wall, and the end of a press that has not reached 20 u/s after 0.5 s (the crouch-start gap below);
 - corners: the 24 u grouping of funnel vertices; the 300 u shaping minimum; the push cap min(400 u, 6 × the drawn clearance) (400 u is above the pro p95 of 273 u at 90-180° turns, so it binds only on outlier draws); the 60 u window of the "corner passed" test of a shaped path (`body.js`; a corner also counts as reached within 8 u);
 - after a kill: the drawn spot is accepted when the walkable part of the line is at least half the drawn distance, else the next of 9 directions 15° apart is tried (none: no move);
-- peeks: the 16 nearest peeks of the library (K) and its feature scaling (each feature divided by its spread). The hold dwell after a non-jiggle peek (0.8-1.6 s, uniform) is still hand-set.
+- peeks: the 16 nearest peeks of the library (K) and its feature scaling (each feature divided by its spread). The hold after a non-jiggle peek is the library peek's measured `hold_s` (section "T plans"; it replaced the uniform 0.8-1.6 s).
 
 ### Validation: bots against pros
 
@@ -1144,7 +1119,7 @@ There are 21 tests, all passing:
   - **Peek types along paths.** Only the brain's peek intent copies a pro peek. Most bot exposures happen while following a path, where the line of sight opens at the path's pace (jiggle 7% against 13%, slow 38% against 25%). Sketch: find the path corner where the view opens toward the team belief's likely enemy positions and run the library profile there.
   - **Corner clearance** p75 / p90 17 / 38 u against 40 / 91 u. The pushes are capped by the walkable space along the bisector and by walkable legs; pros' wide swings happen where there is room. Sketch: measure the clearance conditional on the open space on the outer side of the corner and draw the target for the space the bot has.
   - **Walk at mid and long d_eff** is above the pro curve (0.42 / 0.31 / 0.14 at 750-1,000 / 1,250-1,500 / 2,000-2,500 u against 0.34 / 0.20 / 0.06; the model alone predicts 0.37 / 0.25 / 0.06 for the bots' situations): a walker stays longer in the situations where he walks, a feedback the marginal logistic plus a time habit does not capture. Sketch: fit the choice as switch hazards (walk → run and run → walk rates as functions of the same features).
-  - **Hand-set leftovers:** the dwell after a non-jiggle peek (0.8-1.6 s uniform; sketch: the measured time from the exposure to the next move or the loss of sight), the hold-area limits around the brain's fixed spot (1.5 × and 2 × the pro radius), the 24 u corner grouping, the 300 u shaping minimum, the 16 nearest library peeks.
+  - **Hand-set leftovers:** the hold-area limits around the brain's fixed spot (1.5 × and 2 × the pro radius), the 24 u corner grouping, the 300 u shaping minimum, the 16 nearest library peeks.
 - **No wallbangs:** penetration is out of scope: a wall or box stops every bullet. HE needs LOS from the explosion to the body centre.
 - **Aim and ballistics** (measured mechanism; validation in Results and "Ballistics validation"):
   - **Trigger on target.** The first-shot crosshair error is 1.1-1.6× the pros' (median 2.50° against 1.73°; already aimed 1.63° against 1.29°; at 1,000-1,500 u 1.63° against 1.08°). Pros fire their first shot closer to the head than their own tracking noise and pre-aimed scatter would put it: the trigger is pulled when the crosshair is on the target, while the bot fires at the measured time wherever the crosshair is. Mechanism to add: measure in `aim.json` the trigger hazard as a function of the crosshair error in units at the target (first shots per tick at error e over the ticks spent at e during the ready window, already-aimed and post-flick appearances), and let the body pull the trigger on each tick with that relative rate once the measured decision time has come; refit the decision-time distribution so that the realized reaction keeps matching.
