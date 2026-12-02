@@ -148,15 +148,16 @@ sim.step(n); sim.advance(dtSeconds, { budgetMs }); sim.run({ until: 'end' | seco
 sim.state({ belief, sightLines, paths }); sim.summary(); sim.events(); sim.on('event' | 'tick' | 'round_end', cb); sim.reset(seed);
 ```
 - Time: 64 ticks/s; `state().t` is the round time in seconds since freeze end (as in CONTRACTS "Time").
-- `state()` fields `players` (with the replay `flags` bitmask and `weapon` short name), `smokes`, `bomb`, `events` (render effects with `age`/`ttl`) and `overlays.paths` are directly drawable with `render.js` `view.draw(state)`.
+- `state()` fields `players` (with the replay `flags` bitmask, 64 = flashed, and `weapon` short name), `smokes`, `molotovs` (`{ x, y, z, r, t_left, team }`), `flashes` (a pop for 0.5 s: `{ x, y, z, r, dur, t_left }`), `bomb`, `events` (render effects with `age`/`ttl`) and `overlays.paths` are directly drawable with `render.js` `view.draw(state)`. Players also carry `flash` (remaining blind seconds), `utility` (`{ smoke, flash, he, molotov }` left) and `throwing` (kind or null).
 - `state().debug.players[pid]` = `{ intent, intent_pick, intent_probs: { hold, peek, push, fall_back, rotate, plant, defuse }, move_target, look_yaw, survive, sees: [pids], heard: [pids], path, brain, body }`.
 - `state().debug.teams[T|CT]` = `{ brain, plan, win_prob, enemy_belief (Float32Array(4096) on the heatmap grid, sums to 1; only with { belief: true } for the rule brain), memory (TeamMemory snapshot), smoke (learned brain: true for a smoke-test model) }`.
-- **Events** (`sim.on('event')`, `sim.events()`): the replay vocabulary `kill, hurt, fire, smoke, smoke_end, plant, defuse, explode, bomb_drop, bomb_pickup`, plus `round_end { winner: 'T'|'CT', reason }`.
+- **Events** (`sim.on('event')`, `sim.events()`): the replay vocabulary `kill, hurt, fire, smoke, smoke_end, flash, he, molotov, molotov_end, plant, defuse, explode, bomb_drop, bomb_pickup`, plus `round_end { winner: 'T'|'CT', reason }`.
   - Every event carries `t` (round time, s), `tick` and `f = t × 16` (fractional 16 Hz replay frame).
   - Fields as in replays: `pid, attacker, weapon, hs, dmg, x, y, z, site`.
   - `hurt` also has `hitgroup`.
   - `reason` is one of `t_killed, ct_killed, bomb_exploded, bomb_defused, time_ran_out`.
   - The C4 blast is a `hurt`/`kill` with `attacker: null`, `weapon: 49`.
+  - Grenades: `pid` is the thrower; `x, y, z` the detonation (`molotov` = fire start, `molotov_end` = fire end). Extra fields: `flash.blinded: [{ pid, dur }]` (blind seconds per player, teammates included) and `molotov_end.extinguished` (put out by a smoke). Grenade damage is a `hurt`/`kill` with `weapon` 44 (HE), 46 (molotov) or 48 (incendiary) and `hitgroup: 'generic'`.
 
 **Scenarios** (`web/data/scenarios/index.json` = `{ version, scenarios: [{ name, file, label }] }`, one JSON per scenario):
 ```json
@@ -168,18 +169,22 @@ sim.state({ belief, sightLines, paths }); sim.summary(); sim.events(); sim.on('e
   "brains": { "T": "rules|learned", "CT": "rules|learned" },
   "players": [{ "pid": 0, "team": "T|CT", "name": "", "x": 0, "y": 0, "z": 0, "spawn": "random", "yaw": 0, "hp": 100,
                 "armor": 100, "helmet": true, "weapon_id": 7, "secondary_id": 4, "knife_id": 59, "has_bomb": false,
-                "has_defuser": false, "utility": { "smoke": 1 }, "brain": "rules|learned", "alive": true }] }
+                "has_defuser": false, "utility": { "smoke": 1, "flash": 2, "he": 0, "molotov": 1 }, "brain": "rules|learned", "alive": true }] }
 ```
 - Required: `players[]` with a unique `pid` (0-63), `team`, `weapon_id`, and `x, y` or `"spawn": "random"`. Everything else is optional.
 - Positions are world units and are projected onto the nav mesh.
 - `knowledge` seeds the team memories at `t`: `age` is the number of seconds since the information.
+- `utility` counts grenades per kind (`molotov` is the molotov for T and the incendiary for CT; `incendiary` is accepted as an alias); counts are clamped to 4 in total, 2 flashes and 1 of each other kind.
 
 **Runner summaries** (`web/data/sim/*.json`, written by `tools/simulate.mjs`, each < 3 MB):
-- `{ version: 1, kind: 'cs2bot-sim-summary', scenario, brains, seed, rounds, perf, outcomes, deaths_per_round, rounds_list, heatmaps, kills, kills_columns, engagement_dist, reaction_ms, time_to_aim_ms, hit_prob, counter_strafe, shots_per_kill, hs_rate, burst, duels, times, intents, stuck, reference }`.
+- `{ version: 1, kind: 'cs2bot-sim-summary', scenario, brains, seed, rounds, perf, outcomes, deaths_per_round, rounds_list, heatmaps, kills, kills_columns, engagement_dist, reaction_ms, time_to_aim_ms, hit_prob, counter_strafe, shots_per_kill, hs_rate, burst, duels, times, intents, stuck, utility, reference }`.
+- `utility` (grenades per round by side and kind, blinds per flash, grenade damage to enemies per round) uses the definitions of `web/data/stats/utility.json`; `reference.utility` holds the pro numbers in the same layout.
 - `heatmaps` uses the grid, keys (`{T,CT}_pos_{0_20,20_45,45_75,75_plus,post}`, `{T,CT}_{deaths,kills}`), smoothing and normalisation of `heatmaps.json`.
 - `reaction_ms`, `time_to_aim_ms`, `hit_prob`, `burst`, `counter_strafe`, `duels` and `times` follow the definitions and layouts of `combat.json`.
 - `intents.labelled` uses the label rules of docs/BRAIN.md.
 - The field-by-field list is in docs/SIM.md "Runner output".
+
+**Pro utility** (`web/data/stats/utility.json`, written by `python -m cs2bot.stats.build_utility`): grenade usage per side and phase, loadouts, lineups (landing point, release place, timing, frequency), flash / HE / molotov rules measured from the 40 annotated matches. Schema and method: docs/SIM.md "Pro utility". The simulator loads it if present (grenade rules fall back to the same constants; without it the rule brain throws no flashes, HE or molotovs).
 
 **Pro outcome reference** (`web/data/sim/pro_reference.json`, written by `tools/sim_pro_reference.py`):
 - `{ version, source, definition, groups: { all | full_buy | other: { rounds, t_win, reasons, plant_rate, site_split, duration, plant_t, share_over_120s } } }`.

@@ -12,11 +12,13 @@
 //   pops a flash 380 u ahead on his path. Execute smokes stay in rulebrain.js.
 // - Reactive (pre-plant, both sides): an enemy the team knows about (seen or heard < 2.5 s ago) near a measured
 //   molotov / HE lineup of the side (landing within 500 u of him), or within a direct throw (300-1300 u, line of
-//   sight to him): a player in range throws it (molotov first, then HE), with a 10 s cooldown per lineup.
+//   sight to him): a player in range throws it (molotov first, then HE) with a calibrated chance per check, with
+//   cooldowns per lineup (10 s), per enemy (6 s) and per team (4 s).
 // - Post-plant T: a CT known near the bomb (< 450 u, < 1.5 s) or a defuse heard: the closest T with a molotov
 //   (then an HE) within 1600 u throws it on the bomb, unless a T fire already burns there.
-// - Retake CT: when the retake goes, each CT with a flash pops one toward the site (a measured CT flash lineup
-//   near the bomb or 380 u ahead on his path); a fire on the bomb is smoked out by a CT with a smoke.
+// - Retake CT: when the retake goes, each CT with a flash flashes within 2 s: at a T the team knows near the bomb,
+//   else a measured CT flash lineup near the bomb, else 380 u ahead on his path; a fire on the bomb is smoked out.
+// - Budget: per round at most round(pro full-buy mean + 0.3) grenades of each kind (utility.json usage.full_buy).
 
 import { quantileFn } from './rng.js';
 
