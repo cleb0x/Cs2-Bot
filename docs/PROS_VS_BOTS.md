@@ -113,6 +113,8 @@ The bots perceive the pros only through the normal knowledge model:
 
 ## Results
 
+> **Numbers in this section** were measured before the behaviour change (PR #18, measured flash reactions). `web/data/pvb/summary.json` and `docs/img/pvb_compare.png` were regenerated after it; the headline numbers moved only slightly: at round start the bots are 368 / 854 / 1,362 u from the real player at +2 / +5 / +10 s (nearest-spot pro 302 / 903 / 1,324), and mid-round they still leave the spot faster than a pro. All tables here are refreshed again after the remaining simulator changes (aim, movement, decisions, economy) land.
+
 `node tools/pros_vs_bots.mjs` (seed 1) ran in 477 s with 4 worker processes on the shared 4-CPU machine while other jobs were running. Runs are deterministic: two runs gave identical numbers in every field. All numbers below are from `web/data/pvb/summary.json`.
 
 ![Pros vs bots comparison](img/pvb_compare.png)
