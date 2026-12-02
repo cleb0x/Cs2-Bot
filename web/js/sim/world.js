@@ -70,7 +70,6 @@ export class World {
     this.sees = new Map();        // pid -> Set(enemy pids) this player sees (latest perception)
     this.lastSeen = new Map();    // obs*1024+tgt -> tick last seen
     this.heard = new Map();       // listener pid -> Map(source pid -> t)
-    this.knownDamage = { T: new Map(), CT: new Map() };   // team -> enemy pid -> damage dealt (hit feedback)
     this.enemyWeapon = { T: new Map(), CT: new Map() };   // team -> enemy pid -> weapon seen
     this.pendingSounds = [];
     this.seenPairs = [];
@@ -497,8 +496,6 @@ export class World {
     const hs = hitgroup === 'head';
     if (attacker) {
       attacker.stats.hits++; attacker.stats.dmg += dmg; if (hs) attacker.stats.hs++;
-      const kd = this.knownDamage[attacker.team];
-      kd.set(victim.pid, (kd.get(victim.pid) || 0) + dmg);
     }
     this.emit({ type: 'hurt', pid: victim.pid, attacker: attacker ? attacker.pid : null, weapon: weaponId, dmg, hs, hitgroup,
       x: Math.round(victim.x), y: Math.round(victim.y), z: Math.round(victim.z) });
