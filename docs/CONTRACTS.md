@@ -115,7 +115,7 @@ Extensions (all optional for readers; every key above keeps its contract meaning
 - `counts_by_split`: matches, rounds, shots, appearances per split.
 
 ## T plans: `web/data/stats/tplans.json`
-Measured from pro data by `python -m cs2bot.stats.build_tplans` (method in `docs/SIM.md` "T plans: copied from pro rounds"); read by `web/js/sim/tplan.js`. The library and every fit are from the 30 train matches.
+Measured from pro data by `python -m cs2bot.stats.build_tplans` (method in `docs/SIM.md` "T plans: copied from pro rounds"); read by `web/js/sim/tplan.js` (required: `loadContext` fails without the file and `prepareTPlans` throws without a library). The library and every fit are from the 30 train matches.
 ```json
 { "version": 1, "places": ["", "ARamp", ...],
   "library": [ { "id": "550503_r17", "cls": "full" | "other", "site": "A" | "B", "lanes": "short",
