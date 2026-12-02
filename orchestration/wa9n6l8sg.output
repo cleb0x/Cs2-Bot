@@ -1,0 +1,333 @@
+{
+  "summary": "Aim follow-up: measured trigger-on-target and sub-tick flick shots, plus spray/strafe tables replaced by measured mechanisms (opus)",
+  "agentCount": 1,
+  "logs": [],
+  "result": {
+    "branch": "sim/aim-trigger (worktree /home/user/wt/aim-trigger, HEAD 5287fb2; main 1723130 (PR #21 movement) merged in at 08fc3cc; main had not advanced again at the end; nothing pushed)",
+    "summary": "The engagement path is now measured mechanism end to end, and the wiggle is gone.\n\n**What changed**\n- **Tracking noise.** The Ornstein-Uhlenbeck noise in aim.js added white per-tick increments, which caused about 97% of the bots' engaged yaw reversals. It is replaced by a smooth second-order process, x'' = -2ζω x' - ω²x + noise, fitted to 7,505 pro tracking runs from the train matches and checked on val+test. ζ is 1.23 and ω is set per distance band. Its stationary sd is the measured within-run level.\n- **Trigger.** Each appearance draws a readiness time from a lognormal fitted per case. After that, the trigger is pulled each tick with a hazard that depends on the sub-tick minimum crosshair error to the aim point (in units at the target), the view speed and the distance. The fit is maximum likelihood over 11,939 train appearances. Later pulls use a re-pull hazard that adds the time since the last shot. The first bullet leaves at the measured moment within the tick: closest approach plus a 16 ms jitter, which scored best in the replay.\n- **Pull mechanics.**\n  - A moving player stops first, using the measured stop-to-shot time; 35% of rifle pulls are fired while still moving.\n  - The trigger stays down bullet by bullet with a measured continuation probability. It is fitted from the replay's per-bullet weapon state (bullet error, inaccuracy, distance, bullet index).\n  - The release after a kill or a loss of sight uses the measured fire-button release delay.\n  - Strafes between pulls start at the measured rate and last the measured key-hold time.\n  - Removed: `samplePull`'s tap/burst/spray shares, `SPRAY_HOLD`, P(skip|moving), the recovery-time pause between pulls and the 0.02/tick ADAD chance.\n\n**Data bug found and fixed.** The aim cache dropped every killing shot: the victim is already dead in the state of the shot tick. That was 4,174 of 12,172 pro gun hurts (34%, 53% of them headshots). These were the '20% of hurts with no enemy within 10°', not sub-tick flick shots: only 0.66% of shots and 0.41% of hurts are fired while the view turns ≥256°/s. Cache v2 (`aim_v2`) keeps them.\n\n**Hitboxes refitted** on the corrected 63,310 shots: head at 67.5 with r 4.8, spine_3 at 57, spine_2 at 48, arms 6 u back and 4 u down. Log-likelihood went from -0.6435 to -0.6309, and the replay's head share of hits from 11.8% to 16.8% (actual 23.6%).\n\n**Results over 300 rounds against main** (seeds 1-100 and 20001-20200):\n\n| Measure | Before | After | Pro |\n|---|---|---|---|\n| Engaged yaw reversals /s | 5.96 | 0.46 | 0.61 |\n| First-shot error p50 | 2.21° | 1.72° | 1.55° |\n| Shots per kill | 28.8 | 19.0 | 16.7 |\n| Rifle headshot kills | 42.5% | 48.5% | 54% |\n| Rifle hit rate | 17.3% | 21.6% | 22.5% |\n| T win | 60.0% | 53.0% | 50.8% |\n| Rounds timing out | 17.0% | 14.3% | 5.5% |\n\nScorecard (rules run): 37 close / 59 off / 35 far, against main's 32 / 61 / 38.\n\n**Worse or unchanged:** reaction p50 rose from 328 to 375 ms (pro 297), and time to kill p50 stays at 0.44 s against 0.19 s.\n\nAll tests pass after the final commit: sim_engine 21/21, sim_aim 10/10, pytest 65, pvb_engine, sim_browser, viewer_smoke, scorecard_smoke and sandbox_smoke. Sandbox_smoke passed 34/34 on its last branch run; its learned-brain frame-time check failed in earlier runs on both this branch and main under heavy machine load.",
+    "files": [
+      "/home/user/wt/aim-trigger/cs2bot/stats/aim_engaged.py",
+      "/home/user/wt/aim-trigger/cs2bot/stats/build_aim.py",
+      "/home/user/wt/aim-trigger/tools/aim_ballistics.mjs",
+      "/home/user/wt/aim-trigger/tools/aim_figure.py",
+      "/home/user/wt/aim-trigger/web/js/sim/aim.js",
+      "/home/user/wt/aim-trigger/web/js/sim/body.js",
+      "/home/user/wt/aim-trigger/web/js/sim/ballistics.js",
+      "/home/user/wt/aim-trigger/web/js/sim/combat.js",
+      "/home/user/wt/aim-trigger/web/js/sim/world.js",
+      "/home/user/wt/aim-trigger/web/data/stats/aim.json",
+      "/home/user/wt/aim-trigger/tests/sim_aim.mjs",
+      "/home/user/wt/aim-trigger/tests/test_aim_engaged.py",
+      "/home/user/wt/aim-trigger/docs/SIM.md",
+      "/home/user/wt/aim-trigger/docs/STATS.md",
+      "/home/user/wt/aim-trigger/docs/CONTRACTS.md",
+      "/home/user/wt/aim-trigger/docs/PROS_VS_BOTS.md",
+      "/home/user/wt/aim-trigger/docs/SCORECARD.md",
+      "/home/user/wt/aim-trigger/docs/img/sim_aim_calibration.png",
+      "/home/user/wt/aim-trigger/web/data/sim/sim_rules.json",
+      "/home/user/wt/aim-trigger/web/data/sim/sim_learned.json",
+      "/home/user/wt/aim-trigger/web/data/sim/sim_learnedT_vs_rulesCT.json",
+      "/home/user/wt/aim-trigger/web/data/sim/scorecard.json",
+      "/home/user/wt/aim-trigger/web/data/sim_replays/",
+      "/home/user/wt/aim-trigger/web/data/blindtest/"
+    ],
+    "measured": [
+      {
+        "quantity": "Pro gun hurts missing from the old aim cache (killing shots, victim dead on the shot tick)",
+        "value": "4,174 of 12,172 (34%); 53% of them headshots, damage p50 105",
+        "source": "old cache shots.json; build_aim.py export fix (cache v2)"
+      },
+      {
+        "quantity": "Pro hurts with no enemy within 10° of the tick view, after the fix",
+        "value": "209 (was 3,256); replay explains 55",
+        "source": "aim.json ballistics.calibration.hits_outside_population"
+      },
+      {
+        "quantity": "Fast-view (>=256 deg/s) shots / hurts",
+        "value": "0.66% of gun shots (509), 0.41% of hurts (50, 22% heads)",
+        "source": "aim.json ballistics.flick_shots"
+      },
+      {
+        "quantity": "Sub-tick shot moment of fast-view shots, replay log-likelihood",
+        "value": "uniform -0.181, tick view -0.244, closest approach -0.227, closest+16 ms jitter -0.177 (best)",
+        "source": "aim_ballistics.mjs flickShots"
+      },
+      {
+        "quantity": "Replay on corrected population (63,310 shots): hit rate / head share of hits, predicted vs actual",
+        "value": "16.4% vs 18.8%; 16.8% vs 23.6% (11.8% heads with the old hitboxes)",
+        "source": "aim.json ballistics.calibration.overall"
+      },
+      {
+        "quantity": "Hitbox refit log-likelihood (hitgroup)",
+        "value": "-0.6435 -> -0.6309 (head 67.5 r4.8, spine_3 57, spine_2 48, arms -6/-4)",
+        "source": "aim_ballistics.mjs --fit"
+      },
+      {
+        "quantity": "Tracking noise fit (train runs 7,505; check 2,249)",
+        "value": "omega 10.0 rad/s pooled (13.9 to 8.4 by band), zeta 1.23; speed acf lag1/2 pro 0.77/0.41 vs fit 0.74/0.42 vs OU -0.05/-0.04; h reversals check 1.13/s pro vs OU 13.3",
+        "source": "aim.json tracking_noise"
+      },
+      {
+        "quantity": "Trigger hazard check on pros' own val+test trajectories: first-shot head error p50 (pro / model / time-only)",
+        "value": "all 1.36 / 1.44 / 2.49 deg; aimed 1.13 / 1.17 / 1.71; flick 2.62 / 2.93 / 6.54",
+        "source": "aim.json trigger.check.val_test"
+      },
+      {
+        "quantity": "Trigger: first-shot time p50 on val+test (pro / model)",
+        "value": "0.30 / 0.28 s; readiness median aimed 0.109 s, flick 0.056 s",
+        "source": "aim.json trigger"
+      },
+      {
+        "quantity": "Rifle release after a kill (train p10/p50/p90; val+test p50)",
+        "value": "0.19 / 0.36 / 0.47 s; 0.34 s; 3.0 tail bullets",
+        "source": "aim.json pulls.release_after_kill_s"
+      },
+      {
+        "quantity": "Rifle pull starts after moving: share without stop; stop->shot p50",
+        "value": "35% (val+test 32%); 0.062 s",
+        "source": "aim.json pulls.stop_to_shot"
+      },
+      {
+        "quantity": "Rifle strafes between pulls (train / val+test)",
+        "value": "1.42 / 1.38 per s; key-hold p50 0.13 s",
+        "source": "aim.json pulls.strafes_between_pulls"
+      },
+      {
+        "quantity": "Pull continuation check (val+test, rifle, by distance 0-500..2000-3000 u, pro vs model)",
+        "value": "0.85/0.84/0.76/0.68/0.66 vs 0.87/0.83/0.76/0.70/0.65",
+        "source": "aim.json pulls.continuation.check"
+      },
+      {
+        "quantity": "Pro first-shot head error p50 / TTK p50 after the cache fix",
+        "value": "1.55 deg (was 1.73); TTK 0.19 s with p25 = 0 (one-shot kills; was 0.30)",
+        "source": "aim.json shots, ttk_s"
+      },
+      {
+        "quantity": "Bot yaw reversals in appearance windows by distance (0-300/300-600/600-1000/1000-1500/1500-2200 u), bot vs pro",
+        "value": "2.41/1.24/0.45/0.20/0.13 vs 2.50/1.69/1.04/0.65/0.34; yaw speed p50/p90 6.7/53.9 vs 4.8/65.0",
+        "source": "bot_appwin.mjs (15 rounds), pro_appwin.py"
+      },
+      {
+        "quantity": "Rule-brain cost",
+        "value": "0.246 ms/tick (sim_engine perf test, loaded machine); 300-round runs 0.40-0.42 ms/tick both before and after",
+        "source": "tests/sim_engine.mjs, runpool logs"
+      }
+    ],
+    "before_after": [
+      {
+        "metric": "Yaw reversals per engaged second",
+        "before": "5.96",
+        "after": "0.46",
+        "pro": "0.61"
+      },
+      {
+        "metric": "Yaw reversals per calm second",
+        "before": "0.143",
+        "after": "0.142",
+        "pro": "0.254"
+      },
+      {
+        "metric": "First-shot crosshair error to head p50 (all / aimed / flick)",
+        "before": "2.21 / 1.47 / 3.79 deg",
+        "after": "1.72 / 1.29 / 2.58 deg",
+        "pro": "1.55 / 1.19 / 3.55 deg (corrected aim.json)"
+      },
+      {
+        "metric": "First-shot error p50 by distance 0-500..2000-3000 u",
+        "before": "3.97/2.25/1.53/1.06/1.00",
+        "after": "3.55/1.69/1.05/0.64/0.56",
+        "pro": "3.57/1.59/0.99/0.71/0.54"
+      },
+      {
+        "metric": "Shots per kill",
+        "before": "28.8",
+        "after": "19.0",
+        "pro": "16.7 (rifles 19.5)"
+      },
+      {
+        "metric": "Rifle headshot kills",
+        "before": "42.5%",
+        "after": "48.5%",
+        "pro": "54.0%"
+      },
+      {
+        "metric": "Head share of rifle bullet hurts",
+        "before": "13.0%",
+        "after": "16.4%",
+        "pro": "22.0% (replay population incl. killing shots)"
+      },
+      {
+        "metric": "Time to kill p50",
+        "before": "0.44 s",
+        "after": "0.44 s",
+        "pro": "0.19 s (one-shot kills included)"
+      },
+      {
+        "metric": "Reaction p50 (all / aimed / flick)",
+        "before": "328 / 297 / 375 ms",
+        "after": "375 / 312 / 438 ms",
+        "pro": "297 / 281 / 359 ms"
+      },
+      {
+        "metric": "Rifle hit rate overall (target within 10 deg)",
+        "before": "17.3%",
+        "after": "21.6%",
+        "pro": "22.5% (combat.json, no killing shots)"
+      },
+      {
+        "metric": "Rifle hit standing by distance 0-500/500-1000/1000-1500/1500-2000",
+        "before": "26.3/18.4/14.6/11.6%",
+        "after": "31.4/22.8/18.5/16.3%",
+        "pro": "28.1/26.1/21.4/18.8%"
+      },
+      {
+        "metric": "Rifle tap/burst/spray, shots per pull",
+        "before": "24/39/37%, 4.07",
+        "after": "32/39/30%, 3.66",
+        "pro": "34/30/37%, 4.32"
+      },
+      {
+        "metric": "Rifle taps by distance (close -> far)",
+        "before": "13% -> 61%",
+        "after": "23% -> 47%",
+        "pro": "7.5% -> 62%"
+      },
+      {
+        "metric": "Counter-strafe (rifle shots < 34% max speed)",
+        "before": "89.9%",
+        "after": "89.0%",
+        "pro": "86.4%"
+      },
+      {
+        "metric": "Velocity reversals per engaged moving second",
+        "before": "0.242",
+        "after": "0.271",
+        "pro": "0.411"
+      },
+      {
+        "metric": "T win",
+        "before": "60.0%",
+        "after": "53.0%",
+        "pro": "50.8%"
+      },
+      {
+        "metric": "Plant rate",
+        "before": "73.7%",
+        "after": "74.0%",
+        "pro": "56.9%"
+      },
+      {
+        "metric": "bomb_exploded / bomb_defused / time_ran_out",
+        "before": "47.0 / 14.3 / 17.0%",
+        "after": "37.7 / 21.0 / 14.3%",
+        "pro": "19.8 / 11.3 / 5.5%"
+      },
+      {
+        "metric": "ct_killed / t_killed",
+        "before": "13.0 / 8.7%",
+        "after": "15.3 / 11.7%",
+        "pro": "31.0 / 32.4%"
+      },
+      {
+        "metric": "Kills per round",
+        "before": "5.96",
+        "after": "6.15",
+        "pro": "6.69"
+      },
+      {
+        "metric": "Duel won by first damage / standing vs moving",
+        "before": "0.852 / 0.739",
+        "after": "0.838 / 0.710",
+        "pro": "0.84 / 0.734"
+      },
+      {
+        "metric": "Scorecard rules close/off/far (of 131)",
+        "before": "32 / 61 / 38",
+        "after": "37 / 59 / 35",
+        "pro": "-"
+      }
+    ],
+    "tests": [
+      {
+        "name": "node tests/sim_engine.mjs (full)",
+        "result": "21/21 passed (rules 0.246 ms/tick under load)"
+      },
+      {
+        "name": "node tests/sim_aim.mjs",
+        "result": "10/10 passed (new: trigger and pull model, tracking noise)"
+      },
+      {
+        "name": "pytest tests/ (incl. new tests/test_aim_engaged.py, 7 tests)",
+        "result": "65 passed"
+      },
+      {
+        "name": "node tests/pvb_engine.mjs",
+        "result": "10/10 passed"
+      },
+      {
+        "name": "NODE_PATH=... node tests/sim_browser.mjs",
+        "result": "OK"
+      },
+      {
+        "name": "NODE_PATH=... node tests/viewer_smoke.mjs",
+        "result": "passed"
+      },
+      {
+        "name": "NODE_PATH=... node tests/scorecard_smoke.mjs",
+        "result": "50/50 passed"
+      },
+      {
+        "name": "NODE_PATH=... node tests/sandbox_smoke.mjs",
+        "result": "34/34 on the last branch run. Earlier runs under machine load (avg 7-10) failed the learned-brain frame-time check on both this branch (92-103 ms) and main snapshot 1723130 (80 ms, 62 ms), so it is load-dependent and not caused by this change"
+      },
+      {
+        "name": "Determinism / no-wallhack (sim_engine tests 12, 13)",
+        "result": "passed"
+      }
+    ],
+    "screenshots": [
+      "/home/user/wt/aim-trigger/docs/img/sim_aim_calibration.png (looked at; 4 panels. Bot first-shot error medians lie on the pros' at every distance. The trigger hazard overlays the pros' first-shot error quantiles on their own val/test paths, where the time-only rule is 1.5-2.5x off. Bot hit rate per bullet sits above the pros' recorded hits, 24% vs 16% at bullet 1)"
+    ],
+    "open_issues": [
+      "Reaction is slower than pros: p50 375 vs 297 ms (flick case 438 vs 359). After a flick the bots keep the measured residual until a correction and wait for the crosshair: their first-shot error after a flick is 2.58 deg vs the pros' 3.55. The pros' post-flick path and click timing need measuring; the hazard has no time-since-flick term.",
+      "Time to kill p50 is 0.44 vs 0.19 s. About a quarter of pro kills come from a first shot that kills (TTK 0); fewer than a tenth of bot kills do. The replay itself under-predicts heads (16.8% vs 23.6%), mostly on standing targets (14.5 vs 23.1%), so the proxy hitbox pose is the remaining cause.",
+      "Tracking micro-motion: the bots use the pros' within-run level as the stationary sd. Their in-run error speed is therefore about 0.6x the pros' (300-600 u reversals 0.58 vs 2.50 /s). Using the level that reproduces within-run speed would double the hold error and give 1.25 engaged reversals/s. The missing piece is corrective submovements during holds. Engaged reversals overall are 0.46 vs 0.61.",
+      "Pull length: pro continuation depends mostly on distance and bullet index; the bullet-on-target term is weak in the data because the recoil table is a proxy. The emergent tap mix is flatter than the pros': 23% -> 47% from close to far vs 7.5% -> 62%; 3.66 vs 4.32 shots per pull.",
+      "combat.json (build_combat.py, outside this area) also selects shots by enemies alive on the shot tick. Its hit table, headshot hurts and reaction times therefore miss every killing shot, and the scorecard still compares against them. It needs the same fix as the aim cache v2.",
+      "Remaining chosen numbers in the engagement path (listed in SIM.md Known gaps): the lognormal form of readiness, the 1 s correction re-check window beyond the measured 1 s, the 0.5 s ADAD alternation window, the min(0.55 RT, 0.16 s) pre-aimed onset, and the quantile tails.",
+      "The shared machine was heavily loaded by other jobs. Output regeneration took about 7 min wall for sim_rules, and perf numbers vary with load.",
+      "The aim cache moved to $CS2_PROCESSED/stats/aim_v2 (cold rebuild about 3.5 min). The old stats/aim cache is untouched."
+    ]
+  },
+  "workflowProgress": [
+    {
+      "type": "workflow_phase",
+      "index": 1,
+      "title": "Build"
+    },
+    {
+      "type": "workflow_agent",
+      "index": 1,
+      "label": "build:aim-trigger",
+      "phaseIndex": 1,
+      "phaseTitle": "Build",
+      "agentId": "aacb5b7e30ed03cba",
+      "model": "claude-opus-5-5",
+      "state": "done",
+      "startedAt": 1796219568893,
+      "queuedAt": 1796219568886,
+      "attempt": 1,
+      "lastToolName": "StructuredOutput",
+      "lastToolSummary": "sim/aim-trigger (worktree /home/user/wt/aim-trigger, HEAD 5…",
+      "promptPreview": "You are an engineer on \"cs2bot\": a bot that plays Counter-Strike 2 like professional players, learned from pro match data (one map, de_dust2, top-down browser simulator). The owner wants it \"as good and as realistic as possible\"; reachable only through the final result, so decide and document.\n\nCONTINUATION: a first attempt at this task was cut off by a usage limit after its first measurements (no…",
+      "promptFramed": true,
+      "lastProgressAt": 1796225043686,
+      "tokens": 755185,
+      "toolCalls": 272,
+      "durationMs": 5474792,
+      "resultPreview": "{\"branch\":\"sim/aim-trigger (worktree /home/user/wt/aim-trigger, HEAD 5287fb2; main 1723130 (PR #21 movement) merged in at 08fc3cc; main had not advanced again at the end; nothing pushed)\",\"summary\":\"The engagement path is now measured mechanism end to end, and the wiggle is gone.\\n\\n**What changed**\\n- **Tracking noise.** The Ornstein-Uhlenbeck noise in aim.js added white per-tick increments, whic…"
+    }
+  ],
+  "totalTokens": 755185,
+  "totalToolCalls": 272
+}

@@ -1,0 +1,316 @@
+[
+ {
+  "id": "F1",
+  "title": "The same seed gives a different round depending on what was run before: the appearance-point cache is shared across worlds",
+  "severity": "high",
+  "files": [
+   "web/js/sim/rulebrain.js",
+   "web/js/sim/tactics.js",
+   "tests/sim_engine.mjs",
+   "docs/SIM.md",
+   "web/data/sim/sim_rules.json"
+  ],
+  "evidence": "rulebrain.js:957 stores the cache on the shared context (`w.ctx.appearCache`). tactics.js:153-156 keys it by 64 u / 32 u cells but stores the result computed from the first exact query, and clears it at 60,000 entries, so a later round gets results that depend on earlier rounds. Repro (fresh context, full_round_rifles): seed 5 alone ends 'T bomb_exploded t=122.469, 94 events, 3 kills'. The same context after seeds 1-4 gives seed 5 as 'CT bomb_defused t=130.875, 236 events, 8 kills'. `node tools/simulate.mjs --rounds 1 --seed 5` prints 'T bomb_exploded 122.5 s', but the committed sim_rules.json rounds_list says seed 5 = CT bomb_defused 130.875. docs/SIM.md:80 says 'the same seed always gives the same round. This is tested.' The determinism test (sim_engine.mjs:349-363) runs seed 7 twice in a row on a warm cache, so it cannot catch this.",
+  "repro": "From the repo root of a worktree: node /tmp/claude-0/-home-user/8ad92c52-0ef9-5075-938a-10d9ebfe7ec4/scratchpad/qa_det.mjs (copy it to the root first, since it imports ./web/js/sim/index.js). Or compare `node tools/simulate.mjs --scenario full_round_rifles --rounds 1 --seed 5` with rounds_list seed 5 in web/data/sim/sim_rules.json.",
+  "fix": "Make the cache per world (`w.appearCache`), or compute the cached value from the quantized key (cell centres) so it is a pure function of the key. Tried in the worktree: with `w.appearCache`, seed 5 is identical fresh, after seeds 1-4, and on reset, and cost is unchanged (0.116 ms/tick over 10 rounds). Extend the determinism test to run seed N fresh and after other seeds. Regenerate sim_rules.json.",
+  "fixable_autonomously": true,
+  "verify": {
+   "id": "F1",
+   "verdict": "confirmed",
+   "severity": "high",
+   "reasoning": "rulebrain.js:957 keeps the appearance-point cache on the shared context (w.ctx.appearCache). tactics.js:153-156 keys it by quantized cells (64 u for src, grid for dst, 24 u for eye z) but stores the result of the first exact query. It also clears the cache at 60,000 entries. So what a later round gets back depends on every earlier round that shared the ctx. No other sim cache depends on query order: nav portalCache uses exact keys, and combat normCache and spots spotCache/expCache are pure functions of their keys. docs/SIM.md:80 says 'the same seed always gives the same round. This is tested.' The determinism test (tests/sim_engine.mjs:349-363) runs seed 7 twice on a cache that is already warm, so it cannot catch this. The committed per-seed rows of sim_rules.json cannot be reproduced one seed at a time.",
+   "reproduced": "Worktree at main 0b2e448, which adds only CLAUDE.md and docs/DESIGN.md over d97f53e. Ran the reviewer's qa_det.mjs. A fresh ctx with seed 5 gives 'T bomb_exploded t=122.469 events=94, 3 kills'. Seed 5 after seeds 1-4 on the same ctx gives 'CT bomb_defused t=130.875 events=236, 8 kills', and reset(5) gives the same. `node tools/simulate.mjs --scenario full_round_rifles --rounds 1 --seed 5` prints 'T bomb_exploded 122.5 s plant B @ 82.5, 3 kills'. The sim_rules.json rounds_list has seed 5 = CT bomb_defused 130.875, 8 kills. I then changed the cache to per world (w.appearCache) and re-ran: all three runs give the same result, T bomb_exploded t=122.469, 94 events.",
+   "corrected_fix": "In rulebrain.js _appear, use `const cache = w.appearCache || (w.appearCache = new Map());` so each World (new on loadScenario/reset) has its own cache. Better still, make appearancePoint a pure function of its key by computing it from the quantized cell centres; then a shared cache is also safe. Extend the determinism test: run seed N on a fresh ctx, run seeds 1..k then seed N on another ctx, and assert the results are equal. Regenerate web/data/sim/sim_rules.json (and any exported sim replays) so the per-seed rows match a single-seed run."
+  }
+ },
+ {
+  "id": "F2",
+  "title": "The no-wallhack test misses a body that aims through walls, a brain that reads enemies via world.bodies, and the learned brain",
+  "severity": "medium",
+  "files": [
+   "tests/sim_engine.mjs",
+   "docs/SIM.md"
+  ],
+  "evidence": "The test only proxies `wd.players` / `wd.byPid` while `brain.tick` runs (sim_engine.mjs:408-426). For bodies it only checks that `body.target` and shots are at seen enemies (427-439). I injected two wallhacks in my worktree; both pass with 0 violations. (a) body.js `_desiredAngles` aims the crosshair at the nearest living enemy's true position through walls: test prints 'ok no wallhack', 1624 target checks. (b) rulebrain.js `_situation` reads every enemy's true x/y via `w.bodies.get(pid).p` and treats it as a seen threat: test prints 'ok no wallhack', 792 reads 'all while seen'. Also not covered: references cached outside tick, `onKill(world, victim, attacker)` (called outside the proxy with raw objects), and the learned brain (full_round_rifles is rules vs rules). docs/SIM.md:141-146 lists the learned brain and body rules and says 'tests/sim_engine.mjs checks this'.",
+  "repro": "Standalone copy of the test: /tmp/claude-0/-home-user/8ad92c52-0ef9-5075-938a-10d9ebfe7ec4/scratchpad/qa_wh.mjs (put it in tests/ of a worktree, run `node tests/qa_wh.mjs --quick`). Add either injection and it still prints 'WALLHACK TEST PASSED'.",
+  "fix": "Instrument at the source. While brains and bodies run, make enemy player objects (wherever they are reached from: players, byPid, bodies[].p, callbacks) proxies or getters that log reads of sensitive fields unless the enemy is in the reader's or team's seen set. Check body look targets (cmd.look and lost/hurtBy aim) against memory. Run one instrumented round with the learned brain. Add a mutation self-test that injects a known wallhack and asserts the checker fails.",
+  "fixable_autonomously": true,
+  "verify": {
+   "id": "F2",
+   "verdict": "partly",
+   "severity": "low",
+   "reasoning": "The gap in the test is real. The proxy only swaps wd.players and wd.byPid while brain.tick runs (sim_engine.mjs:408-426). Reads through w.bodies.get(pid).p, references kept between ticks, or the onKill arguments go unchecked. Body checks cover only body.target and shots, not look direction. The learned brain is never run under instrumentation. But the reviewer showed no actual wallhack in the shipped code. The rule brain reaches enemy players only via byPid (instrumented), and onKill reads positions only for own-team victims (rulebrain.js:140-150). The learned brain's computeFeatures (web/js/brain/features.js:67-68) reads own players and the memory snapshot only. body._engagement records `lost` from the true position one tick after LOS breaks, which is negligible. The test is not vacuous: it does fail on reads through players/byPid. What is wrong is coverage and wording. docs/SIM.md:141-146 lists 'The learned brain reads only its features' and then says 'tests/sim_engine.mjs checks this', but the learned brain is not checked, and the rule-brain claim holds only for the instrumented channel. That makes this a low-severity test and doc overclaim, not a medium defect.",
+   "reproduced": "Copied qa_wh.mjs (a faithful copy of the test plus a final print) into tests/ of my worktree. Injected into rulebrain._situation a loop that reads b2.p.x/y of every living enemy through w.bodies. `node tests/qa_wh.mjs --quick` printed 'ok no wallhack ... 1345 target checks, 462 enemy-state reads (all while seen)' and 'WALLHACK TEST PASSED', with 70,433 raw enemy reads injected. Grepped brain code (rulebrain, learnedbrain, tactics, utility, brain/features.js, knowledge.js) for an actual leak and found none.",
+   "corrected_fix": "Strengthen the test rather than the sim. While each brain's tick and onKill run, wrap the enemy player objects reached via world.players, world.byPid and world.bodies (body.p) in the same logging proxy. Also check that body look targets (cmd.look.at and the hurtBy/lost aims) come from memory. Add one instrumented round with the learned brain (setBrain('CT','learned')). Add a mutation self-test that injects a known bodies-based read and asserts the checker reports it. Until then, reword SIM.md:141-146 so it says exactly what the test covers and that the learned brain is not covered."
+  }
+ },
+ {
+  "id": "F3",
+  "title": "Learned-brain CTs freeze 50-62 u from the bomb and never defuse (adapter range differs from the body range)",
+  "severity": "medium",
+  "files": [
+   "web/js/sim/learnedbrain.js",
+   "web/js/sim/body.js",
+   "web/js/sim/world.js"
+  ],
+  "evidence": "learnedbrain.js:53 sets `cmd.action='defuse'; cmd.dir=null` within 62 u (world DEFUSE_RANGE, world.js:18). body.js:441 `_atActionSpot` only presses use within 50 u. Between 50 and 62 u the body gets no movement and no use. I forced the model output to intent_pick 'defuse' with move toward the bomb (b_retake_2v3, lone kit CT, Ts dead). Starting at 45 u: bomb_defused. At 56 u and 60 u: bomb_exploded with the CT still at 56.0 / 60.0 u. Walking in from 200 u or 297 u: stopped at 55.9 / 50.5 u, bomb exploded. From 150 u and 250 u: stopped at 49.7 / 46.8 u, defused. So whether the trained model can defuse depends on where its 8 Hz decision lands.",
+  "repro": "node /tmp/claude-0/-home-user/8ad92c52-0ef9-5075-938a-10d9ebfe7ec4/scratchpad/qa_defuse.mjs 45,56,60 and qa_defuse.mjs 150,200,250,300 walk (from a worktree root).",
+  "fix": "Use one range: make `_atActionSpot` use DEFUSE_RANGE (and the z check), or have the adapter keep steering (cmd.goal = bomb) until the body can start the defuse. Add a test with a fixed decide() output.",
+  "fixable_autonomously": true,
+  "verify": {
+   "id": "F3",
+   "verdict": "confirmed",
+   "severity": "medium",
+   "reasoning": "The adapter and the body use different defuse ranges. learnedbrain.js:53 sets action 'defuse' with dir=null whenever the CT is within 62 u of the bomb (the world DEFUSE_RANGE, world.js:18/387). body.js:437-441 _atActionSpot presses use only within 50 u. Between 50 and 62 u the body has no action spot, no dir and no goal, so the wish is null and the CT stands still. On the next decision the model says 'defuse' again and he stays frozen until the bomb explodes. docs/SIM.md:388 states that intent_pick 'defuse' triggers the action within 62 u, which is false for 50-62 u. The rule brain is not affected because it sets cmd.goal = bomb. Whether the trained learned brain can defuse therefore depends on where its 8 Hz decision lands.",
+   "reproduced": "Ran the reviewer's qa_defuse.mjs (b_retake_2v3, lone kit CT, decide() forced to defuse and move toward the bomb). Starting at 45 u: bomb_defused. At 56 u: bomb_exploded at 56.0 u. At 60 u: exploded at 60.0 u. Walking in: 150 u defused (stopped 49.7 u), 200 u exploded (stopped 55.9 u), 250 u defused (46.8 u), 297 u exploded (50.5 u). Then I set the body threshold to 60 u with a z check: 56 u and walk-ins from 200 and 297 u now defuse, but 60.0 u still explodes. So one shared constant, or steering, is required.",
+   "corrected_fix": "In learnedbrain._command, when intent_pick is 'defuse' and the bomb is planted, set cmd.action='defuse' and cmd.goal={x,y,z of the bomb}, and clear cmd.dir only once the body can start the defuse. The body then walks in with its existing goal steering and starts at its own threshold. Also export one predicate from world.js (2-D <= DEFUSE_RANGE and |dz| < 64) and use it in body._atActionSpot, so the body, the adapter and the world agree. Add a test that forces a fixed decide() output at 45/56/61 u and walking in from 200/300 u, and asserts bomb_defused."
+  }
+ },
+ {
+  "id": "F4",
+  "title": "Same-tick shots resolve in pid order, so Ts (pids 0-4) always shoot first and CTs lose about 10% of their death-tick shots",
+  "severity": "medium",
+  "files": [
+   "web/js/sim/world.js",
+   "web/data/scenarios/full_round_rifles.json"
+  ],
+  "evidence": "world.js:216 runs `for (const p of living) if (p.alive) this._act(p)` in pid order, and every shipped scenario gives T pids 0-4 and CT pids 5-9. When both players' bodies decide to fire in the same tick, the T's shot resolves first, and a CT it kills never fires. 60 rounds of full_round_rifles: 16 of 162 CT gun deaths came in a tick where the CT had already decided on a shot with the gun ready, and that shot was dropped. The same happened to 0 of 191 T deaths. This bias pushes toward T in a sim whose T win rate (56.3%) is already above the target band.",
+  "repro": "node /tmp/claude-0/-home-user/8ad92c52-0ef9-5075-938a-10d9ebfe7ec4/scratchpad/qa_order.mjs 60 (from a worktree root): prints 'T 0, CT 16'.",
+  "fix": "Resolve fire simultaneously: collect each living player's fire decision, then apply hits after all players have acted, so players killed this tick still shoot. Or process `_act` in a per-tick shuffled order from the seeded misc RNG. Re-measure the T win rate on the 1,200-round seeds.",
+  "fixable_autonomously": true,
+  "verify": {
+   "id": "F4",
+   "verdict": "partly",
+   "severity": "low",
+   "reasoning": "The mechanism is real. world.js:216 resolves _act in pid order, and every shipped scenario gives Ts pids 0..k and CTs the higher pids (checked all 6 scenario files). In a same-tick exchange the T's shot always resolves first, so a CT killed that tick loses his shot, never the reverse. SIM.md:80 discloses 'Players are processed in pid order' but not this team bias. Sequential processing itself is Source-like; the defect is that the order is tied to team. The size is overstated, though. 16 dropped CT shots in 60 rounds is 0.27 per round. At about 15 shots per kill in the sim (sim_rules shots_per_kill 15.08, rifle hit prob about 0.3), that is about 0.02 extra T deaths per round against about 3.3. That is well under 1 point of T win rate, so it cannot explain the 56% vs 45-55% band. Note also that the 'T 0' count is guaranteed by construction, since a T victim can never have a higher pid than a CT killer.",
+   "reproduced": "Ran the reviewer's qa_order.mjs 60 on main 0b2e448. Output: 'kills of T 191, of CT 162; victims whose same-tick shot was dropped because the killer has a lower pid: T 0, CT 16'. Read world.step (world.js:205-222) and _act/fire (330-351, 409-413).",
+   "corrected_fix": "Remove the team correlation without inventing new rules. Either process _act in a per-tick order shuffled with a seeded RNG stream (for example a 'order' fork of the world RNG, so determinism holds), or give scenarios interleaved pids. Fully simultaneous resolution is an option too, but it creates double kills more often than the game does. Re-measure on the 1,200-round seeds and say in SIM.md how same-tick shots resolve."
+  }
+ },
+ {
+  "id": "F5",
+  "title": "First-arrival and reach references use all pro rounds, but the full-buy scenario is compared with them",
+  "severity": "medium",
+  "files": [
+   "web/js/sim/recorder.js",
+   "tools/scorecard.mjs",
+   "docs/SIM.md",
+   "tools/sim_pro_reference.py"
+  ],
+  "evidence": "recorder.js:480 passes `times: combat.times` (all 799 rounds, including pistol and eco) even when `reference.group` is 'full_buy'. The scorecard 'First arrival' rows (scorecard.mjs:123-124) and the SIM.md Results tables use them. docs/SIM.md:564 says the comparison group is full buy. I recomputed CT first arrival from last_place_name with the sim_pro_reference.py full-buy filter (364 rounds); my all-rounds recompute matches combat.json within 0.005. Full buy, reach / p50: LongDoors 0.692 / 15.1 s, Catwalk 0.544 / 23.4 s, Middle 0.563 / 48.2 s, UpperTunnel 0.321 / 50.8 s. The all-round values used are 0.603 / 15.6, 0.577 / 16.3, 0.603 / 31.1, 0.341 / 36.4. Sim: Catwalk 22.6 s (fits full buy; the docs call it 6 s late), Middle 25.1 s (23 s early, not 6), UpperTunnel 23.8 s (27 s early, not 13). Several reported gaps and 'met' calls change.",
+  "repro": "AWPY_DATA_DIR=/home/user/cs2-data/awpy-data /home/user/cs2-venv/bin/python /tmp/claude-0/-home-user/8ad92c52-0ef9-5075-938a-10d9ebfe7ec4/scratchpad/pro_reach.py (about 4 min; set ROOT inside it to a checkout).",
+  "fix": "Write times (first arrival and reach per place and side) per group (all / full_buy / other) from sim_pro_reference.py or build_combat.py. Make proReference pick the scenario's group. Regenerate the scorecard and update the SIM.md tables.",
+  "fixable_autonomously": true,
+  "verify": {
+   "id": "F5",
+   "verdict": "confirmed",
+   "severity": "medium",
+   "reasoning": "recorder.js:480 passes `times: combat.times` whatever the group. combat.json times come from build_combat.py extract_times over all valid rounds (799, pistol and eco included). tools/scorecard.mjs:120-128 builds the First arrival rows from R.times, and the docs/SIM.md Results tables use the same values (lines 578-579, 625-646). Yet SIM.md:564 says the comparison group is the pro full-buy rounds. Not disclosed anywhere. In full-buy rounds CTs reach Middle and UpperTunnel much later, so several reported gaps are wrong. The same all-round numbers also served as calibration targets: SIM.md:294 tunes CT info plays toward 60/58/60% reach (full buy: 69/54/56%), and SIM.md:281 times T hold releases from times.T.",
+   "reproduced": "Ran the reviewer's pro_reach.py against my worktree (same full-buy filter as tools/sim_pro_reference.py, 364 of 799 rounds). all: LongDoors 0.603/15.6 s, Catwalk 0.577/16.3, Middle 0.608/30.8, UpperTunnel 0.345/35.7 (matches combat.json 0.603/15.6, 0.577/16.3, 0.603/31.1, 0.341/36.4). full_buy: LongDoors 0.692/15.1, Catwalk 0.544/23.4, Middle 0.563/48.2, UpperTunnel 0.321/50.8. sim_rules.json CT: Catwalk p50 22.63, Middle 25.07, UpperTunnel 23.82, with reference.group 'full_buy'. So Catwalk is 0.8 s early rather than 6 s late, Middle 23 s early rather than 6, and UpperTunnel 27 s early rather than 13.",
+   "corrected_fix": "Have build_combat.py (or sim_pro_reference.py) write times per group (all / full_buy / other), using the same full-buy definition as pro_reference.json. Make proReference pick times[group]. Regenerate the scorecard and the SIM.md first-arrival and reach tables. Re-check the CT info-play calibration and the T hold timing against the full-buy values."
+  }
+ },
+ {
+  "id": "F6",
+  "title": "Post-plant deaths include C4 deaths after round_end, which the hard-coded pro reference excludes",
+  "severity": "medium",
+  "files": [
+   "web/js/sim/world.js",
+   "web/js/sim/recorder.js",
+   "tools/sim_timeline.mjs",
+   "docs/SIM.md"
+  ],
+  "evidence": "world.js:485-497 calls `_end('T','bomb_exploded')` and then applies blast damage, so C4 kills come after round_end. recorder.js:311 counts every kill in deaths_per_round, and kills_per_round counts them too. My recompute of the full-buy pro deaths over the 40 matches: counting only deaths at tick <= end_tick gives pre T 3.016 / CT 2.42, post T 0.547 / CT 0.703, which matches the hard-coded 3.02 / 2.42 / 0.55 / 0.70. Including after-end deaths gives post 0.61 / 0.725. sim_rules.json has 14 C4 kills (13 T) in 100 rounds, so 0.13 of the reported 0.90 T post-plant deaths are off-definition; like for like it is about 0.77 vs 0.55. Separately, pros almost never die to the C4 (2 deaths within 2 ticks of 137 explosions). In the sim, wounded Ts that start their escape at under 7 s left die 1,061-1,239 u from the bomb (seeds 16, 24, 39).",
+  "repro": "python3 -c \"import json;s=json.load(open('web/data/sim/sim_rules.json'));print(sum(1 for k in s['kills'] if k[7]==49))\" prints 14. Pro numbers: /tmp/claude-0/-home-user/8ad92c52-0ef9-5075-938a-10d9ebfe7ec4/scratchpad/pro_deaths.py. C4 victims: qa_c4.mjs 40.",
+  "fix": "In the recorder, count only deaths at or before endT (or tag C4 kills after the round end and leave them out of deaths_per_round, kills_per_round and timeline). Optionally make the T post-plant escape HP-aware or earlier. Regenerate the summaries.",
+  "fixable_autonomously": true,
+  "verify": {
+   "id": "F6",
+   "verdict": "partly",
+   "severity": "low",
+   "reasoning": "The definition mismatch is real. world.js:485-497 calls _end('T','bomb_exploded') and then applies the blast, so C4 kills are emitted after round_end. recorder.js:308/311 counts them in kills_per_round and in post_plant deaths. The hard-coded pro numbers (recorder.js:472) count only deaths at tick <= end_tick, and in the CS2 data every C4 death comes after end_tick: the blast damage lands 2-56 ticks after the bomb_exploded/round_end tick. So pro C4 deaths are excluded and sim C4 deaths are included. The scorecard row 'Kills per round ... all deaths, including the bomb' compared with 6.69 is therefore not like for like. Two parts of the report are off. (1) The pro side claim: pros do die to the bomb. 7 full-buy players (5 T, 2 CT) died to it in 72 explosions, not '2 within 2 ticks'. The sim's T C4 death rate (13 in 100 rounds) is still about 9x the pro rate (0.014 per round), so the behaviour gap is real and should not simply be hidden. (2) The proposed filter 'deaths at or before endT' does not work: sim C4 kills happen at t == endT, in the same tick after _end. No conclusion in the docs changes (T post-plant deaths stay well above pro either way: 0.77 vs 0.55), so the severity is low.",
+   "reproduced": "In sim_rules.json, 14 kills have weapon 49 (13 T). My own pro script over the 364 full-buy rounds gave pre<=end T 3.016 / CT 2.42 and post<=end T 0.547 / CT 0.703, which match the hard-coded 3.02/2.42/0.55/0.70. Including after-end deaths: post T 0.61 / CT 0.725. No-attacker deaths: 8, of which 7 were in exploded rounds, at +2, +5, +29, +48, +49, +51 and +56 ticks after end_tick. Event dumps (e.g. 550503b676 round 15) show bomb_exploded and round_end at the same tick and the player_hurt/player_death 45-48 ticks later.",
+   "corrected_fix": "In the recorder listener, flag kills emitted while w.over is already true (the C4 blast after round_end) and leave them out of deaths_per_round, kills_per_round and the timeline. A time filter cannot do this because the kill's t equals endT. Report them separately as c4_deaths_per_round {T, CT} against a measured pro reference (full buy: deaths with no attacker after end_tick in bomb_exploded rounds, about T 0.014 / CT 0.005 per round). Fix the scorecard note on 'Kills per round'. Optionally start the T post-plant escape earlier or make it HP-aware, since sim Ts die to the bomb far more often than pros."
+  }
+ },
+ {
+  "id": "F7",
+  "title": "C4 blast halves damage for any armor > 0, ignores the armor cap, and never reduces armor",
+  "severity": "low",
+  "files": [
+   "web/js/sim/world.js"
+  ],
+  "evidence": "world.js:495 does `if (p.armor > 0) dmg *= 0.5` and passes rawArmor 0. The CCSPlayer::OnTakeDamage rule that combat.js uses for guns (ratio 0.5, bonus 0.5) gives health = dmg - 2*armor once 0.25*dmg > armor. Repro: a CT with 100 HP and 10 armor at 807 u / 844 u takes 95 / 87 and survives (5 / 13 HP, armor still 10). The formula gives 172 / 156, which is lethal.",
+  "repro": "node /tmp/claude-0/-home-user/8ad92c52-0ef9-5075-938a-10d9ebfe7ec4/scratchpad/qa_c4armor.mjs 800 0 and qa_c4armor.mjs 850 100 (from a worktree root).",
+  "fix": "Send the blast through the same armor split as guns (armor_ratio 1.0 so 0.5 to health, bonus 0.5, cap, armor decremented). Update the 'halved by armor' row in SIM.md.",
+  "fixable_autonomously": true,
+  "verify": {
+   "id": "F7",
+   "verdict": "confirmed",
+   "severity": "low",
+   "reasoning": "world.js:495-497 halves C4 damage for any armor > 0, ignores the armor cap and passes rawArmor 0, so armor never goes down. combat.js:143-147 implements the CCSPlayer::OnTakeDamage split with a cap for guns, and the sim's own heSplit (grenades.js:382-386) caps HE too. So the C4 is the one inconsistent path. SIM.md:95 does say 'halved by armor', so code and doc agree, but neither matches the game rule they cite. The practical impact is close to nil. The blast happens after the round has ended, so the lost armor decrement affects nothing. Shipped loadouts start with 100 armor, and the cap only binds when armor < 0.25 x raw in the band where the blast is survivable.",
+   "reproduced": "Reviewer's qa_c4armor.mjs: a CT with 100 HP and 10 armor at 807 u takes 95 and survives with 5 HP, armor still 10 (the capped formula gives 171.8, lethal). At 844 u he takes 87 and survives with 13 HP (formula 155.7). I also instrumented 60 full_round_rifles rounds: 23 explosions, 83 players hit by the blast, armor min 68 / p10 84, the cap would bind in 2 cases and lethality would change in 0.",
+   "corrected_fix": "Route the blast through the shared armor split: health = raw x 0.5 and armor = (raw - health) x 0.5, capped at the current armor (health = raw - armor/0.5). Pass both values to applyDamage so armor is decremented. Update the SIM.md:95 row to describe the actual rule."
+  }
+ },
+ {
+  "id": "F8",
+  "title": "Two aim metrics use different denominators than combat.json, despite the docs saying the definitions mirror it",
+  "severity": "low",
+  "files": [
+   "web/js/sim/recorder.js",
+   "cs2bot/stats/build_combat.py",
+   "docs/SIM.md"
+  ],
+  "evidence": "recorder.js:362 divides share_not_aimed_within_1_5s by not-aimed appearances. build_combat.py:394 divides by all non-prefired appearances. So the sim reports 0.102 against pro 0.065, but on the pro definition it is about 0.102 x (1 - 0.515) = 0.049. recorder.js:360 includes prefired appearances (4%) in share_already_aimed; the pro value (0.653) excludes them (m_t = notprefired). docs/SIM.md:480 says the definitions mirror the pro measurements.",
+  "repro": "Compare recorder.js:358-363 with build_combat.py:390-396. Values are in web/data/sim/sim_rules.json time_to_aim_ms and web/data/stats/combat.json time_to_aim_ms.",
+  "fix": "Use non-prefired appearances as the denominator for both shares, and all non-prefired appearances for share_not_aimed_within_1_5s, as build_combat.py does. Regenerate the summaries.",
+  "fixable_autonomously": true,
+  "verify": {
+   "id": "F8",
+   "verdict": "confirmed",
+   "severity": "low",
+   "reasoning": "Pro (build_combat.py:389-395): share_already_aimed = aimed[notprefired].mean(), and share_not_aimed_within_1_5s = (notprefired & ~aimed & no tta) / notprefired.sum(). Sim (recorder.js:358-362): share_already_aimed = aimed / all appearances, so prefired appearances are included, and share_not_aimed_within_1_5s = (!aimed & no tAim) / !aimed. The denominators differ, which contradicts SIM.md:480 ('The definitions mirror the pro measurements'). The impact is small. The sim's prefired share is 0.04, so already-aimed moves by at most about 2 points (0.515 to about 0.495 if the prefired ones were aimed) and stays FAR from 0.653. share_not_aimed_within_1_5s (0.102 vs pro 0.065) falls to about 0.05 on the pro definition, which flips its direction, but no scorecard row uses it; it appears only in the JSON.",
+   "reproduced": "Read recorder.js:346-363 and build_combat.py:376-395. sim_rules.json: share_already_aimed 0.515, share_not_aimed_within_1_5s 0.102, share_prefired 0.04, n_appearances 2066. combat.json: 0.653, 0.065, prefired 0.092. scorecard.mjs:160 compares the already-aimed share directly.",
+   "corrected_fix": "In recorder.js take notPre = re.filter(a => !a.prefire). Set share_already_aimed_at_appearance = notPre.filter(a => a.aimed).length / notPre.length and share_not_aimed_within_1_5s = notPre.filter(a => !a.aimed && a.tAim == null).length / notPre.length. Restrict the time-to-aim quantiles to non-prefired appearances as well. Regenerate the summaries and the scorecard."
+  }
+ },
+ {
+  "id": "STATS-2",
+  "title": "False claim that pro live times include tactical pauses; it is used to cap T executes at 80 s and truncates bot plant times",
+  "severity": "medium",
+  "files": [
+   "tools/sim_pro_reference.py",
+   "web/js/sim/recorder.js",
+   "web/js/sim/rulebrain.js",
+   "docs/SIM.md",
+   "web/data/sim/pro_reference.json"
+  ],
+  "evidence": "Over all 799 rounds, no round without a plant lasts more than 115.0 s of live time (= mp_roundtime 1:55), and the maximum with a plant is 153.75 s (< 115 + 41). So pauses never fall inside the freeze-end to round_end window, and every round over 120 s is a late plant (85 rounds). The claim still appears in sim_pro_reference.py:8, recorder.js:471 ('live time includes tactical pauses (share > 120 s: 0.173)'), SIM.md:564 and SIM.md:280 ('The arrival is capped at 80 s, because the measured times include tactical pauses'). rulebrain.js:175-177 acts on it: arrive = min(arrive, roundTime - 35). Result: 38.6% of pro full-buy plants happen after 90 s (max 114.4 s), but only 9% of bot plants do. Bot plant_t p75/p90 = 85.1/89.2 s against pro 96.9/105.9 s. The scorecard still says 'Plant time close (9%)' because the median of the five quantile errors hides the truncated tail.",
+  "repro": "With rounds recomputed from events (freeze_end..round_end): R[R.plant.isna()] live time max = 115.0 s; R.max = 153.75 s; full-buy plants after 90 s = 0.386 (n=207). Bot: sim_rules.json rounds_list plant_t share > 90 s = 0.090.",
+  "fix": "Remove the 'includes tactical pauses' wording from sim_pro_reference.py, recorder.js, SIM.md (and DATA.md quirk 7), and regenerate pro_reference.json. Re-derive the execute cap from the real constraint (plant must finish before 115 s) instead of roundTime - 35, or state a different reason if the cap is kept. Consider adding p75/p90 or a TV over plant-time bins so a truncated tail can't hide behind the median.",
+  "fixable_autonomously": true,
+  "verify": {
+   "id": "STATS-2",
+   "verdict": "partly",
+   "severity": "low",
+   "reasoning": "The data claim is false. Over the 799 pro_reference rounds, no round without a plant lasts more than 115.0 s of live time (= round time). The longest round is 153.75 s, and the longest gap from plant to round end is 41.0 s. All 85 rounds over 120 s have a plant, so there are no tactical pauses inside freeze_end..round_end. The 'includes tactical pauses' wording in sim_pro_reference.py:8 (also copied into pro_reference.json 'definition'), recorder.js:471, rulebrain.js:175, SIM.md:280/564 and DATA.md:97 quirk 7 is therefore wrong. rulebrain.js:177 does cap the arrival at roundTime - 35 = 80 s, and the bot's plant-time tail is truncated: 9.0% of bot plants come after 90 s against 38.9% of pro full-buy plants (n = 198 valid rounds). Two things lower the severity. First, the cap does not rest only on the false claim: SIM.md:595 records that a later execute cap was tried and reverted because it caused more time-outs. Second, the Plant time row shows the truncated tail openly (p90 89 vs 106). The 'close' status comes from the documented median-of-quantiles rule (SCORECARD.md:20), not a hidden error. So this is a false data statement plus a wrong stated justification, not a materially wrong number.",
+   "reproduced": "L.rounds over the 40 non-extra matches, filtered to winner and end > start (n = 799): rounds without a plant have max live time 115.0 s (top 5 all 115.0). With a plant: max 153.75 s, max plant_t 114.375 s, max (dur - plant_t) 41.0 s. Rounds > 120 s: 85, all with a plant. Pro full-buy plant share after 90 s: 0.389 (utility cache rounds, n = 198). Bot sim_rules.json rounds_list: n = 78, share > 90 s 0.090, p75/p90 85.1/89.2 s, max 111.8 s.",
+   "corrected_fix": "Replace the pause wording everywhere it appears (sim_pro_reference.py docstring, then rerun it to refresh pro_reference.json 'definition'; recorder.js:471 note; rulebrain.js:175 comment; SIM.md:280 and 564; DATA.md:97) with the true explanation: live time is at most 115 s before a plant, and rounds over 115 s are post-plant (40 s bomb timer). Keep the 80 s cap only with its real, measured reason (a later cap produced more time-outs, SIM.md:595) and list it as a proxy that truncates the pro plant-time tail (bot p90 89 s vs pro 106 s), or derive the cap from the measured arrival-to-plant time plus the 3.125 s plant. Optionally add a 'share of plants after 90 s' row so the tail is scored. CPU-only and autonomous."
+  }
+ },
+ {
+  "id": "STATS-3",
+  "title": "Scorecard claims a full-buy pro reference, but most rows use all rounds (pistol/eco included); some statuses flip",
+  "severity": "medium",
+  "files": [
+   "tools/scorecard.mjs",
+   "docs/SCORECARD.md",
+   "web/js/sim/recorder.js",
+   "cs2bot/stats/build_combat.py",
+   "docs/SIM.md"
+  ],
+  "evidence": "scorecard.mjs:340 / SCORECARD.md:7 say 'The pro side is the full-buy reference group... unless the scenario says otherwise'. In practice, proReference (recorder.js:474-484) takes reaction, aim, counter_strafe, hit_prob, burst, duels and times from combat.json, which is built over all 768 valid rounds. Heatmaps, intents_labelled, enemy blind durations and blinds per flash also cover all rounds. Only outcomes, deaths and utility per round are full-buy. The bot only plays full_round_rifles. Measured effects: (1) 'Counter-strafe share (all weapons)': pistols are 17.1% of pro rifle+pistol shots over all rounds but 1.0% in full-buy rounds (bot 1.4%). The pro value becomes 85.5% in full-buy rounds instead of 81.25%, so the row should be 2.8 pts 'close', not 7.0 pts 'off'. (2) 'T: share of rounds reaching each callout': 12.6 pts FAR against all-round pro, 11.6 pts 'off' against full-buy pro. (3) SIM.md:294/578 calibrate CT info plays to an all-round reach of 60/58/60% (Long doors/Catwalk/Middle); full-buy values are 69/54/56%. Full-buy CT median arrivals are Catwalk 22.0 s and Middle 47.7 s (all rounds: 16.0 / 30.8). Checked and negligible: heatmaps (r changes <= 0.04, no flips) and rifle headshot rate (54.1 vs 54.75%).",
+  "repro": "From the combat cache shots, with rounds flagged full-buy: rifle+pistol share under 34% max speed = 0.8125 over all rounds vs 0.8548 in full-buy rounds (pistol share 0.171 vs 0.010). Pro arrival times recomputed per round from last_place_name for the T reach row: 12.59 pts (all) vs 11.57 pts (full-buy).",
+  "fix": "Add a full_buy group to combat.json (at least counter_strafe, times, reaction/aim, burst/hit_prob) using the same full-buy rule as sim_pro_reference. Have proReference pick the group from scenario.reference, and write the group used on every scorecard row. Until then, correct the SCORECARD.md method text and recalibrate the CT info-play chances to the full-buy reach.",
+  "fixable_autonomously": true,
+  "verify": {
+   "id": "STATS-3",
+   "verdict": "confirmed",
+   "severity": "medium",
+   "reasoning": "The method text (scorecard.mjs:340 \u2192 SCORECARD.md:7) says the pro side is the full-buy group unless the scenario says otherwise. proReference (recorder.js:465-484), however, takes reaction, aim, counter-strafe, hit_prob, burst, duels, times and the HS rate from combat.json. build_combat has no full-buy filter at all and uses all 768 valid rounds (STATS.md:13). Only outcomes, deaths and utility per round are full-buy. The bot plays only full_round_rifles. I reproduced two status flips and the CT info-play calibration shift. Rifle-only counter-strafe barely moves (86.4% vs 85.9%), so that row is unaffected.",
+   "reproduced": "Combat cache shots mapped to utility-cache full-buy rounds: rifle + pistol share < 34% max speed = 0.8125 over all rounds (n 77,680, pistol share 17.1%) vs 0.8548 in full-buy rounds (n 38,785, pistol share 1.0%). With bot 88.3%, the row becomes 2.8 pts (close) instead of 7.0 pts (off). I recomputed per-round first arrivals from last_place_name over all 40 matches; the all-round reach matches combat.json exactly. T reach row: 12.59 pts (all, FAR) vs 11.57 pts (full-buy, off). CT reach: 11.32 vs 10.24. CT LongDoors/Catwalk/Middle reach: all 0.603/0.577/0.603, full-buy 0.696/0.542/0.553. Medians Catwalk 16.3 \u2192 22.6 s and Middle 31.1 \u2192 48.2 s (the reviewer's 22.0/47.7 differ slightly by full-buy round set).",
+   "corrected_fix": "In build_combat, reuse build_utility.full_buy_rounds() to flag rounds, and emit a 'full_buy' group alongside the current all-round numbers for counter_strafe, times, reaction_ms/time_to_aim_ms, hit_prob, burst, duels and hs_rate. In proReference, pick the group from scenario.reference and fall back to 'all' with an explicit marker. Store the group used on every scorecard row, and print it in the table note. Until that lands, correct the method text in scorecard.mjs:340 to list which rows are full-buy and which are all rounds (combat.json, heatmaps, intents, blinds). Recalibrate the CT info-play chances (SIM.md:294) toward the full-buy reach of about 70/54/55%. CPU-only and autonomous."
+  }
+ },
+ {
+  "id": "STATS-4",
+  "title": "Scorecard counts rows whose bot value is sampled from or tuned to the same pro number as independent 'close' evidence",
+  "severity": "medium",
+  "files": [
+   "tools/scorecard.mjs",
+   "docs/SCORECARD.md",
+   "web/js/sim/combat.js",
+   "web/js/sim/body.js",
+   "web/js/sim/rulebrain.js"
+  ],
+  "evidence": "Several rows compare the bot with the very distribution it was given. Rifle hit probability: per-shot P(hit) = combat.hit_prob[cat][standing|moving][bin] (combat.js:44-62, 119-123; SIM.md:187). Counter-strafe: P(skip stop) is solved online so the share equals combat.counter_strafe (body.js:522-529). Reaction time and given-aimed/flick: drawn from combat.json quantiles (body.js:32-43; SIM.md:215 tuned so the 'simulated reaction given aimed / flick is 281 / 375 ms (pro 281 / 359)'). Plant time: execute arrival drawn from pro_reference plant_t (rulebrain.js:171-173). Pull types and shots per pull: samplePull from combat.burst. Grenades per round: each lineup planned with P = its full-buy rate (SIM.md:317). Headshot rate: head share of hits from hs_detail (combat.js:125-128). About 10 of the 28 rule-brain 'close' rows are such inputs, for example the reaction x3, rifle hit x3, counter-strafe rifle, plant time, shots per pull and molotov/HE per-round rows. Neither SCORECARD.md nor scorecard.json flags them, so '28 close' overstates how much realism the model achieves on its own.",
+  "repro": "grep -n \"hitChance\\|counterStrafeShare\\|samplePull\\|quantiles_given\\|grp.plant_t\" web/js/sim/combat.js web/js/sim/body.js web/js/sim/rulebrain.js, then compare with the 'close' rows in docs/SCORECARD.md (Reaction and aim, Shooting, Plant time).",
+  "fix": "Add an 'input'/'calibrated' flag per metric in scorecard.mjs (a static list mapping each row to the pro file field the sim consumes). Show these rows as calibration checks, exclude them from the close/off/far headline and the biggest-gap list (or report them separately), and say so in SCORECARD.md.",
+  "fixable_autonomously": true,
+  "verify": {
+   "id": "STATS-4",
+   "verdict": "partly",
+   "severity": "low",
+   "reasoning": "The facts are correct. hitChance uses combat.hit_prob (combat.js:119-123). The counter-strafe skip probability is solved online toward combat.counter_strafe (body.js:522-529). Reaction knots come from combat.json quantiles and were explicitly calibrated (body.js:32-47, SIM.md:215). Pulls come from combat.burst (combat.js:153). The execute arrival is drawn from pro plant_t (rulebrain.js:171-173). Lineup throw chances come from per_round_full_buy (utility.js:60/78). Of the 28 'close' rows, about 10-13 are such inputs or calibration targets. However, no row value is wrong. These rows still check that the mechanics reproduce their inputs, which is a meaningful test because realized values pass through aim error, the spray factor and the shot mix. SIM.md also discloses each of these as a calibration (SIM.md:115, 187, 215, 231, 317-319). The real defect is narrower: the scorecard headline ('28 close') and SCORECARD.md do not say which rows are calibration checks, so the count overstates emergent realism. That is a presentation and measurement-framing gap, not a wrong number, so low rather than medium.",
+   "reproduced": "Read combat.js:36-62, 119-128, 153-181; body.js:28-47, 515-530; rulebrain.js:163-177; utility.js:42-78. Listed the 28 close rows of the 'rules' run in web/data/sim/scorecard.json. Inputs or calibration targets among them: reaction x3, rifle hit probability x3, counter-strafe (rifle), shots per pull, plant time, T molotovs, CT HE and CT molotovs per round, and arguably the headshot rate and the fire/HE damage rows (avoidance chances calibrated to them). No mention of this in SCORECARD.md.",
+   "corrected_fix": "In scorecard.mjs, add a static map from row name to the pro field the sim consumes (for example 'Rifle hit probability*' \u2192 combat.hit_prob, 'Reaction time*' \u2192 combat.reaction_ms, 'Plant time' \u2192 pro_reference plant_t, grenade per-round rows \u2192 utility lineups per_round_full_buy). Mark those rows kind 'calibration' in scorecard.json, show them in a separate 'calibration checks' count, and exclude them from the close/off/far headline and the biggest-gaps list. Say so in the SCORECARD.md method text. Autonomous."
+  }
+ },
+ {
+  "id": "STATS-5",
+  "title": "Docs and combat.json notes say the dataset has no begin-plant/begin-defuse events; it has them, and the estimated plant tail is a method artefact",
+  "severity": "low",
+  "files": [
+   "docs/STATS.md",
+   "cs2bot/stats/build_combat.py",
+   "docs/DATA.md"
+  ],
+  "evidence": "STATS.md:86 and build_combat.py:595 (notes.bomb) say the dataset has no begin-plant/begin-defuse events. In fact bomb_beginplant is present in 6 matches (82 events) and bomb_begindefuse in 5 (26). DATA.md's '21 event types' list also omits player_blind, bomb_beginplant, bomb_begindefuse and decoy_*, which all have partial coverage; that omission is how STATS-1 went unnoticed. From the begin events: the plant is 3.125 s for all 72 pairs, defuse with kit 5.000 s (n=11), without kit 10.000 s (n=7). combat.json reports plant p75/p90 = 3.266/3.438 s ('p10-p90 3.125-3.44' in STATS.md), an upward bias of the button-hold method. Defuse 5.016/10.016 s is +1 tick, because run_back counts the completion tick inclusively.",
+  "repro": "For every bomb_planted, look up the same player's latest bomb_beginplant in the same round: 72 pairs, all exactly 200 ticks (3.125 s). bomb_begindefuse -> bomb_defused: 5.0 s with kit, 10.0 s without.",
+  "fix": "Use the begin events where present (and report the button-hold estimate only as the fallback for the other matches). Fix the STATS.md text, the notes.bomb string and the DATA.md event list, including a per-event coverage note (player_blind/bomb_begin* in 6/40 matches, grenade_thrown in 34/40).",
+  "fixable_autonomously": true,
+  "verify": {
+   "id": "STATS-5",
+   "verdict": "confirmed",
+   "severity": "low",
+   "reasoning": "STATS.md:86 and build_combat.py:595 (notes.bomb) say the dataset has no begin-plant/begin-defuse events, and DATA.md:51 lists 21 event types. In the raw events of the 40 matches, bomb_beginplant is in 6 matches (82 events) and bomb_begindefuse in 5 (26), and player_blind, decoy_detonate and decoy_started also exist. So the docs are false, and the omission from DATA.md is what hid STATS-1's partial coverage. The impact on the sim is nil. world.js:31-33 uses plant_s.p50 = 3.125 and rounds the defuse times to 5.0 / 10.0, which match the begin-event truth. Only the reported plant p75/p90 (3.266/3.438) and the +1 tick on defuse are biased. One small correction to the reviewer: 71 of 72 plant pairs are 200 ticks and one is 203, not all 72.",
+   "reproduced": "For each bomb_planted in the 6 matches, I took the same player's latest bomb_beginplant in the round: 72 pairs, tick differences {200: 71, 203: 1}. bomb_begindefuse \u2192 bomb_defused: kit 11 pairs all 320 ticks (5.0 s), no kit 7 pairs all 640 ticks (10.0 s). combat.json bomb: plant p75/p90 3.266/3.438, defuse 5.016 / 10.016. Event-type counts over the 240 downloaded matches show 26 types, including player_blind (34 matches), bomb_beginplant (34), bomb_begindefuse (28) and decoy_* (about 111).",
+   "corrected_fix": "In build_combat.extract_bomb, use begin\u2192complete pairs where bomb_beginplant/bomb_begindefuse exist, and fall back to the button-hold estimate elsewhere. Report the source split (n_begin_events vs n_estimated). Fix the off-by-one in the defuse run-back (count the completion tick exclusively). Correct STATS.md:86-91, notes.bomb and the DATA.md:51 event list, with a per-event coverage note: player_blind, bomb_beginplant and bomb_begindefuse in 6/40 annotated matches, decoy_* partial. Regenerate combat.json. Autonomous."
+  }
+ },
+ {
+  "id": "STATS-6",
+  "title": "Small definition mismatches in the 'Reaction and aim' rows (prefire handling and aims after a death)",
+  "severity": "low",
+  "files": [
+   "web/js/sim/recorder.js",
+   "cs2bot/stats/build_combat.py"
+  ],
+  "evidence": "(a) Bot share_already_aimed and time-to-aim are taken over all appearances including prefired ones (recorder.js:410-415 use re, not notPre). The pro side excludes prefired appearances (build_combat.py:369-377, m_t = notprefired). The bot's prefire share is 4%. (b) The pro time-to-aim keeps scanning yaw error for up to 1.5 s even after the POV or the enemy has died (build_combat.py:171-174). The bot stops at a death (recorder.js:76). My recomputation: 8.7% of pro aims are reached only after a death. Restricting to aims before any death gives 46.9/125/265.6/437.5/750 ms against the committed 46.9/140.6/281.2/468.8/796.9 ms. Neither changes a status: time to aim stays FAR at about 36%, already-aimed stays FAR.",
+  "repro": "From my appearance table (same 20,928 appearances as combat.json): for the 5,353 not-aimed, non-prefired appearances that reach < 5 deg within 1.5 s, 0.087 do so after one of the two players is dead.",
+  "fix": "In the recorder, compute share_already_aimed and the flick time-to-aim over non-prefired appearances. In build_combat extract_reactions, stop the time-to-aim scan at the first tick where either player is dead (or mark those samples). Regenerate combat.json and the scorecard.",
+  "fixable_autonomously": true,
+  "verify": {
+   "id": "STATS-6",
+   "verdict": "confirmed",
+   "severity": "low",
+   "reasoning": "(a) The bot computes share_already_aimed and the flick time-to-aim over all appearances, prefired ones included. That code is at recorder.js:360-362, not 410-415 as reported. The pro side uses only non-prefired appearances (build_combat.py:369-377, m_t = notprefired). The bot prefire share is 4% (sim_rules.json). (b) build_combat.extract_reactions scans the yaw error over ks = t..t+1.5 s with no alive check (build_combat.py:171-174; measure.time_to_aim has none either). The bot recorder stops when either player dies (recorder.js:76). I measured the size of (b) myself. Neither part changes a status: Already aimed stays FAR at 13.8 pts, and Time to aim stays FAR at 40%.",
+   "reproduced": "I replicated extract_reactions on the first 8 matches and checked player_alive between the appearance and the first < 5 degree tick. Of 1,117 non-prefired, not-already-aimed appearances that reach aim within 1.5 s, 105 (9.4%) reach it only after one of the two players has died, consistent with the reviewer's 8.7% over all matches. sim_rules.json reaction_ms.share_prefired = 0.04.",
+   "corrected_fix": "In recorder.js:360-362, compute share_already_aimed_at_appearance, quantiles_when_not_already_aimed and share_not_aimed_within_1_5s over notPre (non-prefired) appearances, as the pro side does. In build_combat.extract_reactions, truncate ks at the first tick where player_alive is false for p or e (then time_to_aim returns None for aims after a death, which matches the bot's 'done' rule). Regenerate combat.json, the sim summaries and the scorecard. Autonomous."
+  }
+ },
+ {
+  "id": "BRAIN-KNOW-3",
+  "title": "Learned-brain memory at inference uses a flash-blindness rule that the training knowledge model does not have",
+  "severity": "low",
+  "files": [
+   "web/js/sim/world.js",
+   "cs2bot/brain/knowledge.py",
+   "docs/BRAIN.md"
+  ],
+  "evidence": "world.js:262 drops seen pairs of blinded observers. world.js:301-302 then pass the filtered pairs to memory.T/CT.update, and LearnedBrain.decide reads that memory (learnedbrain.js: model.decide(w, w.memory[this.team])).\nknowledge.round_knowledge never looks at flash. In every training sample, a flashed pro's sightings still update the team memory and his n_seen / seen_now features.\nAt inference, a flashed bot has n_seen=0 and adds nothing to memory while his own 'flash' feature is high. The model never saw that combination in training.\nBRAIN.md presents knowledge.js and the sim's use of it as 'same rules, mirrored'. SIM.md:69 documents the blind filter, but BRAIN.md does not.",
+  "repro": "Read world.js:258-302 and compare with knowledge.py round_knowledge, which has no flash term.",
+  "fix": "Pick one rule. Either add the SIM.md blind rule (remaining > 30% of the total and total >= 1.2 s, computable from the dataset's flash_duration, see rounddata._flash_remaining) to knowledge.round_knowledge and knowledge.js, then rebuild the features before the GPU run. Or have the sim feed the learned brain's memory the unfiltered pairs. Either way, document the rule in BRAIN.md.",
+  "fixable_autonomously": true,
+  "verify": {
+   "id": "BRAIN-KNOW-3",
+   "verdict": "partly",
+   "severity": "low",
+   "reasoning": "The rule mismatch is real and unambiguous in the code. world.js:262 drops the seen pairs of blinded observers (grenades.isBlind). world.js:301-302 pass the filtered pairs to memory.T/CT.update. LearnedBrain.decide reads that memory (learnedbrain.js:31), and features.js:109 derives n_seen and seenBy from it.\nknowledge.py's documented seen() rule (frustum + static LOS + smoke) has no flash term. BRAIN.md never mentions the blind filter or this difference. The sim's known gaps do not list it either.\nThe reviewer's central claim is overstated, though. The reviewer says the model 'never saw' a flashed player with n_seen=0 in training. In the built features, 92% of alive player-samples with more than 1 s of flash remaining already have n_seen=0. The out-of-distribution part is therefore narrow: flashed pros who still 'saw' enemies (about 8% of flashed samples, about 0.15% of all alive player-samples), plus the team-memory updates that come from them. A train/inference mismatch of input semantics is a real ML defect, but its effect is small. Low severity.",
+   "reproduced": "Read world.js:257-303. The filter is at line 262 (`this.seenPairs = this.seenPairs.filter(([o]) => !this.nades.isBlind(...))`), followed by memory.T/CT.update(this, this.seenPairs, sounds). knowledge.py's docstring and round_knowledge contain no flash/blind term (grep shows none). grep for 'blind' and 'flash' in BRAIN.md finds only the 'flash (remaining s / 5)' feature, nothing about blind perception.\nOn the built features (/home/user/cs2-data/processed/brain/features/*.npz): 919,931 alive player-samples, 17,018 with flash remaining > 1 s, and 1,382 of those (8.1%) with n_seen > 0. So a flashed player with n_seen=0 is the common case in training, not an unseen one.",
+   "corrected_fix": "Make training and inference use one rule. The preferred option is to add the SIM.md blind rule to knowledge.round_knowledge: drop pairs whose observer has rd.a['flash'] remaining > 0.3 x the flash total and total >= 1.2 s, with the total taken from flash_duration at onset. Put the same filter in knowledge.js computeSeenPairs or TeamMemory.update so that both stay mirrored, and add it to the parity fixtures. Then rebuild the features before the GPU run.\nThe alternative is to keep the unfiltered pairs for w.memory (the learned brain's input) and apply the blind filter only to body/rule-brain perception.\nEither way, document the rule in BRAIN.md's knowledge section. CPU only, autonomous; choosing between the two options is a minor design call.",
+   "id_note": ""
+  }
+ }
+]

@@ -1,0 +1,429 @@
+{
+  "summary": "Measured economy and buys: game money rules, match mode, buy/save/drop decisions fitted to pro data (opus)",
+  "agentCount": 1,
+  "logs": [],
+  "result": {
+    "branch": "sim/economy",
+    "summary": "The CS2 economy and full MR12 matches are done and validated against all rounds of the 40 annotated pro matches. Everything is committed on sim/economy in /home/user/wt/economy: 21 commits ahead of main, including 2 merges of main. Nothing was pushed.\n\nWork from the earlier session, split into logical commits:\n- Money rules from the game files. Every rule was checked against the pro money data.\n- Measured pro models in economy.json:\n  - the team buy class;\n  - player baskets;\n  - drops;\n  - a save hazard.\n- economy.js and match.js: buy phase → round → rewards; side swap; MR3 overtime with $12,500.\n- tools/simulate_match.mjs.\n- The Sandbox 'Full match' mode.\n- tests/sim_economy.mjs.\n\nWork from this session:\n1) Merged main twice and resolved the conflicts by keeping both sides (app.css, then index.js against the aim merge, PR #20). Main had picked up PR #12-#20 meanwhile, including the corrected flash rates (utility.json per_flash); the scorecard uses them.\n2) Pickups are now measured; they replace the hand-set 'better weapon' rule.\n   - Source: cs2bot/stats/econ_pickups.py, plus a logistic model in build_economy.py.\n   - Val/test AUC 0.85/0.83.\n   - The 128 u radius comes from the measured distance between a death position and where the gun was picked up.\n3) The money check now covers the rewards for an exploded bomb and a time-out. The re-extraction also picked up the loader fixes.\n4) Drops: the measured choice now covers every player without a kept primary. The old rule (could not afford rifle + armor) missed 340 of the 636 primaries pros received.\n5) Fixed 3 buy-phase bugs found by comparing with pros:\n   - Drop givers were left without a rifle. Now a giver keeps a primary, as 450 of 463 pro givers do.\n   - A giver's own buy was matched to the wrong money level.\n   - Survivors under-spent. Pro baskets' grenades, armor and kit are now a loadout to complete, so full-buy armor and grenades now match pros.\n6) A scenario that starts mid-round gets one save decision at its start.\n7) Blind-test bot clips are now rounds of simulated matches, at the round numbers of the pro clips; the blind test is rebuilt.\n8) Scorecard: an Economy group and a section for the match run; the blind-test 'Tells' are rewritten.\n9) docs/img/sim_economy.png (I looked at it); the Sandbox polished and screenshotted at desktop and 390 px.\n10) Docs: SIM.md 'Economy', SANDBOX.md and CONTRACTS.md.\n\nValidation over 40 simulated matches (888 rounds), bots vs pros:\n- **Matches pros:** the buy mix from round 3 on, force-vs-full win rate (29.8% vs 30.1%), CT saves, kill awards per team-round ($974 vs $968), money at the buy start, and full-buy armor and grenades.\n- **Off:**\n  - Pistol rounds are T-sided: T wins 65% vs 48%, which skews the round-2 buys.\n  - Ts survive lost rounds far more often (0.45 vs 0.10 per lost round). The cause is CT defuses with Ts still alive, and time-outs; these are rule-brain round gaps, not saves.\n  - Ecos beat full buys too often (23% vs 12.5%).\n  - Drops are 17% below pro and pickups 34% below.\n- **Single rounds, 300 rounds before vs after (main has the aim pass):**\n  - Better: time-outs fell from 15.7% to 5.0% (pro 5.5%) and elimination wins rose from 29% to 43% (pro 63%).\n  - Worse: defuses rose from 20% to 27% (pro 11%), deaths after the plant rose, and plants rose 5.7 points (1.6 SE).\n  - Unchanged within noise: aim, reaction, reach and utility.\n\nAll tests pass: 9 Node suites, 5 Playwright suites, and pytest (53 passed).",
+    "files": [
+      "/home/user/wt/economy/web/js/sim/economy.js",
+      "/home/user/wt/economy/web/js/sim/match.js",
+      "/home/user/wt/economy/web/js/sim/index.js",
+      "/home/user/wt/economy/web/js/sim/rulebrain.js",
+      "/home/user/wt/economy/web/js/sandbox/match.js",
+      "/home/user/wt/economy/web/js/sandbox.js",
+      "/home/user/wt/economy/web/css/app.css",
+      "/home/user/wt/economy/cs2bot/stats/build_economy.py",
+      "/home/user/wt/economy/cs2bot/stats/econ_extract.py",
+      "/home/user/wt/economy/cs2bot/stats/econ_pickups.py",
+      "/home/user/wt/economy/web/data/stats/economy.json",
+      "/home/user/wt/economy/web/data/sim/pro_reference.json",
+      "/home/user/wt/economy/web/data/sim/sim_match.json",
+      "/home/user/wt/economy/web/data/sim/sim_rules.json",
+      "/home/user/wt/economy/web/data/sim/sim_learned.json",
+      "/home/user/wt/economy/web/data/sim/sim_learnedT_vs_rulesCT.json",
+      "/home/user/wt/economy/web/data/sim/scorecard.json",
+      "/home/user/wt/economy/web/data/sim_replays/index.json",
+      "/home/user/wt/economy/web/data/blindtest/index.json",
+      "/home/user/wt/economy/tools/simulate_match.mjs",
+      "/home/user/wt/economy/tools/export_sim_replays.mjs",
+      "/home/user/wt/economy/tools/scorecard.mjs",
+      "/home/user/wt/economy/tools/sim_pro_reference.py",
+      "/home/user/wt/economy/tools/sim_economy_figure.py",
+      "/home/user/wt/economy/tests/sim_economy.mjs",
+      "/home/user/wt/economy/tests/sandbox_smoke.mjs",
+      "/home/user/wt/economy/docs/SIM.md",
+      "/home/user/wt/economy/docs/SANDBOX.md",
+      "/home/user/wt/economy/docs/CONTRACTS.md",
+      "/home/user/wt/economy/docs/SCORECARD.md",
+      "/home/user/wt/economy/docs/img/sim_economy.png",
+      "/home/user/wt/economy/docs/img/sandbox_match.png",
+      "/home/user/wt/economy/docs/img/sandbox_match_mobile.png"
+    ],
+    "rules": [
+      {
+        "rule": "Start money",
+        "value": "$800 (400 of 400 players at regulation half starts)",
+        "source": "gamemode_competitive.cfg mp_startmoney 800"
+      },
+      {
+        "rule": "Max money",
+        "value": "$16,000 (highest pro balance 16,000)",
+        "source": "mp_maxmoney 16000"
+      },
+      {
+        "rule": "Win reward: elimination / time ran out",
+        "value": "$3,250 (pro check 1,067/1,092 T, 1,059/1,106 CT, time-out 91/108)",
+        "source": "cash_team_elimination_bomb_map 3250, cash_team_win_by_time_running_out_bomb 3250"
+      },
+      {
+        "rule": "Win reward: bomb exploded / defused",
+        "value": "$3,500 (exploded 581/588, defused 366/394)",
+        "source": "cash_team_terrorist_win_bomb 3500, cash_team_win_by_defusing_bomb 3500"
+      },
+      {
+        "rule": "Loss bonus ladder",
+        "value": "$1,400 + $500 x level, levels 0-4 ($1,400-3,400); pro agreement 93.7/91.6/93.4/89.0/88.6% at levels 0-4",
+        "source": "cash_team_loser_bonus 1400, cash_team_loser_bonus_consecutive_rounds 500, mp_consecutive_loss_max 4"
+      },
+      {
+        "rule": "Loss bonus after a win",
+        "value": "each win lowers the level by one, not to zero (3,400, W, W, loss -> 2,400)",
+        "source": "mp_consecutive_loss_aversion 1 (convars.txt), verified on pro rounds"
+      },
+      {
+        "rule": "Half start loss level",
+        "value": "as after one loss: the pistol-round loser gets $1,900",
+        "source": "mp_starting_losses 1"
+      },
+      {
+        "rule": "Ts after a defuse",
+        "value": "loss bonus + $600 each (481/488)",
+        "source": "cash_team_planted_bomb_but_defused 600"
+      },
+      {
+        "rule": "Ts alive when time runs out",
+        "value": "no loss bonus (27/28)",
+        "source": "game rule, measured on pro money"
+      },
+      {
+        "rule": "CT bonus per dead T",
+        "value": "+$50 per dead T to every CT, win or loss",
+        "source": "cash_team_per_dead_enemy 50 (convars.txt), measured CT-only"
+      },
+      {
+        "rule": "Kill awards",
+        "value": "weapons.json kill_award: AWP $100; SMGs and the XM1014 $600 (P90 $300); Nova / MAG-7 / Sawed-Off $900; knife $1,500; rifles, pistols and grenades $300. Pros match on every kill except AWP 586/588, M4A1-S 754/756 and HE 34/38",
+        "source": "weapons.vdata m_nKillAward, cash_player_killed_enemy_factor 1"
+      },
+      {
+        "rule": "Team kill",
+        "value": "-$300 (11/11)",
+        "source": "cash_player_killed_teammate -300"
+      },
+      {
+        "rule": "Plant / defuse player reward",
+        "value": "+$300 (416/416 plants)",
+        "source": "cash_player_bomb_planted 300, cash_player_bomb_defused 300"
+      },
+      {
+        "rule": "Match format",
+        "value": "MR12, first to 13, side swap after 12, clinch",
+        "source": "mp_maxrounds 24, mp_halftime 1, mp_match_can_clinch 1"
+      },
+      {
+        "rule": "Overtime",
+        "value": "MR3 (first to 4 of 6) with $12,500 at each overtime half; no side swap at the start of an overtime, swap after its 3rd round, repeats",
+        "source": "mp_overtime_maxrounds 6; $12,500 measured (40/40), overriding the convar default mp_overtime_startmoney 10000; sides checked on the pro match with two overtimes"
+      },
+      {
+        "rule": "Buy limits and prices",
+        "value": "1 primary and 1 pistol; kevlar $650; kevlar + helmet $1,000; helmet alone $350 (pros: 131 of 169 helmet-only buys); kit $400, CT only; at most 4 grenades, 2 flashes, 1 of each other kind (7,970 of 7,970 pro freeze-end sets within the limits); each side's buy menu from items_game used_by_classes",
+        "source": "weapons.json, ammo_grenade_limit_total 4, ammo_grenade_limit_flashbang 2, items_game.txt"
+      },
+      {
+        "rule": "Death and survivors",
+        "value": "The dead lose everything and respawn with the default pistol (Glock; USP-S, the pros' loadout choice); the best gun drops where the player died. Survivors keep primary, pistol, armor, helmet, kit and grenades.",
+        "source": "mp_death_drop_gun 1, mp_t_default_secondary weapon_glock, mp_ct_default_secondary weapon_hkp2000"
+      },
+      {
+        "rule": "Pickup radius (proxy)",
+        "value": "128 u in 2-D, |dz| < 64, checked at 8 Hz; one measured draw per entry",
+        "source": "Measured: picker a median 95 u (88% within 128 u) from the death position at pickup. The same definition is used in econ_pickups.py and in the sim."
+      },
+      {
+        "rule": "Not modelled",
+        "value": "Shorthanded bonus (always 5v5)",
+        "source": "cash_team_bonus_shorthanded 1000"
+      }
+    ],
+    "measured": [
+      {
+        "quantity": "Buy class borders (KDE minima of train team equipment value)",
+        "value": "eco < $7,250 <= force < $14,400 <= full (modes $3,400 / $10,300 / $27,100)",
+        "source": "build_economy.py -> economy.json classes"
+      },
+      {
+        "quantity": "Team buy class model (multinomial LR) val / test",
+        "value": "log-loss 0.304 / 0.194 (prior 0.654); accuracy 85.6% / 91.6% (prior 79.4 / 79.2%); money-only model 0.306 / 0.247",
+        "source": "economy.json team_buy.eval"
+      },
+      {
+        "quantity": "Player baskets (6,210 train buys, kernel bandwidth $300 chosen on val)",
+        "value": "val log-loss 1.149 (1.241 without money kernel), accuracy 59.1%; test 0.946 / 66.2%; median spend error $313 / $286 (without kernel $511 / $533)",
+        "source": "economy.json baskets.eval"
+      },
+      {
+        "quantity": "Drop model (all players without a kept primary, force/full rounds)",
+        "value": "val AUC 0.776, test 0.82; received 86/54 vs predicted 79/63; donor rank richest 39%, second 18%, kept weapon 28%",
+        "source": "economy.json drops"
+      },
+      {
+        "quantity": "Save hazard (at kills and plant)",
+        "value": "232 train save starts in 24,769 decision points; val/test AUC 0.796/0.806; over-predicts the rare starts (13/19 actual vs 31/28 predicted)",
+        "source": "economy.json saves"
+      },
+      {
+        "quantity": "Pickup model",
+        "value": "val/test AUC 0.845/0.832; 115/71 pickups vs 96.6/71.4 predicted; pros pick up 1.045 primaries per round; no-primary player takes a rifle 56%, rifler takes a rifle 6.1%, an AWP 14%",
+        "source": "economy.json pickups (econ_pickups.py)"
+      },
+      {
+        "quantity": "Pro drop givers",
+        "value": "450 of 463 hold a primary at freeze end, 408 a kept one",
+        "source": "build_economy tables, all 40 matches"
+      },
+      {
+        "quantity": "Pro full-buy loadout per player",
+        "value": "primary $2,814, pistol $248, armor $943, kit $92, grenades $1,003 (3.3)",
+        "source": "econ samples, train full-buy team-rounds"
+      },
+      {
+        "quantity": "Simulation cost",
+        "value": "40 matches (888 rounds) in 503 s with 2 workers (0.174 ms/tick incl. economy and recorder); a 41-round match in 33 s in the test",
+        "source": "tools/simulate_match.mjs, tests/sim_economy.mjs"
+      }
+    ],
+    "validation": [
+      {
+        "metric": "T buy class, round 2 of a half (eco/force/full)",
+        "bot": "19 / 16 / 65%",
+        "pro": "29 / 18 / 54%"
+      },
+      {
+        "metric": "CT buy class, round 2 of a half",
+        "bot": "39 / 26 / 35%",
+        "pro": "26 / 23 / 51%"
+      },
+      {
+        "metric": "Buy class round 3, T / CT",
+        "bot": "6/19/75% · 8/18/75%",
+        "pro": "6/18/76% · 12/14/74%"
+      },
+      {
+        "metric": "Buy class rounds 4-12, T / CT",
+        "bot": "5/8/88% · 6/5/89%",
+        "pro": "10/7/83% · 7/7/86%"
+      },
+      {
+        "metric": "Eco vs full win rate",
+        "bot": "23.1% (n 121)",
+        "pro": "12.5% (n 152)"
+      },
+      {
+        "metric": "Force vs full win rate",
+        "bot": "29.8% (n 141)",
+        "pro": "30.1% (n 136)"
+      },
+      {
+        "metric": "Pistol round T win",
+        "bot": "65.0% (n 80)",
+        "pro": "47.9% (n 73)"
+      },
+      {
+        "metric": "Pistol conversion",
+        "bot": "70.0%",
+        "pro": "76.7%"
+      },
+      {
+        "metric": "Money at buy start p10/p50/p90",
+        "bot": "$2,600 / 4,450 / 8,250",
+        "pro": "$2,350 / 4,200 / 7,655"
+      },
+      {
+        "metric": "Money left at freeze end p10/p50/p90",
+        "bot": "$100 / 1,450 / 5,300",
+        "pro": "$50 / 1,200 / 4,900"
+      },
+      {
+        "metric": "Team equipment value p50 eco / force / full",
+        "bot": "$3,825 / 10,175 / 24,000",
+        "pro": "$3,050 / 10,900 / 26,350"
+      },
+      {
+        "metric": "Survivors per lost round (saves) T / CT",
+        "bot": "0.45 / 0.63",
+        "pro": "0.10 / 0.60"
+      },
+      {
+        "metric": "Drops per force/full team-round",
+        "bot": "0.44",
+        "pro": "0.53"
+      },
+      {
+        "metric": "Weapon pickups per round",
+        "bot": "0.69",
+        "pro": "1.04"
+      },
+      {
+        "metric": "Kill awards per team-round",
+        "bot": "$974",
+        "pro": "$968"
+      },
+      {
+        "metric": "Rounds per match (mean)",
+        "bot": "22.2 (overtime in 12.5% of matches)",
+        "pro": "20.4 (n 35)"
+      },
+      {
+        "metric": "T win first / second half",
+        "bot": "53.8 / 57.6%",
+        "pro": "49.6 / 51.2%"
+      },
+      {
+        "metric": "Full-buy rounds inside matches: T win / plant",
+        "bot": "54.7% / 72.8% (n 545)",
+        "pro": "50.8% / 56.9%"
+      },
+      {
+        "metric": "Single round, 300 rounds, before (main) -> after: T win",
+        "bot": "49.7% -> 48.7%",
+        "pro": "50.8%"
+      },
+      {
+        "metric": "Single round: time ran out",
+        "bot": "15.7% -> 5.0%",
+        "pro": "5.5%"
+      },
+      {
+        "metric": "Single round: ct_killed / t_killed",
+        "bot": "14.3/14.7% -> 23.3/19.3%",
+        "pro": "31.0/32.4%"
+      },
+      {
+        "metric": "Single round: bomb defused / plant rate",
+        "bot": "20.0/69.3% -> 27.0/75.0%",
+        "pro": "11.3/56.9%"
+      },
+      {
+        "metric": "Single round: deaths after plant T / CT",
+        "bot": "0.80/0.76 -> 1.09/1.19",
+        "pro": "0.55/0.70"
+      },
+      {
+        "metric": "Single round: kills per round",
+        "bot": "5.97 -> 6.64",
+        "pro": "6.69"
+      },
+      {
+        "metric": "Scorecard counts, match run (economy + full-buy rows)",
+        "bot": "43 close, 55 off, 35 far of 133",
+        "pro": "-"
+      },
+      {
+        "metric": "Scorecard counts, sim_rules (100 rounds)",
+        "bot": "27 close / 45 off / 36 far (main: 30 / 39 / 39)",
+        "pro": "-"
+      }
+    ],
+    "tests": [
+      {
+        "name": "node tests/sim_economy.mjs (rules, loss ladder, kill awards, halftime/overtime, buy limits, no-wallhack buy and saves, pickups, determinism, whole match)",
+        "result": "10/10 passed (41 s; whole 41-round match 33 s)"
+      },
+      {
+        "name": "node tests/sim_engine.mjs",
+        "result": "21/21 passed"
+      },
+      {
+        "name": "node tests/sim_aim.mjs",
+        "result": "8/8 passed"
+      },
+      {
+        "name": "node tests/pvb_engine.mjs",
+        "result": "10/10 passed"
+      },
+      {
+        "name": "node tests/brain_api.mjs, brain_parity.mjs, los_basic.mjs, los_parity.mjs",
+        "result": "all OK"
+      },
+      {
+        "name": "NODE_PATH=/opt/node22/lib/node_modules node tests/sandbox_smoke.mjs --shots (incl. Full match mode, 390 px)",
+        "result": "41/41 passed, 0 console/page errors (one earlier run under machine load hit the existing 50 ms learned-frame limit with 51.8 ms; rerun passed)"
+      },
+      {
+        "name": "tests/scorecard_smoke.mjs",
+        "result": "53/53 passed"
+      },
+      {
+        "name": "tests/sim_browser.mjs",
+        "result": "OK"
+      },
+      {
+        "name": "tests/viewer_smoke.mjs",
+        "result": "passed"
+      },
+      {
+        "name": "tests/pvb_smoke.mjs",
+        "result": "16/16 passed"
+      },
+      {
+        "name": "pytest tests/",
+        "result": "53 passed"
+      }
+    ],
+    "commands_to_regenerate": [
+      "/home/user/cs2-venv/bin/python -m cs2bot.stats.build_economy",
+      "/home/user/cs2-venv/bin/python tools/sim_pro_reference.py --economy-only",
+      "node tools/simulate_match.mjs --matches 40 --seed 1 --workers 2 --out web/data/sim/sim_match.json",
+      "node tools/simulate.mjs --scenario full_round_rifles --rounds 100 --seed 1 --out web/data/sim/sim_rules.json --quiet",
+      "node tools/simulate.mjs --scenario full_round_rifles --rounds 4 --seed 1 --brainT learned --brainCT learned --out web/data/sim/sim_learned.json --quiet",
+      "node tools/simulate.mjs --scenario full_round_rifles --rounds 4 --seed 1 --brainT learned --brainCT rules --out web/data/sim/sim_learnedT_vs_rulesCT.json --quiet",
+      "node tools/scorecard.mjs",
+      "node tools/export_sim_replays.mjs",
+      "/home/user/cs2-venv/bin/python tools/export_blindtest.py --seed 20261202",
+      "/home/user/cs2-venv/bin/python tools/sim_economy_figure.py",
+      "NODE_PATH=/opt/node22/lib/node_modules node tests/sandbox_smoke.mjs --shots <dir>  (copy sandbox_match.png, sandbox_match_mobile.png to docs/img)"
+    ],
+    "screenshots": [
+      "/home/user/wt/economy/docs/img/sim_economy.png",
+      "/home/user/wt/economy/docs/img/sandbox_match.png",
+      "/home/user/wt/economy/docs/img/sandbox_match_mobile.png"
+    ],
+    "open_issues": [
+      "Not regenerated: web/data/pvb/summary.json. The in-round economy (measured saves, pickups; recorded pros are skipped) now also runs in Pros vs bots rounds. Rerun `node tools/pros_vs_bots.mjs` after the merge (8 min with 4 workers); I skipped it because the machine was shared.",
+      "Stale stills: docs/img/sim_round*.png and the seed-4/24/ten_hp narratives in SIM.md. On main they already no longer match the text after the aim merge. With the measured saves, seed 24 now ends ct_killed instead of bomb_exploded after the plant, and ten_hp seed 2 ends ct_killed. The ten_hp text is marked as made with the old save rule. Regenerate the stills with tools/sim_stills.mjs at integration.",
+      "Economy gaps caused by round behaviour, not by the economic choices:\n- T-sided pistol rounds (65% vs 48%) skew the round-2 buys.\n- Ts survive lost rounds 0.45 vs 0.10 per lost round (CT defuses with Ts alive, time-outs). So eco teams carry saved rifles and beat full buys 23% vs 12.5%.\n- Defuses and post-plant deaths are above pro.",
+      "Economy proxies:\n- Where a saver hides: rule-brain anchor coordinates, and a random spot near T spawn.\n- The AWPer is fixed per team for the whole match.\n- Kept-weapon drops (28% of pro drops) are not modelled: bots pay for every drop, and only primaries are dropped.\n- The buy is instant.\n- Decoys are bought but not simulated.\n- Dropped guns lie exactly at the death position.\n- The team-buy features do not use enemy weapons seen during the round.",
+      "Hand-set (remaining): rulebrain.js intent scores are additive hand-set weights (e.g. S.hold += 1.2 + 1.5*logit(pHold), push/fall_back offsets). Replacement (team-decisions branch, decide.js): a multinomial choice model of the labelled pro intents, given the situation features, fitted on train and evaluated on val/test.",
+      "Hand-set (remaining): rulebrain.js CT info-play probabilities per zone (A_long->LongDoors 0.45, Mid->Middle 0.3 / Catwalk 0.35, A_site->Catwalk 0.3, B->UpperTunnel 0.2) and the 35% reposition at 35-60 s. Replacement: a per-zone hazard of a CT entering the forward place, measured from pro CT trajectories (the 0-20 s positions per round), given round state and enemy info.",
+      "Hand-set (remaining): rulebrain.js retake odds sigmoid(1.2*(eff_us-eff_them)-0.5) and the win_prob/survive heuristics. Replacement: a logistic model of round win from pro rounds, on alive counts, HP, time, bomb state and kits.",
+      "Hand-set fallback still in rulebrain.js: the old save rules, CT team P(save)=sigmoid(25*(0.2-odds)) and the T rule '<=2 Ts against >=2 more CTs with <30 s left'. They run only when economy.json is missing. Delete them once economy.json always ships.",
+      "Hand-set (remaining): utility.js reactive throws. REACT_P=0.08 per 8 Hz check, scaled by REACT_SCALE {T: he 0.05, molotov 0.5; CT: he 0.5, molotov 1}, with a 4 s team cooldown, labelled 'calibration'. Replacement: a hazard of a reactive molotov/HE throw, measured from pro throws against the time since the team's last info on the target, distance, and grenades held.",
+      "Hand-set (remaining): body.js random strafe, rng()<0.02 per check at >600 u for 0.12-0.24 s. Replacement: the onset rate and duration of engaged ADAD strafes, measured from pro velocity reversals (behaviour.json: 0.41 engaged reversals per moving second).",
+      "Assumed distribution shapes:\n- combat.js trigger-pull lengths are geometric draws with q solved from the measured mean, which assumes the shape; use the measured pull-length distribution from combat.json.\n- utility.js lineup throws draw P = min(0.95, per-round rate x early share) independently per lineup; use the measured joint per-round usage.\n- The hitgroup body split, DEPLOY_S 0.5 s and reload times remain listed proxies.",
+      "Observed on main (aim pass), not from this branch: engaged yaw reversals are 5.9-6.9 per second vs pro 0.6, in both the single-round and the match runs."
+    ]
+  },
+  "workflowProgress": [
+    {
+      "type": "workflow_phase",
+      "index": 1,
+      "title": "Build"
+    },
+    {
+      "type": "workflow_agent",
+      "index": 1,
+      "label": "build:economy",
+      "phaseIndex": 1,
+      "phaseTitle": "Build",
+      "agentId": "af31f76cb7076a7a3",
+      "model": "claude-opus-5-5",
+      "state": "done",
+      "startedAt": 1796205541809,
+      "queuedAt": 1796205541797,
+      "attempt": 1,
+      "lastToolName": "StructuredOutput",
+      "lastToolSummary": "sim/economy",
+      "promptPreview": "CONTINUATION: you are resuming the task below. A previous session of yours on it was interrupted by an account usage limit, NOT by a failure. Your worktree /home/user/wt/economy (branch sim/economy) already holds that session's work: its commits plus a final commit titled 'WIP: checkpoint of uncommitted work (session interrupted by a usage limit)' that saved every uncommitted change as-is. START b…",
+      "promptFramed": true,
+      "lastProgressAt": 1796211119907,
+      "tokens": 521963,
+      "toolCalls": 222,
+      "durationMs": 5578097,
+      "resultPreview": "{\"branch\":\"sim/economy\",\"summary\":\"The CS2 economy and full MR12 matches are done and validated against all rounds of the 40 annotated pro matches. Everything is committed on sim/economy in /home/user/wt/economy: 21 commits ahead of main, including 2 merges of main. Nothing was pushed.\\n\\nWork from the earlier session, split into logical commits:\\n- Money rules from the game files. Every rule was …"
+    }
+  ],
+  "totalTokens": 521963,
+  "totalToolCalls": 222
+}

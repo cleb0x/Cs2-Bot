@@ -1,0 +1,717 @@
+{
+  "summary": "Stage G: measured movement mechanism (opus) and team-aware decisions with measured callouts (opus), in parallel",
+  "agentCount": 2,
+  "logs": [],
+  "result": {
+    "movement": {
+      "branch": "sim/movement",
+      "summary": "The bots now drive the CS2 movement physics the way pros do. Each behaviour is a mechanism whose parameters are measured from the 64 Hz pro states and key inputs of the 40 annotated matches (766 rounds, 8.0 M samples at 16 Hz; mechanism fits on the 30 train matches). The physics in movement.js is unchanged. Pros and bots are measured with the same definitions, and the path geometry uses the sim's own nav code on both sides.\n\nBase and merges: the branch was rebuilt from the interrupted session's WIP checkpoint. The WIP was split into logical commits, nothing was lost, and main was merged twice. First PR #12-#18 (principles, corrected blind rates, behaviour pass); then main moved again, so PR #19 (pros vs bots) and PR #20 (aim) were merged too, up to main 2f2513a. All before/after numbers are on that base. `--no-gait` gives the same kills, heatmaps and outcomes as main on the seeds that were checked (1-3 and 5-6).\n\nThe previous session had built movement.json (walk model, path windows, peek library) and a first gait. This continuation reworked most of it:\n- **Walk or run.** A logistic stealth drive on the team memory: d_eff with the 1,100 u footstep hinge, team and own contact, time pressure, AWP, numbers. The habit threshold is now an Ornstein-Uhlenbeck process in time, τ = 18.5 s, solved from the pros' rate of switching the walk key. The old per-leg threshold over-weighted walking (bots walked 0.54 where the model said 0.37).\n- **Hold shuffle (new).** Pros holding an area tap WASD 58% of the time. Press and gap durations, key directions relative to the view and the share of lateral taps that reverse are drawn from measured knots. The bot stays inside the measured hold radius and does not walk into walls. While he taps, his view stays on the line from the hold spot.\n- **Ducking at holds (new).** A measured hazard (0.18 duck episodes per standing second) plus measured durations, only where the crouched eye still sees the point he watches.\n- **Stops (new).** A counter-strafe in 61% of stops out of a fight (64% when an enemy could be near by the team memory, 50% otherwise); the rest release the keys.\n- **Corners.** Clusters of funnel vertices are pushed to a clearance drawn by turn, with the measured correlation between consecutive corners (pros take one line). The pushes are solved jointly for the exact clearance, so the old calibration gain is gone. They are capped by walkable space and checked as a walked chain. Shaped paths skip the 70 u steering blend.\n- **Peeks.** The rule brain's peek copies one of the 16 most similar train pro peeks.\n- **After a kill.** The killer re-positions using measured displacement and direction knots for his side and bomb state. This replaces a hand-set score.\n- **Physics check.** The sim's acceleration from standstill matches the pros' (walk, crouch, run) in a new test.\n\nValidation, 300 rounds before/after (no gait vs gait):\n- Standing still 66% → 38% of alive time (pro 20%); walking 9.8% → 22.4% (pro 22.8%).\n- Walk / run / hold episode medians match pros.\n- Path-length ratio now matches pros at every quantile.\n- Counter-strafed stops 97% → 57% (pro 61%), with pro stop durations.\n- Calm view-still share 64% → 53% (pro 52%).\n- Moved more than 150 u within 3 s of a kill: 43% → 52% (pro 67%).\n- Stuck episodes 2 → 0.\n- T win 49.7% → 54.0% (±2.9 each, pro 50.8%). The difference is 1.1 standard errors, so not significant, but bomb explosions rose 35% → 42%.\n\nAblations on seeds 1-100 (no gait: T win 48%; full gait as it stood before the last two fixes: 66%):\n\n| Variant | T win |\n|---|---|\n| No hold shuffle | 57% |\n| Shuffle for Ts only / CTs only | 62% / 53% |\n| No shuffle, no ducking | 47% |\n| No shuffle, no walking | 55% |\n| No shuffle, no post-kill move | 46% |\n\nTwo fixes brought the full gait from 66% to 54%: the post-kill direction measured per side and bomb state, and ending hold presses that do not get the bot moving.\n\nThe rule-brain gait itself costs 0.03-0.06 ms per tick; the runner is at 0.25-0.32 ms per tick on the shared machine. Everything is documented in docs/SIM.md \"Movement: how pros drive the physics\" (parameters, scripts, validation, ablations, proxies, gaps), plus Known gaps and the Movement scorecard rows. Figure: docs/img/sim_movement.png (I looked at it). All test suites pass.",
+      "files": [
+        "/home/user/wt/movement/web/js/sim/gait.js",
+        "/home/user/wt/movement/web/js/sim/movestats.js",
+        "/home/user/wt/movement/web/js/sim/body.js",
+        "/home/user/wt/movement/web/js/sim/index.js",
+        "/home/user/wt/movement/web/js/sim/rulebrain.js",
+        "/home/user/wt/movement/cs2bot/stats/build_movement.py",
+        "/home/user/wt/movement/cs2bot/stats/movement_figure.py",
+        "/home/user/wt/movement/web/data/stats/movement.json",
+        "/home/user/wt/movement/tools/movement_geometry.mjs",
+        "/home/user/wt/movement/tools/movement_traj.mjs",
+        "/home/user/wt/movement/tools/simulate.mjs",
+        "/home/user/wt/movement/tools/scorecard.mjs",
+        "/home/user/wt/movement/tests/sim_movement.mjs",
+        "/home/user/wt/movement/tests/sim_engine.mjs",
+        "/home/user/wt/movement/tests/test_movement.py",
+        "/home/user/wt/movement/docs/SIM.md",
+        "/home/user/wt/movement/docs/SCORECARD.md",
+        "/home/user/wt/movement/docs/img/sim_movement.png",
+        "/home/user/wt/movement/web/data/sim/sim_rules.json",
+        "/home/user/wt/movement/web/data/sim/sim_learned.json",
+        "/home/user/wt/movement/web/data/sim/sim_learnedT_vs_rulesCT.json",
+        "/home/user/wt/movement/web/data/sim/scorecard.json",
+        "/home/user/wt/movement/web/data/sim_replays/",
+        "/home/user/wt/movement/web/data/blindtest/"
+      ],
+      "measured": [
+        {
+          "quantity": "Pro data used",
+          "value": "40 annotated matches, 766 rounds, 8,014,627 player samples at 16 Hz (mechanism fits on the 30 train matches)",
+          "source": "cs2bot/stats/build_movement.py -> movement.json"
+        },
+        {
+          "quantity": "Speed-mode shares, all alive time (still / walk / run / crouched moving)",
+          "value": "0.195 / 0.228 / 0.476 / 0.045",
+          "source": "movement.json modes.all"
+        },
+        {
+          "quantity": "Walk mechanism: approach speed v and footstep hinge R in d_eff",
+          "value": "v = 150 u/s, R = 1,100 u (grid search on train likelihood)",
+          "source": "movement.json gait.v_approach / hear_radius"
+        },
+        {
+          "quantity": "Walk logistic weights [bias, d_eff km, beyond-R km, team contact age per 10 s, own contact, time pressure, AWP, advantage/2]",
+          "value": "-0.53, -0.52, -1.62, +0.40, -1.39, -1.37, -0.92, -0.16; val/test log-likelihood -0.538 (d_eff only -0.565, constant -0.641)",
+          "source": "movement.json gait.weights / fit"
+        },
+        {
+          "quantity": "Walk habit time constant (OU process)",
+          "value": "tau = 18.5 s (walk key switches in 2.1% of 1/16 s steps)",
+          "source": "movement.json gait.habit (habit_persistence)"
+        },
+        {
+          "quantity": "Holding an area (calm, positions within 150 u over +-2 s)",
+          "value": "30.9% of pro alive time; WASD pressed 59.6% (rifles) / 50.5% (AWP); press mean 0.41 / 0.36 s, gap mean 0.33 / 0.40 s; 63% strafe, 20% diagonal, 10% forward, 7% back; 61% of lateral taps reverse; radius p90 35 u",
+          "source": "movement.json hold"
+        },
+        {
+          "quantity": "Ducking at holds",
+          "value": "0.182 duck episodes per standing second, duration p50 0.44 s (mean 1.34 s); duck share 19.6% of holding time",
+          "source": "movement.json hold.duck"
+        },
+        {
+          "quantity": "Stops out of a fight with a counter-strafe",
+          "value": "61% (64% if an enemy could be within R, 50% otherwise), 14,909 stops; duration p50 0.31 s",
+          "source": "movement.json stops"
+        },
+        {
+          "quantity": "Corner clearance by turn (p10 / p50 / p90)",
+          "value": "15-45 deg 1.3 / 8.3 / 75.7 u; 45-90 deg 3.7 / 34.5 / 125 u; 90-180 deg 4.9 / 37.0 / 144 u (83,729 corners, 61,333 windows)",
+          "source": "movement.json path.corners.by_turn"
+        },
+        {
+          "quantity": "Corner line correlation (normal scores of consecutive corners)",
+          "value": "rho(ds) = 0.84 (0.40 + 0.60 exp(-ds / 60 u))",
+          "source": "movement.json path.corners.line"
+        },
+        {
+          "quantity": "Path length / nav shortest path (pro)",
+          "value": "p10 0.985, p50 1.028, p75 1.091, p90 1.260",
+          "source": "movement.json path.ratio"
+        },
+        {
+          "quantity": "Peek types (exposures: line of sight gained while moving)",
+          "value": "jump 11.7%, crouch 5.1%, jiggle 12.7%, wide 25.0%, slow 24.9%, stop 20.6% (n 15,979); AWP: jiggle 21.5%, wide 13.5%; known enemy at 1,200 u or more: 22% jump",
+          "source": "movement.json peeks"
+        },
+        {
+          "quantity": "Post-kill re-position (3 s)",
+          "value": "displacement p50 232 u, 67% > 150 u; toward / side / back: T pre 57/30/13%, T post 46/38/16%, CT pre 40/40/20%, CT post 57/26/18%",
+          "source": "movement.json post_kill.3s.by_group"
+        },
+        {
+          "quantity": "Acceleration from standstill (speed / max at +1/16 s ...)",
+          "value": "walk 0.13 / 0.20 / 0.28 / 0.34 / 0.40 / 0.43 / 0.46 / 0.47; crouch 0.05 ... 0.11; run 0.32 / 0.51 / 0.64; sim physics within 0.05",
+          "source": "movement.json accel; tests/sim_movement.mjs"
+        },
+        {
+          "quantity": "First contact time (pro)",
+          "value": "p10 / p50 / p90 = 5.8 / 13.8 / 48.0 s",
+          "source": "movement.json first_contact.all"
+        },
+        {
+          "quantity": "Gait cost per tick (rule brains)",
+          "value": "0.03-0.06 ms/tick (instrumented, 4 rounds, shared machine); runner 0.25-0.32 ms/tick with recorders",
+          "source": "perf instrumentation of gait.* on snapshot runs"
+        }
+      ],
+      "before_after": [
+        {
+          "metric": "T win (300 rounds, seeds 1-300)",
+          "before": "49.7 ± 2.9%",
+          "after": "54.0 ± 2.9%",
+          "pro": "50.8%"
+        },
+        {
+          "metric": "Plant rate",
+          "before": "69.3%",
+          "after": "70.7%",
+          "pro": "56.9%"
+        },
+        {
+          "metric": "bomb_exploded / bomb_defused / time_ran_out",
+          "before": "35.3 / 20.0 / 15.7%",
+          "after": "42.0 / 17.0 / 17.7%",
+          "pro": "19.8 / 11.3 / 5.5%"
+        },
+        {
+          "metric": "ct_killed / t_killed",
+          "before": "14.3 / 14.7%",
+          "after": "12.0 / 11.3%",
+          "pro": "31.0 / 32.4%"
+        },
+        {
+          "metric": "Deaths per round before the plant T / CT",
+          "before": "2.43 / 1.98",
+          "after": "2.23 / 2.03",
+          "pro": "3.02 / 2.42"
+        },
+        {
+          "metric": "Reaction p50",
+          "before": "328 ms",
+          "after": "328 ms",
+          "pro": "297 ms"
+        },
+        {
+          "metric": "Still / walk / run / crouched-moving share of alive time",
+          "before": "0.664 / 0.098 / 0.225 / 0.000",
+          "after": "0.382 / 0.224 / 0.334 / 0.005",
+          "pro": "0.195 / 0.228 / 0.476 / 0.045"
+        },
+        {
+          "metric": "Walk share of moving time",
+          "before": "0.304",
+          "after": "0.401",
+          "pro": "0.344"
+        },
+        {
+          "metric": "Walk share by d_eff 0-250 / 750-1000 / 1250-1500 / 2000-2500 u",
+          "before": "0.43 / 0.34 / 0.12 / 0.06",
+          "after": "0.51 / 0.43 / 0.32 / 0.13",
+          "pro": "0.47 / 0.34 / 0.20 / 0.06"
+        },
+        {
+          "metric": "Walk / run / hold episode p50 (hold p90)",
+          "before": "1.06 / 2.00 / 2.25 s (22.9 s)",
+          "after": "0.44 / 0.38 / 0.81 s (3.6 s)",
+          "pro": "0.75 / 0.50 / 0.50 s (2.5 s)"
+        },
+        {
+          "metric": "Holding an area: still / walk / run / crouch",
+          "before": "0.961 / 0.023 / 0.008 / 0.000",
+          "after": "0.518 / 0.206 / 0.189 / 0.007",
+          "pro": "0.449 / 0.130 / 0.265 / 0.047"
+        },
+        {
+          "metric": "Holding an area: share of alive time",
+          "before": "57.5%",
+          "after": "56.4%",
+          "pro": "30.9%"
+        },
+        {
+          "metric": "Crouched share of calm still time",
+          "before": "0.000",
+          "after": "0.158",
+          "pro": "0.248"
+        },
+        {
+          "metric": "Stops counter-strafed (near / far)",
+          "before": "97.4% (98.3 / 93.9)",
+          "after": "57.1% (58.2 / 51.6)",
+          "pro": "61.0% (64.4 / 49.5)"
+        },
+        {
+          "metric": "Stop duration p10 / p50 / p90",
+          "before": "0.19 / 0.19 / 0.63 s",
+          "after": "0.13 / 0.31 / 0.56 s",
+          "pro": "0.13 / 0.31 / 0.69 s"
+        },
+        {
+          "metric": "Path length / shortest p10 / p50 / p75 / p90",
+          "before": "0.993 / 1.001 / 1.012 / 1.051",
+          "after": "1.000 / 1.023 / 1.093 / 1.242",
+          "pro": "0.985 / 1.028 / 1.091 / 1.260"
+        },
+        {
+          "metric": "Corner clearance p10 / p25 / p50 / p75 / p90",
+          "before": "1.2 / 2.6 / 4.4 / 7.7 / 20.7 u",
+          "after": "0.9 / 2.3 / 6.5 / 16.9 / 37.1 u",
+          "pro": "1.5 / 3.9 / 10.5 / 39.8 / 90.6 u"
+        },
+        {
+          "metric": "Peek types jump / crouch / jiggle / wide / slow / stop",
+          "before": "0 / 0 / .06 / .36 / .36 / .22",
+          "after": "0 / 0 / .08 / .30 / .40 / .23",
+          "pro": ".12 / .05 / .13 / .25 / .25 / .21"
+        },
+        {
+          "metric": "Peek speed p10 / p50 / p90 (fraction of max)",
+          "before": "0.36 / 0.83 / 1.00",
+          "after": "0.15 / 0.68 / 1.00",
+          "pro": "0.18 / 0.75 / 1.00"
+        },
+        {
+          "metric": "Displacement 3 s after a kill p10 / p50 / p90; share > 150 u",
+          "before": "0 / 91 / 577 u; 42.7%",
+          "after": "3 / 161 / 516 u; 51.9%",
+          "pro": "48 / 232 / 486 u; 67.0%"
+        },
+        {
+          "metric": "First contact p10 / p50 / p90",
+          "before": "10.0 / 13.4 / 25.7 s",
+          "after": "8.4 / 13.8 / 23.1 s",
+          "pro": "5.8 / 13.8 / 48.0 s"
+        },
+        {
+          "metric": "View still on calm ticks (behaviour metric)",
+          "before": "64.3%",
+          "after": "53.2%",
+          "pro": "52.4%"
+        },
+        {
+          "metric": "Velocity reversals per calm moving s (behaviour.json definition)",
+          "before": "0.035",
+          "after": "0.438",
+          "pro": "0.290"
+        },
+        {
+          "metric": "HE: players in reach moving at the release",
+          "before": "30.6%",
+          "after": "34.3%",
+          "pro": "55.6%"
+        },
+        {
+          "metric": "Stuck episodes in 300 rounds",
+          "before": "2 (1.3 s)",
+          "after": "0",
+          "pro": "-"
+        },
+        {
+          "metric": "Committed sim_rules.json (100 rounds, labels on)",
+          "before": "48% T (main)",
+          "after": "54% T, plants 73%",
+          "pro": "50.8%"
+        }
+      ],
+      "tests": [
+        {
+          "name": "node tests/sim_movement.mjs",
+          "result": "10/10 passed (knowledge-only d_eff, stealth drive, walkable shaped paths, peek plans, determinism, hold shuffle rates, post-kill direction, physics vs pro acceleration, window rule)"
+        },
+        {
+          "name": "node tests/sim_engine.mjs",
+          "result": "21/21 passed (stability test bounds now from movement.json when the gait is on; old bounds without it)"
+        },
+        {
+          "name": "node tests/sim_aim.mjs",
+          "result": "8/8 passed"
+        },
+        {
+          "name": "node tests/brain_api.mjs",
+          "result": "brain API OK"
+        },
+        {
+          "name": "node tests/brain_parity.mjs",
+          "result": "brain parity OK (228/228 seen agree)"
+        },
+        {
+          "name": "pytest tests/",
+          "result": "58 passed"
+        },
+        {
+          "name": "NODE_PATH=... node tests/sim_browser.mjs",
+          "result": "sim in browser OK"
+        },
+        {
+          "name": "NODE_PATH=... node tests/sandbox_smoke.mjs",
+          "result": "34/34 checks passed, 0 console/page errors"
+        },
+        {
+          "name": "NODE_PATH=... node tests/viewer_smoke.mjs",
+          "result": "passed"
+        },
+        {
+          "name": "NODE_PATH=... node tests/scorecard_smoke.mjs",
+          "result": "50/50 checks passed"
+        },
+        {
+          "name": "--no-gait equals main",
+          "result": "identical kills, heatmaps and outcomes on seeds 1-3 (main 235fd48) and seeds 5-6 (main 2f2513a)"
+        }
+      ],
+      "commands_to_regenerate": [
+        "AWPY_DATA_DIR=/home/user/cs2-data/awpy-data /home/user/cs2-venv/bin/python -m cs2bot.stats.build_movement   # web/data/stats/movement.json (about 2 min cached, deterministic)",
+        "node tools/simulate.mjs --scenario full_round_rifles --rounds 100 --seed 1 --out web/data/sim/sim_rules.json",
+        "node tools/simulate.mjs --scenario full_round_rifles --rounds 4 --seed 1 --brainT learned --brainCT learned --out web/data/sim/sim_learned.json",
+        "node tools/simulate.mjs --scenario full_round_rifles --rounds 4 --seed 1 --brainT learned --brainCT rules --out web/data/sim/sim_learnedT_vs_rulesCT.json",
+        "node tools/scorecard.mjs",
+        "node tools/export_sim_replays.mjs && /home/user/cs2-venv/bin/python tools/export_blindtest.py --seed 1",
+        "node tools/simulate.mjs --rounds 300 --seed 1 --no-labels --no-gait --out before.json   # before (main behaviour, same recorder)",
+        "node tools/simulate.mjs --rounds 300 --seed 1 --no-labels --out after.json   # after; --gait-off walk,crouch,shuffle,stops,corners,peek,afterKill for ablations",
+        "node tools/movement_traj.mjs --out traj_after.json && node tools/movement_traj.mjs --no-gait --out traj_before.json",
+        "/home/user/cs2-venv/bin/python -m cs2bot.stats.movement_figure --after-traj traj_after.json --before-traj traj_before.json --after after.json --before before.json   # docs/img/sim_movement.png"
+      ],
+      "screenshots": [
+        "/home/user/wt/movement/docs/img/sim_movement.png"
+      ],
+      "open_issues": [
+        "Outcome balance after the pass: T 54.0 ± 2.9% (49.7 before, pro 50.8), bomb explosions 42% (35%, pro 20%), defuses 17% (20%, pro 11%). The ablations point at Ts holding post-plant (tapping keys, ducked) and at post-kill moves. Each of these follows the pro movement statistics, so the remaining balance belongs to the retake logic and the duel model. The lead may want a larger run (1,200 rounds) after the final merge.",
+        "Time composition: the rule brain holds an area 56% of alive time against the pros' 31%. That is why the overall still share is 38% against 20% and the step-reversal metric overshoots (0.44 against 0.29). Measured replacement: hold durations at CT setups and T route stops measured from pros per role, replacing the timers and the CT mid-round reposition `rng() < 0.35` in rulebrain.js.",
+        "Physics: a crouch step cannot start from standstill with a gun slower than 222.5 u/s (AK-47, AWP, Galil, AUG, FAMAS, SG 553). sv_accelerate 5.5 × 0.34 × max speed per tick is below the 6.5 u/s sv_stopspeed friction, but pros do start (0.11 of max after 0.5 s, movement.json accel). The CS2 acceleration while ducked should be checked against the game; the gait ends such presses after 0.5 s. Crouched moving is 0.5% of bot time against 4.5%: pros also duck in fights and peeks, which the engagement path never does.",
+        "No jump physics: 11.7% of pro exposures are jump peeks (22% against a known enemy 1,200 u or more away). Sketch: an airborne state with sv_jump_impulse 301.99 and sv_gravity 800 (0.75 s in the air, apex 57 u), air acceleration with the 30 u/s air wish cap, the eye raised along the arc, the weapon's jump inaccuracy; then run the measured jump-peek profile from the library.",
+        "Peek types along paths: only the brain's rare peek intent copies a pro peek, while most bot exposures happen during path following (jiggle 8% against 13%, slow 40% against 25%). Sketch: find the path corner where the view opens toward the team belief's likely enemy positions and run the library profile (speed, overshoot, back, dwell) there.",
+        "Corner clearance p75 / p90 is 17 / 37 u against 40 / 91 u. The pushes are capped by the walkable space along the bisector and by walkable legs. Sketch: measure the pro clearance conditional on the open space on the outer side of the corner, and draw the target for the space the bot actually has.",
+        "Walk share at d_eff 750-2,500 u is above the pros' (0.43 / 0.32 / 0.13 against 0.34 / 0.20 / 0.06), while the model alone predicts 0.37 / 0.25 / 0.06 for the bots' situations: a walking player stays longer in the situations where he walks. Sketch: fit the choice as switch hazards (walk to run and run to walk rates as functions of the same features) instead of a marginal logistic plus a time habit.",
+        "Hand-set in rulebrain.js: the dwell after a non-jiggle peek, `hold: 0.8 + rng() * 0.8`. Measured replacement: the time from a pro's exposure to his next move (> 30 u/s) or loss of sight, per peek type, added to the peek library.",
+        "Hand-set in rulebrain.js: the retake save decision `rng() < sigmoid(25 * (0.2 - odds))` and `_retakeWinP`. Measured replacement: the pro save / retake choice as a function of the alive counts, time left and distances, fitted on the 40 matches; or a measured duel model.",
+        "Hand-set in body.js (engagement, aim owner): the ADAD strafe `rng() < 0.02` at more than 600 u with 0.12-0.24 s strafes, the counter-strafe skip `pSkip`, and the spray tail `SPRAY_HOLD.tailP 0.5`. Measured replacements: the pros' strafe timing between pulls from velocity reversals while engaged (behaviour.json), the measured stop-to-shot time, and the reaction delay to a kill times the weapon's cycle time.",
+        "Hand-set in utility.js (behaviour / utility owner): reactive throws `rng() < REACT_P * REACT_SCALE`. Measured replacement: the pros' throw hazard as a function of the time since an enemy was located and the distance to him.",
+        "Movement proxies, documented in SIM.md: the 150 u / ±2 s holding-area definition and the 3 s / 300 u path windows (shared definitions); the 24 u corner grouping; the 300 u shaping minimum; the 1.5× / 2× hold-radius limits around the brain's fixed spot (the pro radius is around a moving 4 s centre); the 8-direction key quantisation of a press back toward the spot; K = 16 library neighbours with features scaled by their spread.",
+        "Two counts of step reversals disagree. The behaviour.json definition gives bots 0.44 against pros 0.29 per calm moving second. A simpler identical count on both sides gives 0.46 against 0.54 (held areas 0.94 against 1.75, travel 0.11 against 0.22), and pros themselves score 0.29 vs 0.54 under the two definitions. Worth reconciling the definitions before using this metric as a target.",
+        "docs/img/sim_round*.png stills and their seed narratives were not re-rendered after the gait (tools/sim_stills.mjs); the lead's post-merge regeneration should include them."
+      ]
+    },
+    "decisions": {
+      "branch": "sim/team-decisions",
+      "summary": "Worktree /home/user/wt/decisions, branch sim/team-decisions, HEAD 93eb40f, all committed. The branch has 21 commits on top of main 2f2513a. Main was merged twice: first 235fd48 (PRs #12-#18), then 2f2513a (PR #19 pros vs bots and PR #20 aim), both conflicts resolved. The diff to main is now 62 files and contains only this branch's work.\n\nThe interrupted session's WIP checkpoint was split into logical commits and nothing was lost. Its data was rebuilt with the fixed loader from PR #16 (recovered rounds, knowledge cache v2), and hard-coded data paths were replaced by cs2bot/paths.py.\n\n1. Callouts are a measured mechanism (cs2bot/stats/build_comms.py, web/data/stats/comms.json).\n   - When a player first sees an enemy his team did not know about, teammates who cannot perceive that enemy turn toward him more often than toward an unknown enemy (the control). On train (n 2,322) the excess response reaches 26% by 4 s, and its onset has median 0.906 s (val+test 1.00 s, n 699).\n   - Dead observers' information still spreads: 23% excess, median 1.28 s. The \"he's at X\" call after a death has median 0.75 s.\n   - Heard-only information is called much less (9% excess).\n   - Teammates act on known enemy damage: at 500-900 u the push share is 8.2 / 10.9 / 13.2% for an undamaged / 1-49 / 50+ damaged enemy.\n   - Pro trade rates are T 24.2% and CT 20.4% of deaths.\n   - TeamMemory (Python and JS, exact parity) now has a per-player direct layer known at once (own sight, hearing per listener) and a team \"called\" layer delivered CALL_DELAY_S = 0.8125 s later, also from observers who died meanwhile. Damage dealt is known to the shooter at once and to the team after the same delay. Kill feed, scoreboard and teammates' HUD state are instant. view(pid) is what a player decides with.\n   - The no-wallhack test and parity both hold. The learned-brain features changed to brain-features-v2, so the smoke model was retrained with the docs/BRAIN.md smoke command (6.5 min CPU), web/data/brain/model.json re-exported and the brain_parity fixture regenerated.\n\n2. Intent choice is measured (cs2bot/brain/decisions.py, web/data/brain/decisions.json, web/js/sim/decide.js).\n   - Data: every pro decision in contact at 4 Hz (822k train / 105k val / 95k test). Contact means the player sees an enemy, an enemy in his own view is at most 4 s old and 1,600 u away, he was hit in the last 2 s, or a teammate died within 1,000 u in the last 2.5 s.\n   - Inputs: 85 features of everything he knows, together: himself, every teammate, his view of the enemies with ages, sources and known HP, the scoreboard, the clock, the bomb, recent deaths / kills / hits, and nearby smokes, fires and flashes.\n   - Target: the pro's next-2-s intent label.\n   - Model: a 2x128 MLP exported to JSON, about 54 µs per decision in JS.\n   - Wiring: rulebrain.js replaces the hand-set additive score block with a hook (intentProbs). The plan defines which intents are possible; in contact the bot samples from the measured distribution and commits for the 2 s label window. Outside contact the plan's intent stands.\n   - The shipped model does not read the player's own current motion (speed, velocity toward the enemy, ducking, walking). Those inputs feed the bots' too-calm movement back into the choice: with them, on the merged code, the bots hold in 87% of contact decisions, 24.7% of rounds time out and T wins 44.7%. The all-inputs model fits held-out pros better and is reported alongside.\n\n3. Plan-layer saves are measured too (build_retake.py, retake.json).\n   - CT save or retake is sampled at the plant, at every change in the alive counts and when the time left drops below the team's defuse need. Pros save at 31% of these decision points; val+test log-loss 0.374 against 0.600 for the base rate.\n   - T save before the plant: log-loss 0.366 against 0.426.\n   - Both replace the hand-set rules (sigmoid(25 (0.2 - odds)), the forced save when a retake was impossible, and \"<30 s, ≤2 Ts vs ≥2 more CTs\").\n   - The \"stop the defuse\" plan fact, which the old score table used to set, was restored.\n\n4. Evaluation on val/test (shipped model).\n   - Test log-loss 0.769, accuracy 0.725, ECE 0.004.\n   - Baselines: former hand-set scores 1.713 (worse than the constant prior 1.051), learned-brain smoke heads 0.786 / 0.798, main-effects logistic on the same inputs 0.863. The all-inputs MLP scores 0.671.\n   - Combinations: with own HP ≤ 20 against an enemy known to be at ≤ 50 HP, pros push 16.4% with a teammate within 500 u and 3.7% alone. The model gives 12.7% vs 8.2%; the old scores gave 0.6% vs 0.3%.\n   - Figure: docs/img/decisions_examples.png, checked by eye.\n\n5. In the simulator (300 rounds, merged code, before = main 2f2513a):\n   - Plants 70 → 50% (pro 57).\n   - ct_killed / t_killed 15 / 14 → 29 / 26% (pro 31 / 32).\n   - Explosions / defuses 37 / 19 → 19 / 9% (pro 20 / 11).\n   - Kills per round 5.96 → 6.83 (pro 6.69).\n   - T deaths before / after the plant 2.41 / 0.80 → 3.00 / 0.53 (pro 3.02 / 0.55).\n   - T win 51.3 → 48.3 ± 2.9%.\n   - Not improved: time-outs 15 → 16% (pro 5.5); trades stay at half the pro rate.\n   - The Sandbox thoughts panel shows intent_probs, the player's own view (own perception vs called, known HP) and the team's measured save chance.\n   - Runner summaries now carry a trades field and the scorecard has two trade-rate rows.\n   - All tests pass.",
+      "files": [
+        "/home/user/wt/decisions/web/js/sim/decide.js",
+        "/home/user/wt/decisions/web/js/sim/decide_legacy.js",
+        "/home/user/wt/decisions/web/js/sim/rulebrain.js",
+        "/home/user/wt/decisions/web/js/sim/world.js",
+        "/home/user/wt/decisions/web/js/sim/index.js",
+        "/home/user/wt/decisions/web/js/sim/body.js",
+        "/home/user/wt/decisions/web/js/sim/recorder.js",
+        "/home/user/wt/decisions/web/js/sim/recorded.js",
+        "/home/user/wt/decisions/web/js/brain/knowledge.js",
+        "/home/user/wt/decisions/web/js/brain/features.js",
+        "/home/user/wt/decisions/web/js/sandbox.js",
+        "/home/user/wt/decisions/web/js/sandbox/thoughts.js",
+        "/home/user/wt/decisions/cs2bot/brain/knowledge.py",
+        "/home/user/wt/decisions/cs2bot/brain/features.py",
+        "/home/user/wt/decisions/cs2bot/brain/constants.py",
+        "/home/user/wt/decisions/cs2bot/brain/rounddata.py",
+        "/home/user/wt/decisions/cs2bot/brain/dataset.py",
+        "/home/user/wt/decisions/cs2bot/brain/fixtures.py",
+        "/home/user/wt/decisions/cs2bot/brain/kcache.py",
+        "/home/user/wt/decisions/cs2bot/brain/decisions.py",
+        "/home/user/wt/decisions/cs2bot/brain/decide_fixtures.py",
+        "/home/user/wt/decisions/cs2bot/stats/build_comms.py",
+        "/home/user/wt/decisions/cs2bot/stats/build_retake.py",
+        "/home/user/wt/decisions/web/data/stats/comms.json",
+        "/home/user/wt/decisions/web/data/stats/retake.json",
+        "/home/user/wt/decisions/web/data/brain/decisions.json",
+        "/home/user/wt/decisions/web/data/brain/model.json",
+        "/home/user/wt/decisions/web/data/sim/sim_rules.json",
+        "/home/user/wt/decisions/web/data/sim/sim_learned.json",
+        "/home/user/wt/decisions/web/data/sim/sim_learnedT_vs_rulesCT.json",
+        "/home/user/wt/decisions/web/data/sim/scorecard.json",
+        "/home/user/wt/decisions/web/data/sim_replays/",
+        "/home/user/wt/decisions/tools/decisions_report.mjs",
+        "/home/user/wt/decisions/tools/eval_legacy_decisions.mjs",
+        "/home/user/wt/decisions/tools/scorecard.mjs",
+        "/home/user/wt/decisions/tests/decide_parity.mjs",
+        "/home/user/wt/decisions/tests/fixtures/decide_parity.json",
+        "/home/user/wt/decisions/tests/fixtures/brain_parity.json",
+        "/home/user/wt/decisions/tests/brain_parity.mjs",
+        "/home/user/wt/decisions/tests/sim_engine.mjs",
+        "/home/user/wt/decisions/tests/sandbox_smoke.mjs",
+        "/home/user/wt/decisions/tests/test_decisions.py",
+        "/home/user/wt/decisions/tests/test_brain.py",
+        "/home/user/wt/decisions/docs/SIM.md",
+        "/home/user/wt/decisions/docs/BRAIN.md",
+        "/home/user/wt/decisions/docs/CONTRACTS.md",
+        "/home/user/wt/decisions/docs/DESIGN.md",
+        "/home/user/wt/decisions/docs/SCORECARD.md",
+        "/home/user/wt/decisions/docs/img/decisions_examples.png",
+        "/home/user/wt/decisions/docs/img/sim_ten_hp.png"
+      ],
+      "measured": [
+        {
+          "quantity": "Callout onset delay, new sighting -> teammate turns toward the enemy (excess over control), train",
+          "value": "p10/p25/p50/p75/p90 = 0.19/0.44/0.91/1.81/2.53 s, n 2,322, excess 26.4% by 4 s",
+          "source": "web/data/stats/comms.json (cs2bot/stats/build_comms.py)"
+        },
+        {
+          "quantity": "Callout onset delay, val+test",
+          "value": "median 1.00 s, n 699, excess 21.8%",
+          "source": "comms.json by_split['val+test']"
+        },
+        {
+          "quantity": "Knowledge-model call delay",
+          "value": "0.8125 s (train median onset minus 1/16 s mean 8 Hz decision wait, on the 1/16 s grid)",
+          "source": "comms.json call.delay_s; cs2bot/brain/constants.py CALL_DELAY_S; web/js/brain/knowledge.js"
+        },
+        {
+          "quantity": "Dead observers' information / death call",
+          "value": "every observer died within 1 s: excess 23.1%, median onset 1.28 s (n 351); call about the killer: 25.7%, median 0.75 s (n 442)",
+          "source": "comms.json train"
+        },
+        {
+          "quantity": "Heard-only information called",
+          "value": "excess 8.6% by 4 s, median onset 1.34 s (n 11,717)",
+          "source": "comms.json train"
+        },
+        {
+          "quantity": "Damage calls: teammates' push share at 500-900 u by known enemy damage",
+          "value": "undamaged 8.2% / 1-49 dmg 10.9% / 50+ 13.2% (n 391k / 68k / 30k, train); val+test 10.1 / 12.9 / 11.9%",
+          "source": "comms.json by_split.*.damage"
+        },
+        {
+          "quantity": "Pro trade rate (killer killed by a victim's teammate within 5 s)",
+          "value": "T 24.2% / CT 20.4% (train); val+test 23.9 / 20.7%",
+          "source": "comms.json trades"
+        },
+        {
+          "quantity": "Decision dataset (contact decisions, 4 Hz)",
+          "value": "train 822,187 / val 104,889 / test 95,186; 48.6% of decisions are in contact; pros in contact hold 72.2 / peek 7.4 / push 7.3 / fall_back 5.9 / rotate 6.8%",
+          "source": "cs2bot/brain/decisions.py build/train results.json (CS2_DECISIONS_DIR)"
+        },
+        {
+          "quantity": "Shipped measured decision model (MLP 81-128-128-7, no own-motion inputs)",
+          "value": "test log-loss 0.769, acc 0.725, macro-F1 0.412, ECE 0.004; val log-loss 0.784; 27,911 params, 72 s CPU",
+          "source": "results.json eval; web/data/brain/decisions.json metrics"
+        },
+        {
+          "quantity": "Baselines on the same test decisions",
+          "value": "prior 1.051; former hand-set scores 1.713 (ECE 0.212); learned brain smoke v2 0.786 / smoke v1 0.798 (83% of rows, MLP 0.760 on those rows); logistic same inputs 0.863; MLP with own motion 0.671",
+          "source": "results.json eval"
+        },
+        {
+          "quantity": "JS cost of one measured decision",
+          "value": "about 54 µs (features 7 µs + forward pass)",
+          "source": "scratchpad bench_decide.mjs on the sim"
+        },
+        {
+          "quantity": "CT save at post-plant decision points",
+          "value": "pros save 30.8% (train n 1,077); logistic val+test log-loss 0.374 vs base 0.600, accuracy 81%",
+          "source": "web/data/stats/retake.json model/eval"
+        },
+        {
+          "quantity": "T save before the plant (from 40 s left)",
+          "value": "pros save 10.2% (train n 949); logistic val+test log-loss 0.366 vs base 0.426, accuracy 85%",
+          "source": "retake.json t_model"
+        },
+        {
+          "quantity": "Smoke learned brain v2 (retrained, brain-features-v2), test",
+          "value": "intent acc 0.793 / macro-F1 0.595 / NLL 0.597; move top-1 0.641; survive AUC 0.852; grid 4.76 nats; early-stopped step 600, 6.5 min CPU",
+          "source": "web/data/brain/model.json metrics; docs/BRAIN.md"
+        },
+        {
+          "quantity": "Python/JS parity",
+          "value": "decide features max |diff| 5e-8, probabilities 4e-7 (120 decisions); save models 4.8e-7; brain logits 8e-6, 32 memory snapshots equal with damage and delay",
+          "source": "tests/decide_parity.mjs, tests/brain_parity.mjs"
+        }
+      ],
+      "before_after": [
+        {
+          "metric": "T win (300 rounds, merged code; before = main 2f2513a)",
+          "before": "51.3 ± 2.9%",
+          "after": "48.3 ± 2.9% (with own-motion inputs: 44.7%)",
+          "pro": "50.8%"
+        },
+        {
+          "metric": "Plant rate",
+          "before": "70.0%",
+          "after": "50.3%",
+          "pro": "56.9%"
+        },
+        {
+          "metric": "ct_killed / t_killed",
+          "before": "14.7 / 14.3%",
+          "after": "29.3 / 26.3%",
+          "pro": "31.0 / 32.4%"
+        },
+        {
+          "metric": "bomb_exploded / bomb_defused / time_ran_out",
+          "before": "36.7 / 19.0 / 15.3%",
+          "after": "19.0 / 9.0 / 16.3% (with motion: 24.7% time-outs)",
+          "pro": "19.8 / 11.3 / 5.5%"
+        },
+        {
+          "metric": "Kills per round",
+          "before": "5.96",
+          "after": "6.83",
+          "pro": "6.69"
+        },
+        {
+          "metric": "Deaths per round before the plant T / CT",
+          "before": "2.41 / 2.00",
+          "after": "3.00 / 2.85",
+          "pro": "3.02 / 2.42"
+        },
+        {
+          "metric": "Deaths per round after the plant T / CT",
+          "before": "0.80 / 0.76",
+          "after": "0.53 / 0.45",
+          "pro": "0.55 / 0.70"
+        },
+        {
+          "metric": "Deaths traded within 5 s T / CT",
+          "before": "12.7 / 11.5%",
+          "after": "12.5 / 8.4%",
+          "pro": "24.2 / 20.4%"
+        },
+        {
+          "metric": "Intents labelled with pro rules hold/peek/push/fall_back/rotate",
+          "before": "78.0/1.8/3.1/2.2/14.3%",
+          "after": "79.5/2.4/3.1/1.5/13.3%",
+          "pro": "69.4/4.4/4.3/3.3/18.1%"
+        },
+        {
+          "metric": "Choice in contact hold/peek/push/fall_back/rotate",
+          "before": "hand-set scores (not comparable)",
+          "after": "80.7/4.9/7.6/4.3/2.5% (with motion 87.4% hold)",
+          "pro": "72.2/7.4/7.3/5.9/6.8%"
+        },
+        {
+          "metric": "Pre-aim code (before = main 235fd48), 300 rounds: T win / plants / ct_killed / t_killed / time-outs",
+          "before": "50.7% / 78.7% / 18.3% / 15.3% / 5.0%",
+          "after": "shipped 62.0% / 72.3% / 36.7% / 16.3% / 6.0%; with motion 50.3% / 67.0% / 26.0% / 22.3% / 9.0%",
+          "pro": "50.8% / 56.9% / 31.0% / 32.4% / 5.5%"
+        },
+        {
+          "metric": "ten_hp_corner 10 HP CT, Ask-the-bot at 15 s left (seed 2)",
+          "before": "fall_back 1.00 (every clock setting); 100 HP: hold 0.97",
+          "after": "hold 0.63 / peek 0.35 / fall_back 0.02; 100 HP hold 0.51 / peek 0.48; 35 s left hold 0.76; 5 s left: team save chance 0.14 -> 0.41; after seeing a T: hold 0.94-0.98",
+          "pro": "model fitted to pros (no direct pro probe)"
+        },
+        {
+          "metric": "ten_hp_corner over 30 seeds: first-3-s picks; round endings",
+          "before": "fall_back 93% / hold 7%; explosion 27, both CTs dead 2, defuse 1",
+          "after": "hold 93% / push 4% / defuse 2% / fall_back 2%; explosion 9, both CTs dead 18, defuse 3 (he dies in 27/30 both)",
+          "pro": "n/a"
+        },
+        {
+          "metric": "Held-out test log-loss of the pro's next intent in contact",
+          "before": "hand-set scores 1.713 (prior 1.051)",
+          "after": "measured model 0.769 (ECE 0.004)",
+          "pro": "n/a (lower is better)"
+        }
+      ],
+      "tests": [
+        {
+          "name": "node tests/sim_engine.mjs (full)",
+          "result": "22/22 passed (no-wallhack 24,305 target checks, 0 violations; callouts: 6,729 sightings known at once, 92,517 called entries all >= 0.8125 s old; measured 4,381 / plan 6,732 decisions)"
+        },
+        {
+          "name": "node tests/sim_aim.mjs",
+          "result": "8/8 passed"
+        },
+        {
+          "name": "node tests/pvb_engine.mjs",
+          "result": "10/10 passed"
+        },
+        {
+          "name": "node tests/brain_parity.mjs",
+          "result": "OK (logits 8e-6, 32 memory snapshots equal incl. damage and call delay, 228/228 seen())"
+        },
+        {
+          "name": "node tests/brain_api.mjs",
+          "result": "OK"
+        },
+        {
+          "name": "node tests/decide_parity.mjs",
+          "result": "OK (120 decisions, features 5e-8, probabilities 4e-7; 8 CT + 6 T save examples 4.8e-7)"
+        },
+        {
+          "name": "node tests/los_basic.mjs",
+          "result": "OK"
+        },
+        {
+          "name": "tests/sim_browser.mjs (Playwright)",
+          "result": "OK"
+        },
+        {
+          "name": "tests/sandbox_smoke.mjs (Playwright)",
+          "result": "33/33 passed. The time-slider check, which asserted the old hand-set 'fall back at 5 s', was replaced: more time raises hold 0.63 -> 0.75; little time raises the team's measured save chance 0.141 -> 0.405"
+        },
+        {
+          "name": "tests/viewer_smoke.mjs (Playwright)",
+          "result": "passed"
+        },
+        {
+          "name": "tests/scorecard_smoke.mjs (Playwright)",
+          "result": "50/50 passed (one earlier run timed out on a blind-test wait under machine load; the re-run passed)"
+        },
+        {
+          "name": "tests/pvb_smoke.mjs (Playwright)",
+          "result": "16/16 passed"
+        },
+        {
+          "name": "pytest tests/",
+          "result": "61 passed (incl. tests/test_decisions.py: feature layout, knowledge-only features, contact gate, dataset == world features, exported model, retake / T-save models and decision points)"
+        }
+      ],
+      "commands_to_regenerate": [
+        "/home/user/cs2-venv/bin/python -m cs2bot.stats.build_comms --jobs 2   # web/data/stats/comms.json (5-10 min cold)",
+        "CS2_BRAIN_DIR=/home/user/cs2-data/processed/decisions/brain python -m cs2bot.brain.dataset --matches 0312516b8d 21e79c0028 226d3b421f 22cf775ba9 273d7f8c27 2b2b1b87de 2762714ec0 41bcd2c602 16d22dd71d b2303576eb --force && python -m cs2bot.brain.train --smoke --config cs2bot/brain/configs/smoke.json --threads 2 && python -m cs2bot.brain.evaluate --ckpt .../runs/smoke/checkpoint_best.pt --split test|val --out ... && python -m cs2bot.brain.export --ckpt .../checkpoint_best.pt --eval eval_val.json eval_test.json && python -m cs2bot.brain.fixtures",
+        "/home/user/cs2-venv/bin/python -m cs2bot.brain.decisions build --jobs 2 --force   # decision samples (6 min)",
+        "/home/user/cs2-venv/bin/python -m cs2bot.brain.decisions dump && node tools/eval_legacy_decisions.mjs   # former hand-set scores on val/test",
+        "/home/user/cs2-venv/bin/python -m cs2bot.brain.decisions brainprobs --tag smoke_v2",
+        "/home/user/cs2-venv/bin/python -m cs2bot.brain.decisions train --epochs 10   # shipped model (default --drop speed v_toward ducking walking)",
+        "CS2_DECISIONS_RUN=run_allinputs /home/user/cs2-venv/bin/python -m cs2bot.brain.decisions train --epochs 10 --drop   # all-inputs comparison",
+        "/home/user/cs2-venv/bin/python -m cs2bot.brain.decisions eval && /home/user/cs2-venv/bin/python -m cs2bot.brain.decisions export && /home/user/cs2-venv/bin/python -m cs2bot.brain.decisions figure",
+        "/home/user/cs2-venv/bin/python -m cs2bot.stats.build_retake --jobs 2   # web/data/stats/retake.json",
+        "/home/user/cs2-venv/bin/python -m cs2bot.brain.decide_fixtures && node tests/decide_parity.mjs",
+        "node tools/simulate.mjs --scenario full_round_rifles --rounds 100 --seed 1 --out web/data/sim/sim_rules.json (+ the two learned runs of docs/SIM.md)",
+        "node tools/scorecard.mjs && node tools/export_sim_replays.mjs",
+        "NODE_PATH=/opt/node22/lib/node_modules node tools/sim_stills.mjs --scenario ten_hp_corner --seed 4 --times 85.05,85.2,85.55 --belief CT --thoughts 5 --zoom 650,2330,2.6 --trail 6 --out docs/img/sim_ten_hp.png --title \"...\"",
+        "node tools/decisions_report.mjs --rounds 100 --seed 1 [--root <export of the before code>] --out report.json   # and --rounds 200 --seed 101"
+      ],
+      "screenshots": [
+        "/home/user/wt/decisions/docs/img/decisions_examples.png",
+        "/home/user/wt/decisions/docs/img/sim_ten_hp.png"
+      ],
+      "open_issues": [
+        "Main merged twice: 235fd48 and then 2f2513a (PR #19 pros vs bots, PR #20 aim). Conflicts were in web/js/sim/index.js (aim.json and the decision files are both loaded), CONTRACTS.md and SIM.md (both passes kept); generated files were taken from main and then regenerated. recorded.js: the damage the real team dealt before the pros-vs-bots hand-over now also goes into the team memory, because known enemy HP is read from there (world.knownDamage is still written but no longer read by the rule brain).",
+        "Which motion inputs to read is a judgement call, both sides measured. The shipped decision model leaves out the player's own speed, velocity toward the enemy, ducking and walking, and fits held-out pros worse (test log-loss 0.769 against 0.671). Before the aim pass it made rounds T-sided (62%) while the all-inputs model gave 50%; after the aim pass the order flipped (48.3% against 44.7%, time-outs 16% against 25%). Re-run tools/decisions_report.mjs after any body or aim change. The real fix is movement (bots stand still 65% of the time against 20%).",
+        "Remaining gaps: time-outs 16% (pro 5.5%); trades at half the pro rate (12.5 / 8.4% against 24 / 20%); CTs die too often before the plant (2.85 against 2.42) and too rarely after it (0.45 against 0.70); in contact the bots hold 81% against 72%.",
+        "Hand-set: CT rotation scores (seen 1, heard 0.7, teammate killed 0.8, enemy grenade 0.6; thresholds 1.6 / 2.6 / 3.5 = ROT_ALL; 1 or 2 rotators; delays 0.5-2.5 s). Measured replacement: from pro CT positions, label 'starts moving to the other site within 2 s'. Fit a logistic on the team's called info per site approach (counts seen / heard, ages, deaths there, grenades perceived), CTs alive and time. Sample at the same 4 Hz points, as build_retake.py does.",
+        "Hand-set: CT info-play chances (LongDoors 0.45, Middle 0.3, Catwalk 0.35 / 0.3, UpperTunnel 0.2, calibrated to reach rates), go 3-12 s, hold 3-10 s; the 35% chance to reposition at 35-60 s; main spot after 12-30 s. Measured replacement: first-reach and dwell-time distributions per CT zone and role from pro positions in the first 45 s, sampled per round.",
+        "Hand-set: T plan weights (0.26 / 0.17 / 0.07 / 0.24 / 0.17 / 0.09) and roles; hold-stop release 2-5 s; lurk 4-12 s; rush arrival 22-38 s; the 80 s execute cap; the forced execute in the last 28 s; EXPOSURE_K 1.5. Measured replacement: cluster pro T rounds by place sequence into executes with their frequencies, and use measured dwell times per place and per role.",
+        "Hand-set: peek kind (jiggle at HP <= 40 or against an AWP, wide when trading or HP > 60) and peek hold U(0.8, 1.6) s. Measured replacement: the amplitude and duration distributions of pro peeks (the label rules already find them), conditioned on HP, weapon and trade context.",
+        "Hand-set: the contact gate (4 s / 1,600 u / hit 2 s / teammate death 2.5 s and 1,000 u), the events that re-open a choice, and the 2 s commitment (= the label window). Measured replacement: the pros' hazard of changing intent after each event type (a reaction time to new information), and a gate chosen by held-out log-loss of a model trained on all decisions.",
+        "Hand-set: save destinations (T: near (-760, -700) ± random; CT: at least 1,800 u from the bomb); the CT regroup rule (>= 2 more CTs, <= 3 Ts). Measured replacement: destinations of the saves labelled in retake.json, and regroup moves from pro CT positions after alive-count changes.",
+        "Hand-set display heuristics: win_prob (sigmoid(0.85 Δalive + ΔHP / 250 ± 0.9)) and survive (duel() as a product of combat.json tables in log-odds). Measured replacement: a logistic on pro round outcomes (alive counts, HP, bomb, time), and survival from the measured death hazard.",
+        "Callouts use one delay for everything. The measured spread (p10-p90 0.19-2.53 s), the lower call rate of heard-only information and the 1.28 s delay of dying observers are not modelled, and damage uses the same delay. Team-level readers still use the team's called layer: crosshair placement (_memSig, _holdAngle, likelyAngle), CT rotations, the belief map, the learned brain's enemy tokens and _retakeWinP's successor odds.",
+        "The full (GPU) learned-brain training must be re-run on brain-features-v2: rebuild the features, then the same commands (docs/BRAIN.md 'What changed for the full run'). The shipped model.json is the retrained smoke model. After the full run, `decisions brainprobs --tag full` followed by `decisions eval` compares its intent head with the measured model.",
+        "Not regenerated by me: the blind-test clips (tools/export_blindtest.py from the regenerated sim replays), and docs/img/sim_round*.png / sim_behaviour_before_after.png (illustrations from other passes). The lead's generator pass should rebuild them.",
+        "Working data outside git, under /home/user/cs2-data/processed/decisions (CS2_DECISIONS_DIR): kn/ (knowledge cache v2), comms/, ds/ (decision samples), run/ (shipped models and results.json), run_allinputs/, brain_probs/{smoke_v1,smoke_v2}, brain/ (smoke features and run). The smoke v1 learned-brain baseline probabilities were computed with the pre-#16 loader, so they cover 99% of val and 83% of test rows; the like-for-like subset metrics are in results.json.",
+        "Timings were measured on a machine shared with other jobs (load 4-15). Wall-clock costs (ms/tick, training minutes) vary by up to 3x."
+      ]
+    }
+  },
+  "workflowProgress": [
+    {
+      "type": "workflow_phase",
+      "index": 1,
+      "title": "Build"
+    },
+    {
+      "type": "workflow_agent",
+      "index": 1,
+      "label": "build:movement",
+      "phaseIndex": 1,
+      "phaseTitle": "Build",
+      "agentId": "ab60e392a1848ed5a",
+      "model": "claude-opus-5-5",
+      "state": "done",
+      "startedAt": 1796204084846,
+      "queuedAt": 1796204084839,
+      "attempt": 1,
+      "lastToolName": "StructuredOutput",
+      "lastToolSummary": "sim/movement",
+      "promptPreview": "CONTINUATION: you are resuming the task below. A previous session of yours on it was interrupted by an account usage limit, NOT by a failure. Your worktree /home/user/wt/movement (branch sim/movement) already holds that session's work: its commits plus a final commit titled 'WIP: checkpoint of uncommitted work (session interrupted by a usage limit)' that saved every uncommitted change as-is. START…",
+      "promptFramed": true,
+      "lastProgressAt": 1796211115517,
+      "tokens": 656962,
+      "toolCalls": 315,
+      "durationMs": 7030669,
+      "resultPreview": "{\"branch\":\"sim/movement\",\"summary\":\"The bots now drive the CS2 movement physics the way pros do. Each behaviour is a mechanism whose parameters are measured from the 64 Hz pro states and key inputs of the 40 annotated matches (766 rounds, 8.0 M samples at 16 Hz; mechanism fits on the 30 train matches). The physics in movement.js is unchanged. Pros and bots are measured with the same definitions, a…"
+    },
+    {
+      "type": "workflow_agent",
+      "index": 2,
+      "label": "build:team-decisions",
+      "phaseIndex": 1,
+      "phaseTitle": "Build",
+      "agentId": "a493ad25768f54744",
+      "model": "claude-opus-5-5",
+      "state": "done",
+      "startedAt": 1796204084846,
+      "queuedAt": 1796204084839,
+      "attempt": 1,
+      "lastToolName": "StructuredOutput",
+      "lastToolSummary": "sim/team-decisions",
+      "promptPreview": "CONTINUATION: you are resuming the task below. A previous session of yours on it was interrupted by an account usage limit, NOT by a failure. Your worktree /home/user/wt/decisions (branch sim/team-decisions) already holds that session's work: its commits plus a final commit titled 'WIP: checkpoint of uncommitted work (session interrupted by a usage limit)' that saved every uncommitted change as-is…",
+      "promptFramed": true,
+      "lastProgressAt": 1796210159296,
+      "tokens": 636746,
+      "toolCalls": 324,
+      "durationMs": 6073983,
+      "resultPreview": "{\"branch\":\"sim/team-decisions\",\"summary\":\"Worktree /home/user/wt/decisions, branch sim/team-decisions, HEAD 93eb40f, all committed. The branch has 21 commits on top of main 2f2513a. Main was merged twice: first 235fd48 (PRs #12-#18), then 2f2513a (PR #19 pros vs bots and PR #20 aim), both conflicts resolved. The diff to main is now 62 files and contains only this branch's work.\\n\\nThe interrupted …"
+    }
+  ],
+  "totalTokens": 1293708,
+  "totalToolCalls": 639
+}
