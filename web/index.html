@@ -20,12 +20,12 @@
 <main>
   <section id="replay" class="tab" role="tabpanel"></section>
   <section id="heatmaps" class="tab" role="tabpanel" hidden></section>
-  <!-- SANDBOX MOUNT POINT: the simulator UI mounts here. Reuse js/render.js (createMapView).
-       app.js exposes window.cs2App = { map, radar, weapons, registerTab(name, {onShow}) } -->
+  <!-- Sandbox: js/sandbox.js mounts the simulator UI here once app.js fires cs2:ready (docs/SANDBOX.md) -->
   <section id="sandbox" class="tab" role="tabpanel" hidden>
-    <div class="coming"><h2>Sandbox: coming soon</h2><p>Place players, throw smokes and watch the bot play it out on the simulator.</p></div>
+    <div class="coming"><h2>Sandbox</h2><p>Loading...</p></div>
   </section>
 </main>
 <script type="module" src="js/app.js"></script>
+<script type="module" src="js/sandbox.js"></script>
 </body>
 </html>
