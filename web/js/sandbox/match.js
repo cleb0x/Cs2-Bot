@@ -120,7 +120,7 @@ export function createMatchPanel(ui) {
       `<button type="button" data-v="result" aria-pressed="${M.view === 'result'}"${M.last ? '' : ' disabled'}>Round money</button></span></div>` +
       `<h4>${showMoney ? `After round ${rec.round}: money breakdown` : `Buy phase of round ${round}`}</h4>` +
       teamBlock('A', rec, showMoney) + teamBlock('B', rec, showMoney) +
-      `<div class="muted mm-note">Team class from the equipment value at freeze end (pro borders); buys, drops and saves are drawn from the measured pro choices (economy.json).</div>`;
+      `<div class="muted mm-note">Team class from the equipment value at freeze end (pro borders); buys and drops are drawn from the measured pro choices (economy.json), saves from the measured team decisions (retake.json).</div>`;
     card.querySelector('.mm-auto').addEventListener('change', (e) => { M.auto = e.target.checked; if (M.auto && ui.S.over && M.match && !M.match.over) next(); });
     for (const b of card.querySelectorAll('.mm-view button')) b.addEventListener('click', () => { if (b.disabled) return; M.view = b.dataset.v; if (M.view === 'result' && !M.last) M.view = 'buy'; render(); });
   }

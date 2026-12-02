@@ -235,7 +235,7 @@ export function init(app, root) {
     if (name === MATCH) {                                         // [match mode hook]
       if (S.mode === 'edit') setMode('run');
       S.scnName = MATCH; S.custom = false; el.scn.value = MATCH;
-      el.desc.textContent = 'A whole MR12 match (first to 13, MR3 overtimes) with the CS2 economy: money rules from the game files, buys, drops and saves drawn from the measured pro choices. The seed picks the match.';
+      el.desc.textContent = 'A whole MR12 match (first to 13, MR3 overtimes) with the CS2 economy: money rules from the game files, buys, drops, pickups and saves drawn from the measured pro choices. The seed picks the match.';
       await ensureBrains();
       MP.start(S.seed); setPlaying(play); fillEditor(); S.dirty = true;
       return;

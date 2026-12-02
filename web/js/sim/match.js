@@ -26,6 +26,18 @@ export function halfOf(n) {
   return { half: j < 3 ? 1 : 2, ot: k + 1, start: j === 0 || j === 3, label: `Overtime ${k + 1}, ${j < 3 ? 'first' : 'second'} half` };
 }
 
+// the teams' save decisions of the round (retake.json, rulebrain.js): CT save after the plant, T save before it
+function teamSaves(w) {
+  const out = [];
+  for (const b of w.brainList) {
+    if (b.kind !== 'rules' || !b.plan) continue;
+    const P = b.plan;
+    if (P.kind === 'CT' && P.retake && P.retake.save) out.push({ team: 'CT', p: P.retake.pSave != null ? Math.round(P.retake.pSave * 1000) / 1000 : null, planted: true });
+    if (P.kind === 'T' && P.save) out.push({ team: 'T', p: P.pSave != null ? Math.round(P.pSave * 1000) / 1000 : null, planted: false });
+  }
+  return out;
+}
+
 export class Match {
   constructor(sim, opts = {}) {
     this.sim = sim;
@@ -172,7 +184,7 @@ export class Match {
           }),
         }];
       })),
-      saves: w.econ ? w.econ.saves.slice() : [], pickups: w.econ ? w.econ.pickups.slice() : [],
+      saves: teamSaves(w), pickups: w.econ ? w.econ.pickups.slice() : [],
       kills: events.filter((e) => e.type === 'kill').map((e) => ({ t: e.t, pid: e.pid, attacker: e.attacker, weapon: e.weapon })),
     };
     this.history.push(rec);

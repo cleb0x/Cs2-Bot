@@ -603,7 +603,7 @@ export class RuleBrain {
     // a CT who picks fall_back while the retake is lost (impossible in time, or the team chose to save) saves for the
     // rest of the round: run to a spot >= 1800 u from the bomb (C4 blast) away from the known Ts
     if (this.team === 'CT' && pick === 'fall_back' && !m.save && this.plan.retake && info.nEnemies > 0 &&
-        (info.left < this.plan.retake.needTime + 0.5 || this.plan.retake.save || p.econSave)) {
+        (info.left < this.plan.retake.needTime + 0.5 || this.plan.retake.save)) {
       m.save = this._saveSpot(p, info);
       if (m.save) plan = { intent: 'fall_back', goal: m.save, mode: 'run', save: true };
     }
@@ -612,7 +612,7 @@ export class RuleBrain {
   }
 
   _saveSpot(p, info) {
-    const w = this.w, b = info.bomb;   // [economy hook] the bomb as the team knows it (was w.bomb)
+    const w = this.w, b = info.bomb;   // the bomb as the team knows it (world.bombView), not the true bomb
     const anchors = this.team === 'CT'
       ? [[-473, 2061], [-1131, 2291], [258, 2408], [786, 2238], [-354, 1330], [1365, 1545]]
       : [[-760, -806], [-1609, 388], [327, 42], [-382, 321], [-1720, 1141], [719, 807], [-764, 1403], [1365, 1545]];
@@ -655,8 +655,7 @@ export class RuleBrain {
     // counts (scoreboard) the team gives up the site with the probability pro T teams did in the same situation
     // (decide.js tSaveProb, data/stats/retake.json t_model); pick, don't average, and keep it
     if (P.phase !== 'planted' && !P.save) this._tSaveDecision(info);
-    // [economy hook] a T who decided to save (economy.js, p.econSave) also keeps his weapon
-    if ((P.save || p.econSave) && P.phase !== 'planted') {
+    if (P.save && P.phase !== 'planted') {
       if (!m.saveSpot) m.saveSpot = w.nav.nearest(-760 + (this.rng() - 0.5) * 600, -700 + (this.rng() - 0.5) * 200, null, 300);
       return { intent: 'fall_back', goal: m.saveSpot, mode: 'run', save: true };
     }
@@ -664,7 +663,7 @@ export class RuleBrain {
       // [team-decisions] a CT known on the bomb (< 1.5 s, < 140 u: a defuse seen or heard): the plan's goal is the bomb
       m.stopDefuse = info.fresh.some((e) => e.age < 1.5 && Math.hypot(e.x - b.x, e.y - b.y) < 140);
       // last seconds and nobody on the bomb: get out of the blast (C4 kills within ~1,700 u at 100 HP + armor)
-      if ((info.left < 7 && !m.stopDefuse && Math.hypot(p.x - b.x, p.y - b.y) < 1900) || p.econSave) {
+      if (info.left < 7 && !m.stopDefuse && Math.hypot(p.x - b.x, p.y - b.y) < 1900) {
         if (!m.escape) m.escape = this._saveSpot(p, info);
         if (m.escape) return { intent: 'fall_back', goal: m.escape, mode: 'run', save: true };
       }
@@ -752,11 +751,6 @@ export class RuleBrain {
 
   _planCT(p, m, info) {
     const w = this.w, P = this.plan, b = info.bomb;
-    // [economy hook] a CT who decided to save before the plant hides away from the known Ts
-    if (p.econSave && !P.retake) {
-      if (!m.save) m.save = this._saveSpot(p, info);
-      if (m.save) return { intent: 'fall_back', goal: m.save, mode: 'run', save: true };
-    }
     if (P.retake) {
       const R = P.retake;
       const dB = Math.hypot(p.x - R.x, p.y - R.y);
@@ -774,8 +768,7 @@ export class RuleBrain {
         if (dB < 400 && (safe || forced)) return { intent: 'defuse', goal: { x: R.x, y: R.y, z: R.z }, action: 'defuse', mode: 'run', force: left < need + 1.5 };
         return { intent: 'push', goal: { x: R.x, y: R.y, z: R.z }, mode: dB < 700 ? 'walk' : 'run' };
       }
-      // [economy hook] a CT who decided to save on his own (economy.js, p.econSave) falls back like a team save
-      if ((R.save || p.econSave) && !(R.defuser === p.pid && dB < 120)) {
+      if (R.save && !(R.defuser === p.pid && dB < 120)) {
         if (!m.save) m.save = this._saveSpot(p, info);
         if (m.save) return { intent: 'fall_back', goal: m.save, mode: 'run', save: true };
       }

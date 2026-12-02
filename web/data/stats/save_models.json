@@ -1,0 +1,164 @@
+{
+ "version": 1,
+ "source": "cs2bot/stats/compare_saves.py",
+ "definitions": "    /home/user/cs2-venv/bin/python -m cs2bot.stats.compare_saves [--jobs 2] [--out PATH]\n\nTwo measured save models were built on separate branches and both decide, in the simulator, whether a player gives up\nthe objective and keeps his weapon:\n\n- retake.json (cs2bot/stats/build_retake.py): the CT team after the plant (save or retake) and the T team before the\n  plant from 40 s left on (save or go for a site), one draw per team at each change of the alive counts (and, for CTs,\n  at the plant and when the slack changes sign); label = the team's behaviour (no living player went for the bomb /\n  a site, and no plant followed);\n- economy.json saves (cs2bot/stats/build_economy.py): a per-player hazard at every kill and at the plant, in all four\n  side x bomb contexts; label = an outcome (his team lost the round, he survived it and dealt no more damage).\n\nThey overlap on the CT after the plant and on the T before the plant with <= 40 s left. This script puts both on the\nsame decision points of the held-out matches (val + test; both models were fitted on train) and scores them by\nlog-loss:\n\n- per player, at the economy hazard's points (every kill and the plant, each living player): with the economy label\n  (A) and with the behaviour label of build_retake.py applied to that player (B: from this point on he never came\n  within 800 u of the bomb (CT) / a bombsite centre (T) or 600 u closer to it, and for a T no plant followed). A\n  player's points end at his first save point of the label (a hazard: once saving, he keeps it). The team model's\n  P(save) is the player's P(start saving) (the whole team saves together);\n- per team, at the same events: the team behaviour label of build_retake.py (C: no living player went); the economy\n  hazard's team prediction is the product of its per-player probabilities (the simulator draws each player\n  independently, so the team gives up only if all of them do).\n\nOutput: JSON with the scores per context and label (default: web/data/stats/save_models.json) and a printed table.\nThe heavy part (dense round arrays) runs per match in --jobs processes; nothing here is fitted.",
+ "dropped_alive_mismatch": 0,
+ "points": 32427,
+ "result": {
+  "per_player": {
+   "val+test|CT_post|A": {
+    "n": 430,
+    "events": 8,
+    "predicted_economy": 12.2,
+    "predicted_retake": 70.6,
+    "logloss_economy": 0.086,
+    "logloss_retake": 0.2371,
+    "logloss_base_rate": 0.0972
+   },
+   "val+test|CT_post|B": {
+    "n": 402,
+    "events": 64,
+    "predicted_economy": 11.0,
+    "predicted_retake": 58.5,
+    "logloss_economy": 0.5118,
+    "logloss_retake": 0.3666,
+    "logloss_base_rate": 0.4447
+   },
+   "val+test|T_pre|A": {
+    "n": 354,
+    "events": 1,
+    "predicted_economy": 1.4,
+    "predicted_retake": 17.1,
+    "logloss_economy": 0.021,
+    "logloss_retake": 0.0704,
+    "logloss_base_rate": 0.0196
+   },
+   "val+test|T_pre|B": {
+    "n": 293,
+    "events": 13,
+    "predicted_economy": 1.1,
+    "predicted_retake": 9.0,
+    "logloss_economy": 0.2287,
+    "logloss_retake": 0.1834,
+    "logloss_base_rate": 0.1826
+   },
+   "train|CT_post|A": {
+    "n": 1897,
+    "events": 66,
+    "predicted_economy": 65.1,
+    "predicted_retake": 376.0,
+    "logloss_economy": 0.1495,
+    "logloss_retake": 0.3154,
+    "logloss_base_rate": 0.151
+   },
+   "train|CT_post|B": {
+    "n": 1796,
+    "events": 365,
+    "predicted_economy": 62.0,
+    "predicted_retake": 293.2,
+    "logloss_economy": 0.6386,
+    "logloss_retake": 0.4342,
+    "logloss_base_rate": 0.5048
+   },
+   "train|T_pre|A": {
+    "n": 1743,
+    "events": 7,
+    "predicted_economy": 7.6,
+    "predicted_retake": 104.2,
+    "logloss_economy": 0.0259,
+    "logloss_retake": 0.091,
+    "logloss_base_rate": 0.0262
+   },
+   "train|T_pre|B": {
+    "n": 1566,
+    "events": 56,
+    "predicted_economy": 6.4,
+    "predicted_retake": 58.8,
+    "logloss_economy": 0.1893,
+    "logloss_retake": 0.1533,
+    "logloss_base_rate": 0.1542
+   }
+  },
+  "per_team": {
+   "val+test|CT_post|C": {
+    "n": 218,
+    "events": 50,
+    "predicted_economy": 3.3,
+    "predicted_retake": 48.2,
+    "logloss_economy": 0.9894,
+    "logloss_retake": 0.3619,
+    "logloss_base_rate": 0.5539
+   },
+   "val+test|T_pre|C": {
+    "n": 142,
+    "events": 22,
+    "predicted_economy": 0.1,
+    "predicted_retake": 10.7,
+    "logloss_economy": 1.7233,
+    "logloss_retake": 0.4068,
+    "logloss_base_rate": 0.4445
+   },
+   "train|CT_post|C": {
+    "n": 956,
+    "events": 248,
+    "predicted_economy": 13.0,
+    "predicted_retake": 260.6,
+    "logloss_economy": 1.4265,
+    "logloss_retake": 0.358,
+    "logloss_base_rate": 0.5782
+   },
+   "train|T_pre|C": {
+    "n": 659,
+    "events": 70,
+    "predicted_economy": 0.9,
+    "predicted_retake": 71.5,
+    "logloss_economy": 0.7974,
+    "logloss_retake": 0.1739,
+    "logloss_base_rate": 0.3386
+   }
+  },
+  "coverage": {
+   "CT_pre": {
+    "points": 10475,
+    "economy_save_starts": 137,
+    "economy_predicted": 130.4,
+    "t_pre_outside_window": null
+   },
+   "CT_post": {
+    "points": 1897,
+    "economy_save_starts": 66,
+    "economy_predicted": 65.1,
+    "t_pre_outside_window": null
+   },
+   "T_pre": {
+    "points": 9688,
+    "economy_save_starts": 26,
+    "economy_predicted": 30.8,
+    "t_pre_outside_window": 19
+   },
+   "T_post": {
+    "points": 2664,
+    "economy_save_starts": 3,
+    "economy_predicted": 5.0,
+    "t_pre_outside_window": null
+   }
+  },
+  "double_counting": {
+   "CT_pre": {
+    "economy_save_starts": 153,
+    "later_team_point_and_did_not_go": 116,
+    "later_team_point_and_went": 37,
+    "no_later_team_point": 0
+   },
+   "T_pre_before_window": {
+    "economy_save_starts": 26,
+    "later_team_point_and_did_not_go": 11,
+    "later_team_point_and_went": 5,
+    "no_later_team_point": 10
+   }
+  }
+ },
+ "seconds": 47.8,
+ "license": "CC BY-NC 4.0 (non-commercial); derived from third-party data, see NOTICE",
+ "attribution": "Pro match data: CounterStrike-Dataset by Anirudhh Ramesh (CC BY-NC 4.0), https://huggingface.co/datasets/ArnieRamesh/CounterStrike-Dataset; map data: awpy-data; Counter-Strike 2 and Dust2 are Valve's."
+}

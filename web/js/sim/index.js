@@ -78,8 +78,8 @@ export async function loadContext(opts = {}) {
   // fall back to the same numbers and the rule brain throws no flashes, HE or molotovs
   let utility = opts.utility ?? null;
   if (!utility) { try { const r = await f(base + FILES.utility); if (r.ok) utility = await r.json(); } catch { utility = null; } }
-  // [economy hook] optional: measured pro buys, drops and saves (cs2bot/stats/build_economy.py); without it the
-  // rule brain keeps its old save rules and a match buys nothing beyond the kept weapons
+  // [economy hook] optional: measured pro buys, drops and pickups (cs2bot/stats/build_economy.py); without it a match
+  // buys nothing beyond the kept weapons and nobody picks up a gun
   let economy = opts.economy ?? null;
   if (!economy) { try { const r = await f(base + FILES.economy); if (r.ok) economy = await r.json(); } catch { economy = null; } }
   // [team-decisions] optional: the measured intent model (cs2bot/brain/decisions.py); without it the rule brain
@@ -195,8 +195,8 @@ export class Sim {
       w.brainList.push(b);
     }
     w.brainList.sort((a, b) => (a.team === b.team ? 0 : a.team === 'T' ? -1 : 1) || (a.kind < b.kind ? -1 : 1));
-    // [economy hook] measured save decisions and ground weapons / pickups (economy.js); sc.economy = the match's money
-    if (this.ctx.economy && this.opts.economy !== false) attachRoundEconomy(w, this.ctx, sc.economy || null);
+    // [economy hook] ground weapons and measured pickups (economy.js); saves are the brain's team decisions (retake.json)
+    if (this.ctx.economy && this.opts.economy !== false) attachRoundEconomy(w, this.ctx);
     w.on((ev) => {
       for (const f of this.listeners.event) f(ev);
       if (ev.type === 'round_end') for (const f of this.listeners.round_end) f(ev);

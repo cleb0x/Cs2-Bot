@@ -1,6 +1,6 @@
 // Economy and match tests (node): money rules from the game files, the measured buy model's money and slot rules,
-// match flow (halftime, overtime), determinism, a whole match's run time, and that purchases and saves use no hidden
-// enemy information.   Run: node tests/sim_economy.mjs [--quick]
+// match flow (halftime, overtime), determinism, a whole match's run time, that purchases use no hidden enemy
+// information, and that saves have one mechanism (the team decisions of retake.json).   Run: node tests/sim_economy.mjs [--quick]
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import assert from 'node:assert/strict';
@@ -165,43 +165,33 @@ await test('no wallhack in the buy: the team buy uses only own money and public 
   assert.notDeepEqual(c.prepareRound().buy.A.features, ca.buy.A.features);
 });
 
-await test('in-round saves read only own team, scoreboard, the bomb as the team sees it and the clock', async () => {
-  // the CTs' save features must not change when the Ts' hidden state (positions, HP, weapons) changes
+await test('one save mechanism: the team decisions of retake.json decide saves; the economy draws none', async () => {
+  // docs/SIM.md "Economy", "Saves: one mechanism per decision" (cs2bot/stats/compare_saves.py)
+  assert.ok(ctx.retake && ctx.retake.model && ctx.retake.t_model, 'web/data/stats/retake.json must exist');
   const sc = JSON.parse(await fs.readFile(path.join(root, 'web/data/scenarios/b_retake_2v3.json'), 'utf8'));
-  const econ = ctx.econ || makeEconomy(ctx);
-  ctx.econ = econ;
-  const orig = econ.saveProb;
-  const capture = (mutate) => {
-    const feats = [];
-    econ.saveProb = (f) => { feats.push(f); return orig(f); };
-    sim.loadScenario(JSON.parse(JSON.stringify(sc)), { seed: 3 });
+  let decided = 0, saved = 0, hidden = 0;
+  for (let seed = 1; seed <= 6; seed++) {
+    sim.loadScenario(JSON.parse(JSON.stringify(sc)), { seed });
     const w = sim.world;
-    assert.ok(w.econ, 'economy controller attached');
-    mutate(w);
-    w.econ.pending = true;            // a decision point (as after a kill)
-    sim.step(1);
-    econ.saveProb = orig;
-    return { ct: feats.filter((f) => f.T_pre === 0 && f.T_post === 0), all: feats };
-  };
-  const a = capture(() => {});
-  const b = capture((w) => { for (const p of w.players) if (p.team === 'T') { p.x += 300; p.hp = 7; p.primary_id = 9; p.weapon_id = 9; } });
-  assert.ok(a.ct.length >= 2, 'CT decisions');
-  assert.deepEqual(a.ct, b.ct);
-  const keys = Object.keys(a.all[0]).sort();
-  assert.deepEqual(keys, [...ctx.economy.saves.features].sort());
-  // a mid-round scenario draws once at its start (right after its last kill or plant), then only at kills and the plant
-  sim.loadScenario(JSON.parse(JSON.stringify(sc)), { seed: 3 });
-  const alive0 = sim.world.players.filter((p) => p.alive && p.brain === 'rules').length;
-  sim.step(2);
-  if (!sim.world.events.some((e) => e.type === 'kill' || e.type === 'plant')) assert.equal(sim.world.econ.decisions, alive0);
-  sim.step(60);
-  const d1 = sim.world.econ.decisions;
-  if (!sim.world.events.some((e) => e.type === 'kill' || e.type === 'plant')) assert.equal(d1, alive0);
-  // a round from t = 0: no draw before the first kill
-  const full = JSON.parse(await fs.readFile(path.join(root, 'web/data/scenarios/full_round_rifles.json'), 'utf8'));
-  sim.loadScenario(full, { seed: 3 });
-  sim.step(64 * 5);
-  if (!sim.world.events.some((e) => e.type === 'kill' || e.type === 'plant')) assert.equal(sim.world.econ.decisions, 0);
+    assert.ok(w.econ && !('saves' in w.econ) && !('decisions' in w.econ), 'the in-round economy has no save decisions');
+    sim.step(64 * 4);
+    assert.ok(!w.players.some((p) => 'econSave' in p), 'no per-player save flag');
+    const ct = w.brainList.find((b) => b.team === 'CT' && b.kind === 'rules');
+    const R = ct.plan.retake;
+    assert.ok(R, 'the planted scenario starts the retake');
+    if (R.pSave != null) decided++;
+    if (R.save) {
+      saved++;
+      // a team save sends every living CT except a defuser on the bomb to a save spot
+      for (const p of w.players) if (p.team === 'CT' && p.alive && !(R.defuser === p.pid && Math.hypot(p.x - R.x, p.y - R.y) < 120)) hidden += +!!ct.mind(p.pid).save;
+    }
+  }
+  assert.equal(decided, 6, 'the CT team draws its save with retake.json at its first decision point');
+  console.log(`     b_retake_2v3, 6 seeds: ${saved} team saves (${hidden} CTs on their way to a save spot)`);
+  // a match round's record lists the teams' save decisions (retake.json), not per-player draws
+  const m = new Match(sim, { seed: 5 });
+  const r = m.playRound();
+  for (const q of r.saves) { assert.ok(q.team === 'T' || q.team === 'CT'); assert.ok(q.p == null || (q.p >= 0 && q.p <= 1)); }
 });
 
 await test('pickups: measured choice on entering the reach of a gun on the ground; recorded pros never pick up', async () => {
@@ -266,6 +256,9 @@ if (!quick) {
     const sec = (performance.now() - t0) / 1000;
     console.log(`     seed 31: ${s.winner} ${s.score.A}-${s.score.B}, ${s.rounds} rounds in ${sec.toFixed(1)} s`);
     assert.ok(s.over && (s.score.A >= 13 || s.score.B >= 13));
+    // the match runs the merged rule brain: the measured intent model (decisions.json), the measured gait
+    // (movement.json) and the measured team saves (retake.json)
+    assert.ok(ctx.decisions && ctx.movement && ctx.retake, 'decisions.json, movement.json and retake.json loaded');
     assert.ok(s.rounds >= 13 && s.rounds <= 24 + 6 * m.maxOvertimes);
     assert.ok(sec < 300, `match took ${sec.toFixed(0)} s`);
     for (const r of m.history) for (const t of ['A', 'B']) for (const p of r.teams[t].players) assert.ok(p.money_start >= 0 && p.money_start <= 16000 && p.money_end <= 16000);

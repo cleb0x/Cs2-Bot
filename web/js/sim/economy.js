@@ -1,15 +1,17 @@
-// CS2 economy (docs/SIM.md "Economy"): the money rules from the game files, the measured pro buy, drop and save
-// choices of web/data/stats/economy.json, ground weapons and pickups. Pure ES module, no DOM, deterministic.
+// CS2 economy (docs/SIM.md "Economy"): the money rules from the game files, the measured pro buy and drop choices
+// of web/data/stats/economy.json, ground weapons and pickups. Pure ES module, no DOM, deterministic.
 //
 //   const E = makeEconomy(ctx)                       // ctx.weapons (weapons.json), ctx.economy (economy.json)
 //   E.newLoss()                                       // loss-bonus state of a team at a half start
 //   E.buyPhase({ side, players, n, pub, rng })        // team class, drops and each player's buy (see match.js)
 //   E.rewards({ ... })                                // money after a round, per player with its breakdown
-//   attachRoundEconomy(world, ctx, info)              // in-round: measured save decisions + ground weapons / pickups
+//   attachRoundEconomy(world, ctx)                    // in-round: ground weapons and measured pickups
 //
 // Every rule cites its convar (gamemode_competitive.cfg / convars.txt of GameTracking-CS2) or the measurement that
-// checked it (economy.json `rules`). Every choice (class, buy, drop, save) is drawn from a distribution fitted to
-// what pros chose in the same situation; nothing here is a hand-set weight or threshold.
+// checked it (economy.json `rules`). Every choice (class, buy, drop, pickup) is drawn from a distribution fitted to
+// what pros chose in the same situation. The few numbers that are not fitted (the basket back-off size min_n, the
+// far-money fallback kernel, the pickup radius, the overtime cap of match.js) are listed as proxies in docs/SIM.md
+// "Economy".
 
 import { makeRng } from './rng.js';
 import { DEPLOY_S } from './world.js';
@@ -343,50 +345,29 @@ export function makeEconomy(ctx) {
     return res;
   }
 
-  // ------------------------------------------------------------ save hazard (economy.json saves)
-  const S = model ? model.saves : null;
-  function saveProb(f) {
-    const z = S.features.map((k, i) => ((f[k] ?? 0) - S.mean[i]) / (S.std[i] || 1));
-    return sigmoid(S.logit_weights.reduce((a, w, i) => a + w * z[i], 0) + S.logit_bias);
-  }
-
   return {
     model, RULES, price, cat, killAward, isPrimary, heldCat, equipValue, classOf, armorCost, defaultInv,
-    newLoss, nextLossLevel, lossPay, applyResult, canBuy, rewards, publicIncome, teamFeatures, classProbs, buyPhase, saveProb,
+    newLoss, nextLossLevel, lossPay, applyResult, canBuy, rewards, publicIncome, teamFeatures, classProbs, buyPhase,
     prices: { KEVLAR, VESTHELM, KIT, HELMET },
   };
 }
 
-// ------------------------------------------------------------------ in-round economy: saves and ground weapons
-// info (optional, from a match): { money: { pid: money at freeze end }, level_next: { T, CT }, cls: { T, CT } }.
-// Without it (single-round scenarios) the money features take the pro medians of full-buy rounds (economy.json
-// saves.defaults). Reads only what the player's team knows: own players, the scoreboard (enemies alive), the bomb as
-// the team sees it (world.bombView) and the clock.
-export function attachRoundEconomy(w, ctx, info = null) {
+// ------------------------------------------------------------------ in-round economy: ground weapons and pickups
+// Saves are not decided here: the save-or-go choice is the team decision of retake.json (rulebrain.js _retakeGroup,
+// _tSaveDecision), which scores better than the per-player save hazard of economy.json on the same held-out pro
+// decision points (cs2bot/stats/compare_saves.py; docs/SIM.md "Economy", "Saves: one mechanism per decision"); what a
+// survivor keeps emerges from who survives. Money is settled by the match at the round end (rewards() over the event
+// log). Pickups read only the player's own weapon, the gun, the scoreboard (players alive), the clock and the bomb as
+// his team sees it (world.bombView).
+export function attachRoundEconomy(w, ctx) {
   const E = ctx.econ || (ctx.econ = makeEconomy(ctx));
-  const S = E.model && E.model.saves;
   const rng = makeRng((w.seed >>> 0) ^ 0x2f6b1d3).fork('econ');
-  const defaults = (S && S.defaults) || { money: 1200, team_money: 6000, own_level: 1 };
-  const money = new Map();
-  for (const p of w.players) money.set(p.pid, info && info.money && info.money[p.pid] != null ? info.money[p.pid] : defaults.money);
-  const ctl = {
-    // a scenario that starts mid-round (t > 0) starts right after its last kill or plant: one decision point at once
-    saves: [], pickups: [], ground: [], decisions: 0, pick_decisions: 0, pending: w.t > 0,
-    saving: (pid) => !!(w.byPid.get(pid) || {}).econSave,
-    money: (pid) => money.get(pid),
-  };
+  const ctl = { pickups: [], ground: [], pick_decisions: 0 };
   w.econ = ctl;
   w.on((ev) => {
-    if (ev.type === 'kill') {
-      const a = ev.attacker != null ? w.byPid.get(ev.attacker) : null;
-      const v = w.byPid.get(ev.pid);
-      if (a && a !== v) money.set(a.pid, Math.min(E.RULES.maxMoney, Math.max(0, money.get(a.pid) + (a.team === v.team ? E.RULES.teamKill : E.killAward(ev.weapon)))));
-      if (v) dropOnDeath(v);
-      ctl.pending = true;
-    } else if (ev.type === 'plant') {
-      if (w.byPid.get(ev.pid)) money.set(ev.pid, Math.min(E.RULES.maxMoney, money.get(ev.pid) + E.RULES.plant));
-      ctl.pending = true;
-    }
+    if (ev.type !== 'kill') return;
+    const v = w.byPid.get(ev.pid);
+    if (v) dropOnDeath(v);
   });
   // mp_death_drop_gun 1: the best gun falls where the player died (with the ammo left in it)
   function dropOnDeath(v) {
@@ -395,35 +376,6 @@ export function attachRoundEconomy(w, ctx, info = null) {
     const best = ids.sort((a, b) => (E.isPrimary(b) - E.isPrimary(a)) || (E.price(b) - E.price(a)))[0];
     const a = v.ammo[best] || {};
     ctl.ground.push({ id: best, x: v.x, y: v.y, z: v.z, clip: a.clip ?? 0, reserve: a.reserve ?? 0, t: w.t, from: v.pid });
-  }
-  function decideSaves() {
-    if (!S) return;
-    for (const team of ['T', 'CT']) {
-      const mates = w.players.filter((p) => p.team === team && p.alive);
-      if (!mates.length) continue;
-      // the scoreboard, live: the kill event fires before the team memory's next update (knowledge.js counts the same)
-      const enemies = w.players.filter((q) => q.team !== team && q.alive).length;
-      if (!enemies) continue;
-      const bomb = w.bombView(team);
-      const planted = bomb.state === 'planted';
-      const left = Math.max(0, planted ? bomb.planted_t + w.rules.c4Timer - w.t : w.rules.roundTime - w.t);
-      const teamMoney = mates.reduce((s, p) => s + money.get(p.pid), 0) + w.players.filter((p) => p.team === team && !p.alive).reduce((s, p) => s + money.get(p.pid), 0);
-      const cls = info && info.cls ? info.cls[team] : 'full';
-      const level = info && info.level_next ? info.level_next[team] : defaults.own_level;
-      for (const p of mates) {
-        if (p.econSave || p.brain !== 'rules') continue;
-        const prim = E.isPrimary(p.primary_id) ? E.price(p.primary_id) : 0;
-        const f = {
-          T_pre: team === 'T' && !planted ? 1 : 0, T_post: team === 'T' && planted ? 1 : 0, CT_post: team === 'CT' && planted ? 1 : 0,
-          left: left / 40, own_alive: mates.length, enemy_alive: enemies, hp: p.hp / 100, prim_value: prim / 1000,
-          money: money.get(p.pid) / 1000, team_money: (info && info.money ? teamMoney : defaults.team_money) / 5000, own_level: level,
-          eco: cls === 'eco' ? 1 : 0, force: cls === 'force' ? 1 : 0,
-        };
-        const pr = E.saveProb(f);
-        ctl.decisions++;
-        if (rng() < pr) { p.econSave = true; ctl.saves.push({ pid: p.pid, team, t: Math.round(w.t * 100) / 100, p: Math.round(pr * 1000) / 1000, planted }); }
-      }
-    }
   }
   // pickups (economy.json pickups): a living player who enters the reach of a primary on the ground picks it up with the
   // measured P(pickup | what he holds, the gun, side, players alive, round time, bomb as his team knows it); one draw per
@@ -479,7 +431,6 @@ export function attachRoundEconomy(w, ctx, info = null) {
   }
   w.hooks.push(() => {
     if (w.over) return;
-    if (ctl.pending) { ctl.pending = false; decideSaves(); }
     if ((w.tick & 7) === 0) pickups();     // 8 Hz, as measured
   });
   return ctl;

@@ -37,7 +37,6 @@ async function playMatches(seeds, onMatch) {
       } });
       ticks += sim.world.tick;
       if (rec) recs.push(rec.finish());
-      r.econ_decisions = sim.world.econ ? sim.world.econ.decisions : 0;
     }
     await onMatch({ seed, summary: m.summary(), history: m.history, recs, ms: performance.now() - t0, ticks });
   }
@@ -153,7 +152,7 @@ const economy = {
   money_start: Q(nonPistol.map((p) => p.money_start)), money_freeze_end: Q(nonPistol.map((p) => p.money_freeze_end)),
   save: { survivors_per_lost_round: r3(mean(lost.map((t) => t.survivors))), share_of_players: r3(mean(lost.map((t) => t.survivors)) / 5),
     by_side: { T: r3(mean(lost.filter((t) => t.side === 'T').map((t) => t.survivors))), CT: r3(mean(lost.filter((t) => t.side === 'CT').map((t) => t.survivors))) },
-    n: lost.length, hazard_saves_per_round: r3(saves / allRounds) },
+    n: lost.length, team_saves_per_round: r3(saves / allRounds) },
   drops_per_team_round: r3(mean(fr.map((t) => t.drops))), pickups_per_round: r3(pickups / allRounds),
   rounds_per_match: { ...Q(rpm, 1), mean: r3(mean(rpm)), n: rpm.length, overtime_share: r3(mean(rpm.map((n) => +(n > 24)))) },
   t_win_by_half: halves, kill_awards_per_team_round: { ...Q(ka), mean: r3(mean(ka)) }, equipment_value: value,
@@ -196,5 +195,5 @@ console.log(`pistol conversion ${pct(economy.pistol_conversion.share)}   ${pct(R
 console.log(`money at buy start p50 ${economy.money_start && economy.money_start.p50} (pro ${R.money_start && R.money_start.p50}); left at freeze end p50 ${economy.money_freeze_end && economy.money_freeze_end.p50} (pro ${R.money_freeze_end && R.money_freeze_end.p50})`);
 console.log(`survivors per lost round T ${economy.save.by_side.T} CT ${economy.save.by_side.CT} (pro ${R.save && R.save.by_side.T} / ${R.save && R.save.by_side.CT}); drops per force/full team-round ${economy.drops_per_team_round} (pro ${R.drops_per_team_round})`);
 console.log(`rounds per match mean ${economy.rounds_per_match.mean} (pro ${R.rounds_per_match && R.rounds_per_match.mean}); T win 1st half ${pct(halves.first.t_win)} 2nd ${pct(halves.second.t_win)} (pro ${pct(R.t_win_by_half && R.t_win_by_half.first.t_win)} ${pct(R.t_win_by_half && R.t_win_by_half.second.t_win)})`);
-console.log(`kill awards per team-round mean ${economy.kill_awards_per_team_round.mean} (pro ${R.kill_awards_per_team_round && R.kill_awards_per_team_round.mean}); pickups/round ${economy.pickups_per_round}; hazard saves/round ${economy.save.hazard_saves_per_round}`);
+console.log(`kill awards per team-round mean ${economy.kill_awards_per_team_round.mean} (pro ${R.kill_awards_per_team_round && R.kill_awards_per_team_round.mean}); pickups/round ${economy.pickups_per_round}; team saves/round ${economy.save.team_saves_per_round}`);
 if (summary.outcomes) console.log(`full-buy rounds: T win ${pct(summary.outcomes.t_win)} plant ${pct(summary.outcomes.plant_rate)} (pro ${pct(summary.reference.outcomes.t_win)} ${pct(summary.reference.outcomes.plant_rate)})`);

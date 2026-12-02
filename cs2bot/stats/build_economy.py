@@ -838,7 +838,10 @@ def fit_drops(prows, teamrows):
 
 
 # ---------------------------------------------------------------- saves
-def fit_saves(data, teamrows):
+def save_rows(data, teamrows, truncate=True):
+    """The save hazard's decision points: (split, features, label, side, planted, key); key = match, round_idx, pid,
+    tick, left, saver_from (also used by cs2bot/stats/compare_saves.py, with truncate=False: every point of a player,
+    also those after his save start, to put the team-level retake.json models on the same points)."""
     tinfo = {(t["match"], t["round_idx"], t["side"]): t for t in teamrows}
     rows = []
     for d in data:
@@ -862,13 +865,20 @@ def fit_saves(data, teamrows):
                         break
                 lvl_next = min(t["pub"]["level"] + 1, LOSS_MAX) if t["pub"]["last_loss"] else t["pub"]["level"]
                 for x in xs:
-                    if saver_from is not None and x["tick"] > saver_from:
+                    if truncate and saver_from is not None and x["tick"] > saver_from:
                         break
                     f = [float(side == "T" and not x["planted"]), float(side == "T" and x["planted"]), float(side == "CT" and x["planted"]),
                          max(0.0, x["left"]) / 40.0, float(x["own_alive"]), float(x["enemy_alive"]), x["hp"] / 100.0,
                          x["prim_value"] / 1000.0, x["money"] / 1000.0, x["team_money"] / 5000.0, float(lvl_next),
                          float(t["cls"] == "eco"), float(t["cls"] == "force")]
-                    rows.append((d["split"], f, int(saver_from is not None and x["tick"] == saver_from), side, x["planted"]))
+                    rows.append((d["split"], f, int(saver_from is not None and x["tick"] == saver_from), side, x["planted"],
+                                 dict(match=d["match"], round_idx=r["round_idx"], pid=pid, tick=x["tick"], left=x["left"],
+                                      saver_from=saver_from)))
+    return rows
+
+
+def fit_saves(data, teamrows):
+    rows = save_rows(data, teamrows)
     X = {s: np.array([r[1] for r in rows if r[0] == s]) for s in ("train", "val", "test")}
     y = {s: np.array([r[2] for r in rows if r[0] == s]) for s in ("train", "val", "test")}
     mu, sd, (Xtr, Xva, Xte) = standardize(X["train"], X["val"], X["test"])
