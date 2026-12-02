@@ -141,6 +141,14 @@ def test_retake_model_file():
     ev = doc["eval"]["val+test"]
     assert ev["log_loss"] < ev["log_loss_base_rate"]
     assert w[BR.FEATURES.index("n_t")] > 0 and w[BR.FEATURES.index("slack_10")] < 0
+    tm = doc["t_model"]
+    tw = np.array(tm["coef"])
+    assert tm["features"] == BR.T_FEATURES and len(tw) == len(BR.T_FEATURES)
+    for e in tm["examples"]:
+        x = BR.t_features([e["n_t"]], [e["n_ct"]], [e["left"]], [e["site_dist"]], [e["bomb"]], [e["hp_mean"]])[0]
+        assert abs(1 / (1 + np.exp(-(x @ tw))) - e["p_save"]) < 1e-6
+    assert tm["eval"]["val+test"]["log_loss"] < tm["eval"]["val+test"]["log_loss_base_rate"]
+    assert tw[BR.T_FEATURES.index("n_ct")] > 0 and tw[BR.T_FEATURES.index("n_t")] < 0
 
 
 @data
@@ -152,3 +160,5 @@ def test_retake_decision_points():
     for q in pts:
         assert q["n_ct"] >= 1 and q["n_t"] >= 1 and 1.0 <= q["left"] <= 40.0 and q["save"] in (0, 1)
         assert abs(q["slack"] - (q["left"] - q["need"])) < 1e-2
+    tp = [q for rd in R.load_match("2762714ec0") for q in BR.t_round_points(rd)]
+    assert len(tp) > 5 and all(q["left"] <= BR.T_WINDOW_S and q["n_t"] >= 1 and q["n_ct"] >= 1 for q in tp)

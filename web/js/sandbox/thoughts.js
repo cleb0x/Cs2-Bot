@@ -15,7 +15,7 @@ export function intentBars(probs, pick) {
 export function teamPlan(team, dbg) {
   if (!dbg || !dbg.plan) return '';
   const p = dbg.plan;
-  if (team === 'T') return `${esc(p.name)} (${p.site || '?'}), phase ${esc(p.phase)}`;
+  if (team === 'T') return `${esc(p.name)} (${p.site || '?'}), phase ${esc(p.phase)}${p.save ? ' (save)' : ''}${p.p_save != null ? `, pros save ${(p.p_save * 100).toFixed(0)}%` : ''}`;
   const r = p.retake;
   return `phase ${esc(p.phase)}${p.rotated ? ', rotated' : ''}${r ? `, retake ${r.site}${r.save ? ' (save)' : ''}${r.p_save != null ? `, pros save ${(r.p_save * 100).toFixed(0)}%` : ''}` : ''}`;
 }

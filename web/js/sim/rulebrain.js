@@ -14,7 +14,7 @@ import { makeDuel, findPeekSpot, findCoverSpot, likelyAngle, appearancePoint, si
 import { R2D, wrap180 } from './geom.js';
 import { quantileFn } from './rng.js';
 import { UtilityPlanner } from './utility.js';
-import { makeDecider, RecentEvents, intentProbs, sampleIntent, tradeTarget, retakeSaveProb } from './decide.js';   // [team-decisions]
+import { makeDecider, RecentEvents, intentProbs, sampleIntent, tradeTarget, retakeSaveProb, tSaveProb } from './decide.js';   // [team-decisions]
 
 export const INTENTS = ['hold', 'peek', 'push', 'fall_back', 'rotate', 'plant', 'defuse'];
 
@@ -505,6 +505,23 @@ export class RuleBrain {
     R.needTime = need.time;
   }
 
+  // [team-decisions] T save before the plant (measured, see _planT)
+  _tSaveDecision(info) {
+    const w = this.w, P = this.plan, doc = w.ctx.retake && w.ctx.retake.t_model;
+    if (!doc || info.left > doc.window_s) return;
+    const sig = info.nMates + ':' + info.nEnemies;
+    if (P.tSaveSig === sig) return;
+    P.tSaveSig = sig;
+    let hp = 0, dmin = Infinity;
+    for (const q of info.mates) {
+      hp += q.hp;
+      for (const k of ['A', 'B']) dmin = Math.min(dmin, Math.hypot(q.x - doc.sites[k][0], q.y - doc.sites[k][1]));
+    }
+    const pSave = tSaveProb(doc, info.nMates, info.nEnemies, info.left, dmin, info.bomb.state === 'carried' ? 1 : 0, hp / Math.max(1, info.mates.length));
+    P.pSave = pSave;
+    if (pSave != null && this.rng() < pSave) P.save = true;
+  }
+
   // the fastest possible defuse for the team: travel + defuse time of the best candidate
   _defuseNeed(alive) {
     const w = this.w, R = this.plan.retake;
@@ -619,13 +636,17 @@ export class RuleBrain {
       const ts = info.mates.slice().sort((a, c) => Math.hypot(a.x - b.x, a.y - b.y) - Math.hypot(c.x - b.x, c.y - b.y));
       if (ts[0] && ts[0].pid === p.pid) { m.detour = true; return { intent: 'rotate', goal: { x: b.x, y: b.y, z: b.z }, mode: 'run' }; }
     }
-    // save: not planted, late, and clearly outnumbered (<= 2 Ts against >= 2 more CTs): keep the rifles
-    if (P.phase !== 'planted' && !P.save && info.left < 30 && info.nMates <= 2 && info.nEnemies >= info.nMates + 2) P.save = true;
+    // [team-decisions] save: before the plant, from the measured window (40 s left) on, at every change of the alive
+    // counts (scoreboard) the team gives up the site with the probability pro T teams did in the same situation
+    // (decide.js tSaveProb, data/stats/retake.json t_model); pick, don't average, and keep it
+    if (P.phase !== 'planted' && !P.save) this._tSaveDecision(info);
     if (P.save && P.phase !== 'planted') {
       if (!m.saveSpot) m.saveSpot = w.nav.nearest(-760 + (this.rng() - 0.5) * 600, -700 + (this.rng() - 0.5) * 200, null, 300);
       return { intent: 'fall_back', goal: m.saveSpot, mode: 'run', save: true };
     }
     if (P.phase === 'planted') {
+      // [team-decisions] a CT known on the bomb (< 1.5 s, < 140 u: a defuse seen or heard): the plan's goal is the bomb
+      m.stopDefuse = info.fresh.some((e) => e.age < 1.5 && Math.hypot(e.x - b.x, e.y - b.y) < 140);
       // last seconds and nobody on the bomb: get out of the blast (C4 kills within ~1,700 u at 100 HP + armor)
       if (info.left < 7 && !m.stopDefuse && Math.hypot(p.x - b.x, p.y - b.y) < 1900) {
         if (!m.escape) m.escape = this._saveSpot(p, info);
@@ -1022,7 +1043,7 @@ export class RuleBrain {
   teamDebug() {
     const w = this.w, P = this.plan || {};
     return {
-      brain: 'rules', plan: P.kind === 'T' ? { name: P.name, site: P.site, arrive: Math.round(P.arrive * 10) / 10, phase: P.phase }
+      brain: 'rules', plan: P.kind === 'T' ? { name: P.name, site: P.site, arrive: Math.round(P.arrive * 10) / 10, phase: P.phase, save: !!P.save, p_save: P.pSave != null ? Math.round(P.pSave * 1000) / 1000 : null }
         : P.kind === 'CT' ? { phase: P.phase, rotated: P.rotated, retake: P.retake ? { site: P.retake.site, go: P.retake.go, defuser: P.retake.defuser, save: !!P.retake.save, p_save: P.retake.pSave != null ? Math.round(P.retake.pSave * 1000) / 1000 : null } : null } : null,
       win_prob: this.winProb(),
     };

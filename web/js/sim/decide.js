@@ -276,6 +276,17 @@ export function retakeSaveProb(doc, nCt, nT, slack, hpMean) {
   return 1 / (1 + Math.exp(-z));
 }
 
+// The T team before the plant (retake.json t_model): P(save) from a logistic fit on the train split of [1, Ts alive,
+// CTs alive, time left / 10 (<= window), the closest T's distance to a bombsite centre / 1000 (<= 4000 u), bomb carried,
+// the Ts' mean HP / 100], at the pro decision points (from window_s left on, every change of the alive counts).
+export function tSaveProb(doc, nT, nCt, left, siteDist, bomb, hpMean) {
+  if (!doc || !Array.isArray(doc.coef)) return null;
+  const x = [1, nT, nCt, Math.max(0, Math.min(doc.window_s, left)) / 10, Math.min(siteDist, 4000) / 1000, bomb, hpMean / 100];
+  let z = 0;
+  for (let i = 0; i < x.length; i++) z += doc.coef[i] * x[i];
+  return 1 / (1 + Math.exp(-z));
+}
+
 // Sample one key of a probability object with the brain's seeded RNG.
 export function sampleIntent(probs, rng) {
   let u = rng(), last = null;

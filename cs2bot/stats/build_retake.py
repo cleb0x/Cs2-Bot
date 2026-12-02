@@ -44,6 +44,10 @@ APPROACH_U = 800.0
 CLOSE_U = 600.0
 SPEED, PATH_K, KIT_S, NOKIT_S = 225.0, 1.25, 5.0, 10.0      # rulebrain.js _defuseNeed (game defuse times)
 FEATURES = ["bias", "n_ct", "n_t", "slack_10", "late_10", "hp_mean"]
+T_FEATURES = ["bias", "n_t", "n_ct", "left_10", "site_dist_1000", "bomb_carried", "hp_mean"]
+T_WINDOW_S = 40.0          # T decision points from 40 s left on (before the plant)
+_MAP = json.loads((SC.ASSETS / "de_dust2" / "map.json").read_text())
+SITES = {k: tuple(_MAP["places"]["Bombsite" + k][:2]) for k in ("A", "B")}   # map.json place centres (as decisions.py)
 
 
 def features(n_ct, n_t, slack, hp_mean):
@@ -98,13 +102,60 @@ def round_points(rd) -> list[dict]:
     return pts
 
 
-def match_points(mid: str, split: str) -> list[dict]:
-    pts = []
+def t_round_points(rd) -> list[dict]:
+    """The T side before the plant: give up the site (save) or go for it, from T_WINDOW_S s left on."""
+    a = rd.a
+    n = rd.n
+    iplant = rd.plant["tick"] - rd.start_tick if rd.plant is not None else None
+    iend = min(n - 1, rd.end_tick - rd.start_tick)
+    if iplant is not None:
+        iend = min(iend, iplant)
+    alive = a["player_alive"]
+    ct = rd.team == "CT"
+    t = rd.team == "T"
+    nct = alive[:, ct].sum(1)
+    nt = alive[:, t].sum(1)
+    dsite = np.minimum(np.hypot(a["pos_x"] - SITES["A"][0], a["pos_y"] - SITES["A"][1]),
+                       np.hypot(a["pos_x"] - SITES["B"][0], a["pos_y"] - SITES["B"][1]))
+    carried = rd.bomb_state == BC.BOMB_STATES.index("carried")
+    pts, last = [], None
+    i0 = max(0, int(round((BC.ROUND_SECONDS - T_WINDOW_S) * BC.TICK_RATE)))
+    for i in range(i0, iend + 1):
+        sig = (int(nct[i]), int(nt[i]))
+        if sig == last:
+            continue
+        last = sig
+        if sig[0] == 0 or sig[1] == 0:
+            break
+        left = BC.ROUND_SECONDS - i / BC.TICK_RATE
+        if left < 1.0:
+            break
+        ts = np.nonzero(t & alive[i])[0]
+        later = slice(i, iend + 1)
+        dl = np.where(alive[later][:, ts], dsite[later][:, ts], np.inf)
+        went = (iplant is not None and iplant >= i) or bool((dl <= APPROACH_U).any() or (dl <= dsite[i, ts] - CLOSE_U).any())
+        pts.append(dict(match=rd.match_id, round_idx=rd.round_idx, t=round(i / BC.TICK_RATE, 3), n_t=sig[1], n_ct=sig[0],
+                        left=round(float(left), 3), site_dist=round(float(dsite[i, ts].min()), 1), bomb=int(bool(carried[i])),
+                        hp_mean=round(float(a["health"][i, ts].mean()), 2), save=int(not went), winner=rd.winner))
+    return pts
+
+
+def match_points(mid: str, split: str) -> dict:
+    out = dict(ct=[], t=[])
     for rd in R.load_match(mid):
         for q in round_points(rd):
             q["split"] = split
-            pts.append(q)
-    return pts
+            out["ct"].append(q)
+        for q in t_round_points(rd):
+            q["split"] = split
+            out["t"].append(q)
+    return out
+
+
+def t_features(n_t, n_ct, left, site_dist, bomb, hp_mean):
+    n_t, n_ct, left, site_dist, bomb, hp_mean = (np.asarray(v, dtype=np.float64) for v in (n_t, n_ct, left, site_dist, bomb, hp_mean))
+    return np.stack([np.ones_like(left), n_t, n_ct, np.clip(left, 0.0, T_WINDOW_S) / 10.0,
+                     np.minimum(site_dist, 4000.0) / 1000.0, bomb, hp_mean / 100.0], -1)
 
 
 def fit_logistic(X, y, l2=1e-2, iters=50):
@@ -135,7 +186,8 @@ def main(argv=None) -> int:
     t0 = time.time()
     with ProcessPoolExecutor(max_workers=args.jobs) as ex:
         parts = list(ex.map(match_points, ms.match_id, ms.split))
-    pts = [q for p in parts for q in p]
+    pts = [q for p in parts for q in p["ct"]]
+    tpts = [q for p in parts for q in p["t"]]
     sp = np.array([q["split"] for q in pts])
     y = np.array([q["save"] for q in pts], dtype=np.float64)
     X = features([q["n_ct"] for q in pts], [q["n_t"] for q in pts], [q["slack"] for q in pts], [q["hp_mean"] for q in pts])
@@ -171,18 +223,38 @@ def main(argv=None) -> int:
                              (1, 1, 15.0, 10.0), (4, 2, 25.0, 90.0), (2, 4, 5.0, 70.0)):
         pe = 1.0 / (1.0 + np.exp(-(features([nc], [nt], [sl], [hp])[0] @ w)))
         ex.append(dict(n_ct=nc, n_t=nt, slack=sl, hp_mean=hp, p_save=round(float(pe), 6)))
+    # ---- the T side before the plant
+    tsp = np.array([q["split"] for q in tpts])
+    ty = np.array([q["save"] for q in tpts], dtype=np.float64)
+    TX = t_features(*[[q[k] for q in tpts] for k in ("n_t", "n_ct", "left", "site_dist", "bomb", "hp_mean")])
+    ttr = tsp == "train"
+    tw = np.round(fit_logistic(TX[ttr], ty[ttr]), 5)
+    tp = 1.0 / (1.0 + np.exp(-TX @ tw))
+    tbase = ty[ttr].mean()
+    tev = {}
+    for name, m in (("train", ttr), ("val+test", ~ttr)):
+        tev[name] = dict(n=int(m.sum()), saves=int(ty[m].sum()), save_rate=round(float(ty[m].mean()), 4),
+                         log_loss=round(logloss(tp[m], ty[m]), 4), log_loss_base_rate=round(logloss(np.full(m.sum(), tbase), ty[m]), 4),
+                         accuracy=round(float(((tp[m] > 0.5) == (ty[m] > 0.5)).mean()), 4))
+    tex = []
+    for (nt_, nc_, lf, sd, bb, hp) in ((5, 5, 35.0, 1500.0, 1, 100.0), (2, 4, 25.0, 2000.0, 1, 80.0), (2, 4, 10.0, 2500.0, 1, 80.0),
+                                       (1, 3, 20.0, 2500.0, 0, 60.0), (3, 2, 20.0, 1200.0, 1, 70.0), (1, 1, 15.0, 1000.0, 1, 50.0)):
+        pe = 1.0 / (1.0 + np.exp(-(t_features([nt_], [nc_], [lf], [sd], [bb], [hp])[0] @ tw)))
+        tex.append(dict(n_t=nt_, n_ct=nc_, left=lf, site_dist=sd, bomb=bb, hp_mean=hp, p_save=round(float(pe), 6)))
+    t_model = dict(kind="logistic", target="save", features=T_FEATURES, coef=[round(float(v), 5) for v in tw], fitted_on="train",
+                   window_s=T_WINDOW_S, sites={k: list(v) for k, v in SITES.items()}, eval=tev, examples=tex)
     doc = dict(version=1, source="cs2bot/stats/build_retake.py",
                definitions=__doc__.strip().split("\n\n", 1)[1],
                constants=dict(approach_u=APPROACH_U, close_u=CLOSE_U, speed=SPEED, path_k=PATH_K, kit_s=KIT_S, nokit_s=NOKIT_S),
                model=dict(kind="logistic", target="save", features=FEATURES, coef=[round(float(v), 5) for v in w],
                           fitted_on="train"),
-               eval=ev, calibration=cal, observed_train=table, examples=ex,
+               eval=ev, calibration=cal, observed_train=table, examples=ex, t_model=t_model,
                matches=dict(train=int((ms.split == "train").sum()), val=int((ms.split == "val").sum()),
                             test=int((ms.split == "test").sum())),
                seconds=round(time.time() - t0, 1))
     doc.update(ATTRIBUTION)
     Path(args.out).write_text(json.dumps(doc, indent=1))
-    print(json.dumps(dict(model=doc["model"], eval=ev, calibration=cal), indent=1))
+    print(json.dumps(dict(model=doc["model"], eval=ev, calibration=cal, t_model=t_model), indent=1))
     return 0
 
 

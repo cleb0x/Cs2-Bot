@@ -483,12 +483,120 @@
    "p_save": 0.717622
   }
  ],
+ "t_model": {
+  "kind": "logistic",
+  "target": "save",
+  "features": [
+   "bias",
+   "n_t",
+   "n_ct",
+   "left_10",
+   "site_dist_1000",
+   "bomb_carried",
+   "hp_mean"
+  ],
+  "coef": [
+   -3.7022,
+   -0.80767,
+   0.895,
+   -0.32004,
+   2.42382,
+   -0.65193,
+   -1.6235
+  ],
+  "fitted_on": "train",
+  "window_s": 40.0,
+  "sites": {
+   "A": [
+    1097.2,
+    2585.2
+   ],
+   "B": [
+    -1765.7,
+    2307.0
+   ]
+  },
+  "eval": {
+   "train": {
+    "n": 949,
+    "saves": 97,
+    "save_rate": 0.1022,
+    "log_loss": 0.1797,
+    "log_loss_base_rate": 0.3299,
+    "accuracy": 0.9283
+   },
+   "val+test": {
+    "n": 205,
+    "saves": 30,
+    "save_rate": 0.1463,
+    "log_loss": 0.3662,
+    "log_loss_base_rate": 0.4258,
+    "accuracy": 0.8537
+   }
+  },
+  "examples": [
+   {
+    "n_t": 5,
+    "n_ct": 5,
+    "left": 35.0,
+    "site_dist": 1500.0,
+    "bomb": 1,
+    "hp_mean": 100.0,
+    "p_save": 0.046292
+   },
+   {
+    "n_t": 2,
+    "n_ct": 4,
+    "left": 25.0,
+    "site_dist": 2000.0,
+    "bomb": 1,
+    "hp_mean": 80.0,
+    "p_save": 0.588864
+   },
+   {
+    "n_t": 2,
+    "n_ct": 4,
+    "left": 10.0,
+    "site_dist": 2500.0,
+    "bomb": 1,
+    "hp_mean": 80.0,
+    "p_save": 0.886073
+   },
+   {
+    "n_t": 1,
+    "n_ct": 3,
+    "left": 20.0,
+    "site_dist": 2500.0,
+    "bomb": 0,
+    "hp_mean": 60.0,
+    "p_save": 0.932169
+   },
+   {
+    "n_t": 3,
+    "n_ct": 2,
+    "left": 20.0,
+    "site_dist": 1200.0,
+    "bomb": 1,
+    "hp_mean": 70.0,
+    "p_save": 0.020733
+   },
+   {
+    "n_t": 1,
+    "n_ct": 1,
+    "left": 15.0,
+    "site_dist": 1000.0,
+    "bomb": 1,
+    "hp_mean": 50.0,
+    "p_save": 0.041695
+   }
+  ]
+ },
  "matches": {
   "train": 30,
   "val": 5,
   "test": 5
  },
- "seconds": 76.3,
+ "seconds": 32.9,
  "license": "CC BY-NC 4.0 (non-commercial); derived from third-party data, see NOTICE",
  "attribution": "Pro match data: CounterStrike-Dataset by Anirudhh Ramesh (CC BY-NC 4.0), https://huggingface.co/datasets/ArnieRamesh/CounterStrike-Dataset; map data: awpy-data; Counter-Strike 2 and Dust2 are Valve's."
 }

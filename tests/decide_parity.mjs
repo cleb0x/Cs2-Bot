@@ -8,7 +8,7 @@ import path from 'node:path';
 import crypto from 'node:crypto';
 import assert from 'node:assert/strict';
 import { fileURLToPath } from 'node:url';
-import { makeDecider, rawFromSnapshot, featuresFromRaw, INTENTS, retakeSaveProb } from '../web/js/sim/decide.js';
+import { makeDecider, rawFromSnapshot, featuresFromRaw, INTENTS, retakeSaveProb, tSaveProb } from '../web/js/sim/decide.js';
 import { TeamMemory, snapshotView } from '../web/js/brain/knowledge.js';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -52,6 +52,11 @@ for (const e of retake.examples) {
   maxR = Math.max(maxR, Math.abs(p - e.p_save));
   assert.ok(Math.abs(p - e.p_save) < 1e-5, `retake ${JSON.stringify(e)}: JS ${p}`);
 }
-console.log(`retake parity: ${retake.examples.length} examples, max |diff| ${maxR.toExponential(2)}`);
+for (const e of retake.t_model.examples) {
+  const p = tSaveProb(retake.t_model, e.n_t, e.n_ct, e.left, e.site_dist, e.bomb, e.hp_mean);
+  maxR = Math.max(maxR, Math.abs(p - e.p_save));
+  assert.ok(Math.abs(p - e.p_save) < 1e-5, `T save ${JSON.stringify(e)}: JS ${p}`);
+}
+console.log(`save parity: ${retake.examples.length} CT + ${retake.t_model.examples.length} T examples, max |diff| ${maxR.toExponential(2)}`);
 console.log(`decide parity: ${fx.cases.length} decisions (${nContact} in contact), ${fx.names.length} features, max |diff| features ${maxF.toExponential(2)}, probabilities ${maxP.toExponential(2)}; ${nView} view entries equal`);
 console.log('decide parity OK');
