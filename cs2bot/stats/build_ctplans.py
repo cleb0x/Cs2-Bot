@@ -1044,8 +1044,28 @@ def validation_block(R):
             per_round_any += any_
         out[nm] = dict(rounds=len(rr), rotations_per_round=r3(nrot / max(1, len(rr))), rounds_with_rotation=r3(per_round_any / max(1, len(rr))),
                        rotation_start_s=SC.quantiles(starts), rotation_after_first_info_s=SC.quantiles(after),
-                       share_rotations_without_info=r3(1 - len(after) / max(1, nrot)))
+                       share_rotations_without_info=r3(1 - len(after) / max(1, nrot)), ct_reach=ct_reach(rr))
     return out
+
+
+def ct_reach(rr):
+    """CT reach per place (the combat.json `times` definition at 4 Hz with the nav place of each position): share of
+    rounds in which an alive CT stood in the place, and the first time (s) p25 / p50 / p75 over those rounds."""
+    N = E.nav()
+    first = defaultdict(list)
+    for r in rr:
+        cts = np.flatnonzero(r["team"] == "CT")
+        seen = {}
+        for s in range(r["S"]):
+            for j in cts:
+                p = r["place"][s, j]
+                if r["alive"][s, j] and p >= 0 and p not in seen:
+                    seen[p] = s / E.HZ
+        for p, t in seen.items():
+            first[N.places[p]].append(t)
+    return {nm: dict(reach_share=r3(len(v) / max(1, len(rr))), p25=round(float(np.percentile(v, 25)), 1),
+                     p50=round(float(np.percentile(v, 50)), 1), p75=round(float(np.percentile(v, 75)), 1))
+            for nm, v in sorted(first.items())}
 
 
 def main(argv=None) -> int:
