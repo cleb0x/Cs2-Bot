@@ -26,206 +26,206 @@ Details:
 
 ## Rule brains (T and CT): `rules`
 
-37 close, 57 off, 39 far of 133 metrics. 100 rounds of `full_round_rifles`, seed 1, pro reference group `full_buy`.
+41 close, 60 off, 32 far of 133 metrics. 100 rounds of `full_round_rifles`, seed 1, pro reference group `full_buy`.
 
 ### Outcomes
 
 | Metric | Bot | Pro | Diff | Status | Note |
 |---|---|---|---|---|---|
-| T win rate | 54.0% | 50.8% | 3.2 pts | close | share of rounds won by T |
-| Round end: CT wiped out (ct_killed, T win) | 38.0% | 31.0% | 7.0 pts | **off** | share of rounds |
-| Round end: T wiped out (t_killed, CT win) | 26.0% | 32.4% | 6.4 pts | **off** | share of rounds |
-| Round end: Bomb exploded | 16.0% | 19.8% | 3.8 pts | close | share of rounds |
-| Round end: Bomb defused | 4.0% | 11.3% | 7.3 pts | **off** | share of rounds |
-| Round end: Time ran out | 16.0% | 5.5% | 10.5 pts | **off** | share of rounds |
-| Plant rate | 43.0% | 56.9% | 13.9 pts | **FAR** | rounds with a plant |
-| Site A share of plants | 46.5% | 58.0% | 11.5 pts | **off** | B share is the complement |
-| Round duration (s) | 69.58 / 114 / 136 | 58.10 / 97.50 / 129 | 12% | close | live time, freeze end to round end |
-| Plant time (s) | 73.70 / 89.61 / 109 | 46.90 / 84.30 / 106 | 6% | close | rounds with a plant |
-| Deaths per round, T, before plant | 2.81 | 3.02 | 7% | close | players of that side killed |
-| Deaths per round, CT, before plant | 3.07 | 2.42 | 27% | **off** | players of that side killed |
-| Deaths per round, T, after plant | 0.49 | 0.55 | 11% | close | players of that side killed |
-| Deaths per round, CT, after plant | 0.47 | 0.70 | 33% | **off** | players of that side killed |
-| Kills per round | 6.84 | 6.69 | 2% | close | all deaths, including the bomb |
+| T win rate | 50.0% | 50.8% | 0.8 pts | close | share of rounds won by T |
+| Round end: CT wiped out (ct_killed, T win) | 31.0% | 31.0% | 0.0 pts | close | share of rounds |
+| Round end: T wiped out (t_killed, CT win) | 17.0% | 32.4% | 15.4 pts | **FAR** | share of rounds |
+| Round end: Bomb exploded | 19.0% | 19.8% | 0.8 pts | close | share of rounds |
+| Round end: Bomb defused | 5.0% | 11.3% | 6.3 pts | **off** | share of rounds |
+| Round end: Time ran out | 28.0% | 5.5% | 22.5 pts | **FAR** | share of rounds |
+| Plant rate | 49.0% | 56.9% | 7.9 pts | **off** | rounds with a plant |
+| Site A share of plants | 59.2% | 58.0% | 1.2 pts | close | B share is the complement |
+| Round duration (s) | 71.90 / 115 / 141 | 58.10 / 97.50 / 129 | 18% | **off** | live time, freeze end to round end |
+| Plant time (s) | 60.61 / 92.59 / 111 | 46.90 / 84.30 / 106 | 10% | close | rounds with a plant |
+| Deaths per round, T, before plant | 2.51 | 3.02 | 17% | **off** | players of that side killed |
+| Deaths per round, CT, before plant | 2.98 | 2.42 | 23% | **off** | players of that side killed |
+| Deaths per round, T, after plant | 0.56 | 0.55 | 2% | close | players of that side killed |
+| Deaths per round, CT, after plant | 0.46 | 0.70 | 34% | **off** | players of that side killed |
+| Kills per round | 6.51 | 6.69 | 3% | close | all deaths, including the bomb |
 
 ### First arrival
 
 | Metric | Bot | Pro | Diff | Status | Note |
 |---|---|---|---|---|---|
-| T: share of rounds reaching each callout | 24 bins | 24 bins | 11.6 pts | **off** | first player of the side inside the callout. Largest gaps: LongDoors +35.0 pts, TunnelStairs +24.8 pts, ShortStairs -20.3 pts |
-| T: median first-arrival time (s) | 21 bins | 21 bins | 32% | **off** | callouts with at least 5 bot and 20 pro rounds. Largest gaps: Hole +30.9 s, ShortStairs +27.7 s, MidDoors +27.3 s |
-| CT: share of rounds reaching each callout | 23 bins | 23 bins | 10.7 pts | **off** | first player of the side inside the callout. Largest gaps: Middle -26.3 pts, OutsideLong -25.6 pts, UpperTunnel +24.9 pts |
-| CT: median first-arrival time (s) | 20 bins | 20 bins | 44% | **FAR** | callouts with at least 5 bot and 20 pro rounds. Largest gaps: Pit +31.2 s, Catwalk +19.6 s, BombsiteA -15.7 s |
+| T: share of rounds reaching each callout | 24 bins | 24 bins | 4.2 pts | close | first player of the side inside the callout. Largest gaps: ShortStairs -10.3 pts, UnderA +10.0 pts, Hole -9.9 pts |
+| T: median first-arrival time (s) | 24 bins | 24 bins | 34% | **off** | callouts with at least 5 bot and 20 pro rounds. Largest gaps: Pit +29.9 s, ARamp +29.5 s, LongA +28.2 s |
+| CT: share of rounds reaching each callout | 23 bins | 23 bins | 9.9 pts | **off** | first player of the side inside the callout. Largest gaps: LowerTunnel -26.6 pts, TunnelStairs -23.7 pts, OutsideLong -21.6 pts |
+| CT: median first-arrival time (s) | 19 bins | 19 bins | 38% | **FAR** | callouts with at least 5 bot and 20 pro rounds. Largest gaps: Catwalk +18.1 s, ShortStairs +13.4 s, Pit +12.3 s |
 
 ### Positions
 
 | Map | Pearson r | Intersection | Status |
 |---|---|---|---|
-| T positions, 0-20 s (`T_pos_0_20`) | 0.76 | 0.67 | **off** |
-| T positions, 20-45 s (`T_pos_20_45`) | 0.60 | 0.52 | **off** |
-| T positions, 45-75 s (`T_pos_45_75`) | 0.64 | 0.56 | **off** |
-| T positions, after 75 s (`T_pos_75_plus`) | 0.65 | 0.62 | **off** |
-| T positions, after the plant (`T_pos_post`) | 0.80 | 0.61 | close |
-| CT positions, 0-20 s (`CT_pos_0_20`) | 0.90 | 0.76 | close |
-| CT positions, 20-45 s (`CT_pos_20_45`) | 0.78 | 0.67 | **off** |
-| CT positions, 45-75 s (`CT_pos_45_75`) | 0.73 | 0.65 | **off** |
-| CT positions, after 75 s (`CT_pos_75_plus`) | 0.65 | 0.60 | **off** |
-| CT positions, after the plant (`CT_pos_post`) | 0.42 | 0.42 | **FAR** |
-| T deaths (`T_deaths`) | 0.64 | 0.55 | **off** |
-| T kills (`T_kills`) | 0.61 | 0.53 | **off** |
-| CT deaths (`CT_deaths`) | 0.58 | 0.56 | **FAR** |
-| CT kills (`CT_kills`) | 0.50 | 0.52 | **FAR** |
+| T positions, 0-20 s (`T_pos_0_20`) | 0.94 | 0.81 | close |
+| T positions, 20-45 s (`T_pos_20_45`) | 0.78 | 0.70 | **off** |
+| T positions, 45-75 s (`T_pos_45_75`) | 0.79 | 0.71 | **off** |
+| T positions, after 75 s (`T_pos_75_plus`) | 0.75 | 0.68 | **off** |
+| T positions, after the plant (`T_pos_post`) | 0.82 | 0.62 | close |
+| CT positions, 0-20 s (`CT_pos_0_20`) | 0.91 | 0.77 | close |
+| CT positions, 20-45 s (`CT_pos_20_45`) | 0.81 | 0.69 | close |
+| CT positions, 45-75 s (`CT_pos_45_75`) | 0.72 | 0.64 | **off** |
+| CT positions, after 75 s (`CT_pos_75_plus`) | 0.63 | 0.62 | **off** |
+| CT positions, after the plant (`CT_pos_post`) | 0.41 | 0.41 | **FAR** |
+| T deaths (`T_deaths`) | 0.60 | 0.58 | **off** |
+| T kills (`T_kills`) | 0.65 | 0.57 | **off** |
+| CT deaths (`CT_deaths`) | 0.69 | 0.60 | **off** |
+| CT kills (`CT_kills`) | 0.59 | 0.55 | **FAR** |
 
 ### Engagement
 
 | Metric | Bot | Pro | Diff | Status | Note |
 |---|---|---|---|---|---|
-| Rifle trigger pulls by distance (units) | 28% / 36% / 13% / 11% / 12% | 19% / 43% / 28% / 7% / 3% | TV 0.22 | **off** | first shot with a target, share per bin. Largest gaps: 1000-1500 -15.6 pts, 0-500 +9.0 pts, 2000-3000 +8.6 pts |
-| Kill distance (bot only, no pro counterpart) | - | - | - | n/a | bot median kill distance 576.5 units, p90 1283.2 |
+| Rifle trigger pulls by distance (units) | 17% / 38% / 17% / 13% / 16% | 19% / 43% / 28% / 7% / 3% | TV 0.20 | **off** | first shot with a target, share per bin. Largest gaps: 2000-3000 +12.9 pts, 1000-1500 -11.8 pts, 1500-2000 +6.7 pts |
+| Kill distance (bot only, no pro counterpart) | - | - | - | n/a | bot median kill distance 619.5 units, p90 1315 |
 
 ### Reaction and aim
 
 | Metric | Bot | Pro | Diff | Status | Note |
 |---|---|---|---|---|---|
-| Reaction time (ms), all appearances | 141 / 344 / 859 | 141 / 297 / 641 | 16% | **off** | appearance to first shot within 1.5 s, pre-fires excluded |
-| Reaction time (ms), already aimed | 125 / 297 / 828 | 141 / 281 / 531 | 11% | close | enemy appeared inside the crosshair |
-| Reaction time (ms), flick needed | 156 / 406 / 891 | 141 / 359 / 797 | 12% | close | enemy appeared away from the crosshair |
-| Already aimed at appearance | 56.0% | 65.3% | 9.3 pts | **off** | yaw error < 5 degrees when the enemy appears |
-| Time to aim (ms), when not already aimed | 31 / 172 / 656 | 47 / 281 / 797 | 33% | **off** | first tick with yaw error < 5 degrees |
-| Fired within 1.5 s of appearing | 77.6% | 50.6% | 27.0 pts | **FAR** | pre-fires excluded |
+| Reaction time (ms), all appearances | 156 / 359 / 859 | 141 / 297 / 641 | 21% | **off** | appearance to first shot within 1.5 s, pre-fires excluded |
+| Reaction time (ms), already aimed | 141 / 328 / 855 | 141 / 281 / 531 | 17% | **off** | enemy appeared inside the crosshair |
+| Reaction time (ms), flick needed | 156 / 406 / 853 | 141 / 359 / 797 | 12% | close | enemy appeared away from the crosshair |
+| Already aimed at appearance | 57.9% | 65.3% | 7.4 pts | **off** | yaw error < 5 degrees when the enemy appears |
+| Time to aim (ms), when not already aimed | 47 / 172 / 656 | 47 / 281 / 797 | 23% | **off** | first tick with yaw error < 5 degrees |
+| Fired within 1.5 s of appearing | 75.3% | 50.6% | 24.7 pts | **FAR** | pre-fires excluded |
 
 ### Shooting
 
 | Metric | Bot | Pro | Diff | Status | Note |
 |---|---|---|---|---|---|
-| Rifle hit probability by distance, standing | 22% / 18% / 13% / 10% / 6% | 28% / 26% / 21% / 19% / 16% | 8.3 pts | **off** | share of shots that hit, bins with < 20 samples are null and skipped. Largest gaps: 2000-3000 -10.2 pts, 1000-1500 -8.8 pts, 1500-2000 -8.6 pts |
-| Rifle hit probability by distance, moving | 27% / 10% / 9% | 16% / 10% / 8% | 3.9 pts | close | share of shots that hit, bins with < 20 samples are null and skipped. Largest gaps: 0-500 +10.8 pts, 1000-1500 +0.6 pts, 500-1000 -0.2 pts |
-| Rifle hit probability overall | 17.2% | 22.5% | 5.3 pts | **off** | all shots, mix of distances and motion differs |
-| Headshot rate, pistol | 35.1% | 78.1% | 43.0 pts | **FAR** | headshot kills / kills (57 bot kills) |
-| Headshot rate, rifle | 39.4% | 54.0% | 14.6 pts | **FAR** | headshot kills / kills (602 bot kills) |
-| Rifle trigger pull type (tap / burst / spray) | 25% / 38% / 37% | 34% / 30% / 37% | TV 0.09 | close | share of pulls. Largest gaps: tap -8.6 pts, burst +8.2 pts, spray +0.4 pts |
-| Shots per rifle pull | 4.13 | 4.32 | 4% | close | mean over pulls |
-| Counter-strafe share (all weapons) | 94.9% | 81.3% | 13.7 pts | **FAR** | shots fired at < 34% of max speed |
-| Counter-strafe share (rifle) | 95.4% | 86.4% | 9.1 pts | **off** | shots fired at < 34% of max speed |
-| Duel win, I stand and the enemy moves | 70.6% | 73.4% | 2.8 pts | close | first damage followed by a kill within 4 s (bot n 85, pro n 2597) |
+| Rifle hit probability by distance, standing | 29% / 18% / 12% / 8% / 6% | 28% / 26% / 21% / 19% / 16% | 8.0 pts | **off** | share of shots that hit, bins with < 20 samples are null and skipped. Largest gaps: 1500-2000 -10.6 pts, 2000-3000 -10.3 pts, 1000-1500 -9.8 pts |
+| Rifle hit probability by distance, moving | 17% / 7% / 8% / 4% / 0% | 16% / 10% / 8% / 10% / 0% | 2.1 pts | close | share of shots that hit, bins with < 20 samples are null and skipped. Largest gaps: 1500-2000 -6.6 pts, 500-1000 -2.8 pts, 0-500 +1.0 pts |
+| Rifle hit probability overall | 16.3% | 22.5% | 6.2 pts | **off** | all shots, mix of distances and motion differs |
+| Headshot rate, pistol | 30.9% | 78.1% | 47.2 pts | **FAR** | headshot kills / kills (55 bot kills) |
+| Headshot rate, rifle | 38.8% | 54.0% | 15.2 pts | **FAR** | headshot kills / kills (564 bot kills) |
+| Rifle trigger pull type (tap / burst / spray) | 28% / 38% / 35% | 34% / 30% / 37% | TV 0.08 | close | share of pulls. Largest gaps: burst +8.1 pts, tap -5.9 pts, spray -2.2 pts |
+| Shots per rifle pull | 3.91 | 4.32 | 9% | close | mean over pulls |
+| Counter-strafe share (all weapons) | 95.3% | 81.3% | 14.1 pts | **FAR** | shots fired at < 34% of max speed |
+| Counter-strafe share (rifle) | 95.6% | 86.4% | 9.3 pts | **off** | shots fired at < 34% of max speed |
+| Duel win, I stand and the enemy moves | 62.7% | 73.4% | 10.7 pts | **off** | first damage followed by a kill within 4 s (bot n 59, pro n 2597) |
 
 ### Aim
 
 | Metric | Bot | Pro | Diff | Status | Note |
 |---|---|---|---|---|---|
-| Crosshair error to the head at the first shot (deg) | 0.7 / 2.6 / 14.4 | 0.5 / 1.7 / 11.5 | 52% | **FAR** | first shot at an enemy after his appearance |
-| Crosshair error at the first shot, already aimed (deg) | 0.6 / 2.0 / 8.1 | 0.4 / 1.3 / 4.8 | 55% | **FAR** | enemy appeared inside the crosshair (< 5 deg) |
-| Crosshair error at the first shot, after a flick (deg) | 1.1 / 4.1 / 20.2 | 0.8 / 4.0 / 25.3 | 20% | **off** | enemy appeared away from the crosshair |
-| Crosshair error at later shots (deg) | 1.2 / 4.6 / 13.1 | 0.9 / 3.4 / 13.2 | 34% | **off** | shots 2+ of the engagement; includes the pull-down against the recoil |
-| Aim height at the first shot, standing target (u) | 41 / 58 / 76 | 42 / 59 / 68 | 3% | close | crosshair height above the feet, crosshair horizontally on the body; head centre at 66 |
-| Crosshair error at the first shot by distance, p50 (deg) | 3.9 / 2.1 / 2.3 / 1.9 / 1.4 | 3.9 / 1.7 / 1.1 / 0.8 / 0.6 | 85% | **FAR** | bins with at least 20 bot first shots. Largest gaps: 1000-1500 +1.2 deg, 1500-2000 +1.1 deg, 2000-3000 +0.8 deg |
-| First-shot hit rate by distance | 31% / 21% / 12% / 8% / 6% | 15% / 14% / 13% / 16% / 19% | 9.2 pts | **off** | share of first shots that hurt the enemy. Largest gaps: 0-500 +16.1 pts, 2000-3000 -13.7 pts, 1500-2000 -8.1 pts |
-| Rifle hit rate by shot index in the pull | 20% / 19% / 18% / 15% / 11% / 10% | 13% / 17% / 17% / 13% / 9% / 8% | 2.7 pts | close | bot: target within 10 deg of the crosshair; pro: an enemy within 10 deg of the recorded view (aim.json ballistic replay population). Largest gaps: 1-1 +7.1 pts, 13-99 +2.3 pts, 5-7 +2.2 pts |
-| Time to kill (s) | 0.11 / 0.44 / 0.97 | 0.09 / 0.30 / 0.81 | 37% | **FAR** | first shot of the engagement to the kill, within 1.5 s of the appearance |
-| Shots per kill | 28.27 | 16.69 | 69% | **FAR** | gun shots / kills; pro: all rounds of the 40 matches (eco rounds included) |
-| Head share of rifle bullet hits | 12.6% | 20.6% | 8.0 pts | **off** | hitgroup of player_hurt by rifles (bot n 2248) |
+| Crosshair error to the head at the first shot (deg) | 0.8 / 2.4 / 14.6 | 0.5 / 1.7 / 11.5 | 42% | **FAR** | first shot at an enemy after his appearance |
+| Crosshair error at the first shot, already aimed (deg) | 0.7 / 2.0 / 9.2 | 0.4 / 1.3 / 4.8 | 58% | **FAR** | enemy appeared inside the crosshair (< 5 deg) |
+| Crosshair error at the first shot, after a flick (deg) | 1.0 / 3.6 / 18.8 | 0.8 / 4.0 / 25.3 | 23% | **off** | enemy appeared away from the crosshair |
+| Crosshair error at later shots (deg) | 1.1 / 4.1 / 13.3 | 0.9 / 3.4 / 13.2 | 21% | **off** | shots 2+ of the engagement; includes the pull-down against the recoil |
+| Aim height at the first shot, standing target (u) | 36 / 57 / 77 | 42 / 59 / 68 | 6% | close | crosshair height above the feet, crosshair horizontally on the body; head centre at 66 |
+| Crosshair error at the first shot by distance, p50 (deg) | 3.7 / 2.2 / 2.0 / 1.8 / 1.8 | 3.9 / 1.7 / 1.1 / 0.8 / 0.6 | 90% | **FAR** | bins with at least 20 bot first shots. Largest gaps: 2000-3000 +1.2 deg, 1500-2000 +1.0 deg, 1000-1500 +0.9 deg |
+| First-shot hit rate by distance | 32% / 19% / 10% / 9% / 6% | 15% / 14% / 13% / 16% / 19% | 9.0 pts | **off** | share of first shots that hurt the enemy. Largest gaps: 0-500 +17.1 pts, 2000-3000 -12.9 pts, 1500-2000 -7.1 pts |
+| Rifle hit rate by shot index in the pull | 17% / 20% / 17% / 14% / 10% / 9% | 13% / 17% / 17% / 13% / 9% / 8% | 1.9 pts | close | bot: target within 10 deg of the crosshair; pro: an enemy within 10 deg of the recorded view (aim.json ballistic replay population). Largest gaps: 1-1 +4.7 pts, 2-2 +2.9 pts, 13-99 +1.3 pts |
+| Time to kill (s) | 0.11 / 0.44 / 0.95 | 0.09 / 0.30 / 0.81 | 17% | **off** | first shot of the engagement to the kill, within 1.5 s of the appearance |
+| Shots per kill | 30.72 | 16.69 | 84% | **FAR** | gun shots / kills; pro: all rounds of the 40 matches (eco rounds included) |
+| Head share of rifle bullet hits | 11.4% | 20.6% | 9.2 pts | **off** | hitgroup of player_hurt by rifles (bot n 2189) |
 
 ### Intent mix
 
 | Metric | Bot | Pro | Diff | Status | Note |
 |---|---|---|---|---|---|
-| Intent mix, labelled (like for like) | 80% / 3% / 3% / 1% / 12% / 0% / 0% | 69% / 5% / 5% / 3% / 18% / 0% / 0% | TV 0.11 | **off** | pro label rules of docs/BRAIN.md applied to bot trajectories at 2 Hz. Largest gaps: hold +11.0 pts, rotate -5.9 pts, fall_back -2.1 pts |
-| Intent mix, declared by the brain | 64% / 3% / 5% / 4% / 24% / 1% / 0% | 69% / 5% / 5% / 3% / 18% / 0% / 0% | TV 0.07 | close | the brain's own picks at 8 Hz against pro labels; not like for like, shown for reference. Largest gaps: rotate +5.4 pts, hold -4.8 pts, peek -2.2 pts |
+| Intent mix, labelled (like for like) | 80% / 3% / 3% / 1% / 13% / 0% / 0% | 69% / 5% / 5% / 3% / 18% / 0% / 0% | TV 0.11 | **off** | pro label rules of docs/BRAIN.md applied to bot trajectories at 2 Hz. Largest gaps: hold +11.3 pts, rotate -5.6 pts, fall_back -2.2 pts |
+| Intent mix, declared by the brain | 63% / 2% / 7% / 4% / 24% / 0% / 0% | 69% / 5% / 5% / 3% / 18% / 0% / 0% | TV 0.08 | close | the brain's own picks at 8 Hz against pro labels; not like for like, shown for reference. Largest gaps: rotate +5.9 pts, hold -5.8 pts, peek -2.5 pts |
 
 ### Team play
 
 | Metric | Bot | Pro | Diff | Status | Note |
 |---|---|---|---|---|---|
-| Deaths traded within 5 s, T | 13.1% | 24.1% | 11.0 pts | **off** | the killer is killed by a teammate of the victim within 5 s (bot n 313 deaths; pro all rounds, n 2850) |
-| Deaths traded within 5 s, CT | 6.0% | 20.5% | 14.5 pts | **FAR** | the killer is killed by a teammate of the victim within 5 s (bot n 349 deaths; pro all rounds, n 2516) |
+| Deaths traded within 5 s, T | 21.3% | 24.1% | 2.8 pts | close | the killer is killed by a teammate of the victim within 5 s (bot n 287 deaths; pro all rounds, n 2850) |
+| Deaths traded within 5 s, CT | 6.4% | 20.5% | 14.1 pts | **FAR** | the killer is killed by a teammate of the victim within 5 s (bot n 343 deaths; pro all rounds, n 2516) |
 
 ### Stability
 
 | Metric | Bot | Pro | Diff | Status | Note |
 |---|---|---|---|---|---|
-| Stuck episodes per 100 rounds | 1.00 | 0.00 | 1.0 | close | alive, direction pressed, < 20 u/s for > 3 s |
+| Stuck episodes per 100 rounds | 0.00 | 0.00 | 0.0 | close | alive, direction pressed, < 20 u/s for > 3 s |
 
 ### Utility
 
 | Metric | Bot | Pro | Diff | Status | Note |
 |---|---|---|---|---|---|
-| T smokes per round | 2.17 | 3.54 | 39% | **FAR** | grenades detonated per round |
-| T flashes per round | 3.26 | 5.33 | 39% | **FAR** | grenades detonated per round |
-| T HE grenades per round | 0.74 | 0.87 | 15% | **off** | grenades detonated per round |
-| T molotovs / incendiaries per round | 2.83 | 2.70 | 5% | close | grenades detonated per round |
-| CT smokes per round | 2.71 | 3.59 | 25% | **off** | grenades detonated per round |
-| CT flashes per round | 1.43 | 3.27 | 56% | **FAR** | grenades detonated per round |
-| CT HE grenades per round | 2.94 | 2.99 | 2% | close | grenades detonated per round |
-| CT molotovs / incendiaries per round | 3.60 | 3.24 | 11% | close | grenades detonated per round |
-| T flash: enemies blinded per flash | 0.52 | 0.87 | 40% | **FAR** | players of the other team blinded, per flash |
-| T flash: teammates blinded per flash | 0.22 | 0.67 | 66% | **FAR** | own players blinded, per flash |
-| CT flash: enemies blinded per flash | 0.24 | 0.74 | 67% | **FAR** | players of the other team blinded, per flash |
-| CT flash: teammates blinded per flash | 0.34 | 0.85 | 60% | **FAR** | own players blinded, per flash |
-| Enemy blind duration p50 | 2.87 | 2.84 | 1% | close | bot: both sides pooled; pro: mean of the T and CT medians |
-| Teammate blind duration | 0.72 / 0.95 / 4.08 | 0.31 / 0.97 / 3.26 | 25% | **off** | seconds per teammate blinded (bot n 122, pro n 828) |
-| T HE damage to enemies per round | 6.18 | 5.38 | 15% | close | health damage |
-| T fire damage to enemies per round | 2.77 | 8.03 | 66% | **FAR** | health damage |
-| CT HE damage to enemies per round | 35.85 | 21.58 | 66% | **FAR** | health damage |
-| CT fire damage to enemies per round | 4.69 | 6.79 | 31% | **off** | health damage |
+| T smokes per round | 2.38 | 3.54 | 33% | **off** | grenades detonated per round |
+| T flashes per round | 3.13 | 5.33 | 41% | **FAR** | grenades detonated per round |
+| T HE grenades per round | 0.69 | 0.87 | 21% | **off** | grenades detonated per round |
+| T molotovs / incendiaries per round | 2.87 | 2.70 | 7% | close | grenades detonated per round |
+| CT smokes per round | 2.63 | 3.59 | 27% | **off** | grenades detonated per round |
+| CT flashes per round | 1.41 | 3.27 | 57% | **FAR** | grenades detonated per round |
+| CT HE grenades per round | 2.75 | 2.99 | 8% | close | grenades detonated per round |
+| CT molotovs / incendiaries per round | 3.43 | 3.24 | 6% | close | grenades detonated per round |
+| T flash: enemies blinded per flash | 0.55 | 0.87 | 37% | **FAR** | players of the other team blinded, per flash |
+| T flash: teammates blinded per flash | 0.24 | 0.67 | 64% | **FAR** | own players blinded, per flash |
+| CT flash: enemies blinded per flash | 0.32 | 0.74 | 57% | **FAR** | players of the other team blinded, per flash |
+| CT flash: teammates blinded per flash | 0.30 | 0.85 | 64% | **FAR** | own players blinded, per flash |
+| Enemy blind duration p50 | 2.74 | 2.84 | 4% | close | bot: both sides pooled; pro: mean of the T and CT medians |
+| Teammate blind duration | 0.74 / 0.95 / 3.89 | 0.31 / 0.97 / 3.26 | 13% | close | seconds per teammate blinded (bot n 119, pro n 828) |
+| T HE damage to enemies per round | 5.84 | 5.38 | 9% | close | health damage |
+| T fire damage to enemies per round | 10.62 | 8.03 | 32% | **off** | health damage |
+| CT HE damage to enemies per round | 20.22 | 21.58 | 6% | close | health damage |
+| CT fire damage to enemies per round | 7.70 | 6.79 | 13% | close | health damage |
 
 ### Movement and view
 
 | Metric | Bot | Pro | Diff | Status | Note |
 |---|---|---|---|---|---|
-| Standing still (speed < 10 u/s) | 32.6% | 19.6% | 13.0 pts | **FAR** | share of alive time |
-| View still on calm ticks | 50.6% | 52.4% | 1.8 pts | close | calm = no enemy seen or own shot within 1 s, not hurt or blind; \|yaw speed\| < 1 deg/s |
+| Standing still (speed < 10 u/s) | 31.1% | 19.6% | 11.5 pts | **off** | share of alive time |
+| View still on calm ticks | 50.3% | 52.4% | 2.1 pts | close | calm = no enemy seen or own shot within 1 s, not hurt or blind; \|yaw speed\| < 1 deg/s |
 | Yaw speed p90 on calm ticks | 46.50 | 50.02 | 7% | close | 64 Hz |
-| Yaw reversals per calm second | 0.13 | 0.25 | 49% | **FAR** | sign changes of yaw speed >= 20 deg/s within 0.25 s (view jitter) |
-| Yaw reversals per engaged second | 7.43 | 0.60 | 1128% | **FAR** | same, while not calm (fights, peeks) |
-| Slow 1 s windows with path > 2 x net displacement | 30.6% | 22.8% | 7.7 pts | **off** | calm windows with 32-130 u walked (position dithering) |
-| Velocity reversals per calm moving second | 0.46 | 0.29 | 58% | **FAR** | > 135 deg within 0.25 s at >= 40 u/s (back-and-forth steps) |
-| Velocity reversals per engaged moving second | 0.25 | 0.41 | 39% | **FAR** | same, while not calm (ADAD, jiggle peeks) |
-| Big turns per minute | 7.58 | 10.86 | 30% | **off** | yaw change > 60 deg within 0.5 s |
-| Unexplained big turns per minute | 1.67 | 1.69 | 1% | close | no enemy seen / heard, hurt, grenade, teammate death, own action, path corner or round start around it |
-| Big-turn causes | 9 bins | 9 bins | TV 0.11 | **off** | first cause found from 2 s before to 0.25 s after the turn. Largest gaps: enemy_heard -8.6 pts, none +6.5 pts, round_start +3.1 pts |
-| Facing a wall within 150 u | 14.7% | 17.0% | 2.2 pts | close | horizontal view ray from the eye hits geometry within 150 u (alive, not blind, 8 Hz) |
-| Facing a wall within 150 u while standing still | 14.7% | 22.8% | 8.2 pts | **off** | same, speed < 10 u/s |
-| Flash: thrower's teammates with LOS to the pop who turned away | 37.5% | 34.2% | 3.3 pts | close | turned >= 60 deg away in the last 1 s before the pop, within 2000 u (bot n 120, pro n 2431) |
-| Flash: enemies with LOS to the pop who turned away | 16.0% | 19.8% | 3.8 pts | close | turned >= 60 deg away in the last 1 s before the pop, within 2000 u (bot n 200, pro n 3472) |
-| Flash: turned away by visible time before the pop (s) | 78% / 4% / 24% / 37% / 26% / 17% / 54% | 81% / 3% / 14% / 24% / 36% / 39% / 41% | 10.2 pts | **off** | pop point in LOS and in view when perceived; 'never' = projectile never in view (bot n 23/29/42/35/19/6/13). Largest gaps: 1-1.25 -22.7 pts, 0.5-0.75 +13.1 pts, 1.25+ +12.9 pts |
-| Flash: angle between the view and the pop after the turn (deg) | 91.3 / 132 / 175 | 89.8 / 126 / 168 | 4% | close | players who turned away |
-| Flash: turn back after the pop (s) | 0.00 / 0.11 / 0.70 | 0.00 / 0.16 / 0.64 | 29% | **off** | first step back toward the pop point |
-| Flash: throwers with LOS to their own pop who turned away | 84.3% | 73.5% | 10.8 pts | **off** | no perception delay, measured thrower lead and tolerance (bot n 83, pro n 846) |
-| T flash: the thrower blinded per flash | 0.13 | 0.36 | 64% | **FAR** | blind >= 0.1 s; pro from flash_duration in the states (all rounds) |
-| CT flash: the thrower blinded per flash | 0.33 | 0.51 | 35% | **FAR** | blind >= 0.1 s; pro from flash_duration in the states (all rounds) |
-| Flash: blind time of players who did not turn away (s) | 2.33 / 3.65 / 4.47 | 2.58 / 3.60 / 4.61 | 3% | close | pop point in LOS and in view when perceived |
-| Molotov: players in reach moving (>= 100 u/s) at the release | 42.9% | 47.4% | 4.4 pts | close | out of reach at the landing: moving 0.2286 / still 0.0753 (pro 0.3464 / 0.1324) |
-| Molotov: out of reach at the landing by visible time (s) | 11% / 4% / 14% / 18% / 50% / 29% / 25% | 33% / 14% / 15% / 22% / 27% / 22% / 27% | 9.9 pts | **off** | players within reach at the release (bot n 73/23/29/17/6/7/8). Largest gaps: 0.75-1 +22.9 pts, never -21.7 pts, 0-0.25 -9.7 pts |
-| HE: players in reach moving (>= 100 u/s) at the release | 39.9% | 55.6% | 15.8 pts | **FAR** | out of reach at the landing: moving 0.2394 / still 0.0748 (pro 0.3348 / 0.1602) |
-| HE: out of reach at the landing by visible time (s) | 15% / 10% / 11% / 23% / 60% / 0% / 0% | 29% / 16% / 24% / 22% / 27% / 32% / 32% | 18.7 pts | **FAR** | players within reach at the release (bot n 59/39/54/13/5/4/4). Largest gaps: 0.75-1 +33.2 pts, 1.25+ -32.3 pts, 1-1.25 -32.3 pts |
+| Yaw reversals per calm second | 0.13 | 0.25 | 48% | **FAR** | sign changes of yaw speed >= 20 deg/s within 0.25 s (view jitter) |
+| Yaw reversals per engaged second | 7.24 | 0.60 | 1096% | **FAR** | same, while not calm (fights, peeks) |
+| Slow 1 s windows with path > 2 x net displacement | 31.2% | 22.8% | 8.4 pts | **off** | calm windows with 32-130 u walked (position dithering) |
+| Velocity reversals per calm moving second | 0.46 | 0.29 | 57% | **FAR** | > 135 deg within 0.25 s at >= 40 u/s (back-and-forth steps) |
+| Velocity reversals per engaged moving second | 0.24 | 0.41 | 42% | **FAR** | same, while not calm (ADAD, jiggle peeks) |
+| Big turns per minute | 7.68 | 10.86 | 29% | **off** | yaw change > 60 deg within 0.5 s |
+| Unexplained big turns per minute | 1.85 | 1.69 | 10% | close | no enemy seen / heard, hurt, grenade, teammate death, own action, path corner or round start around it |
+| Big-turn causes | 9 bins | 9 bins | TV 0.14 | **off** | first cause found from 2 s before to 0.25 s after the turn. Largest gaps: enemy_heard -10.7 pts, none +8.6 pts, round_start +2.7 pts |
+| Facing a wall within 150 u | 14.5% | 17.0% | 2.4 pts | close | horizontal view ray from the eye hits geometry within 150 u (alive, not blind, 8 Hz) |
+| Facing a wall within 150 u while standing still | 14.6% | 22.8% | 8.2 pts | **off** | same, speed < 10 u/s |
+| Flash: thrower's teammates with LOS to the pop who turned away | 44.1% | 34.2% | 9.8 pts | **off** | turned >= 60 deg away in the last 1 s before the pop, within 2000 u (bot n 118, pro n 2431) |
+| Flash: enemies with LOS to the pop who turned away | 17.1% | 19.8% | 2.8 pts | close | turned >= 60 deg away in the last 1 s before the pop, within 2000 u (bot n 211, pro n 3472) |
+| Flash: turned away by visible time before the pop (s) | 74% / 3% / 29% / 23% / 58% / 40% / 64% | 81% / 3% / 14% / 24% / 36% / 39% / 41% | 9.9 pts | **off** | pop point in LOS and in view when perceived; 'never' = projectile never in view (bot n 31/33/51/26/12/5/22). Largest gaps: 1.25+ +22.7 pts, 0.75-1 +22.3 pts, 0.25-0.5 +15.5 pts |
+| Flash: angle between the view and the pop after the turn (deg) | 90.0 / 130 / 177 | 89.8 / 126 / 168 | 4% | close | players who turned away |
+| Flash: turn back after the pop (s) | 0.00 / 0.13 / 1.06 | 0.00 / 0.16 / 0.64 | 71% | **FAR** | first step back toward the pop point |
+| Flash: throwers with LOS to their own pop who turned away | 82.6% | 73.5% | 9.1 pts | **off** | no perception delay, measured thrower lead and tolerance (bot n 92, pro n 846) |
+| T flash: the thrower blinded per flash | 0.18 | 0.36 | 52% | **FAR** | blind >= 0.1 s; pro from flash_duration in the states (all rounds) |
+| CT flash: the thrower blinded per flash | 0.33 | 0.51 | 34% | **off** | blind >= 0.1 s; pro from flash_duration in the states (all rounds) |
+| Flash: blind time of players who did not turn away (s) | 2.63 / 3.65 / 4.49 | 2.58 / 3.60 / 4.61 | 2% | close | pop point in LOS and in view when perceived |
+| Molotov: players in reach moving (>= 100 u/s) at the release | 39.7% | 47.4% | 7.7 pts | **off** | out of reach at the landing: moving 0.2464 / still 0.1333 (pro 0.3464 / 0.1324) |
+| Molotov: out of reach at the landing by visible time (s) | 19% / 13% / 11% / 20% / 8% / 17% / 39% | 33% / 14% / 15% / 22% / 27% / 22% / 27% | 8.2 pts | **off** | players within reach at the release (bot n 58/24/35/15/12/12/18). Largest gaps: 0.75-1 -18.8 pts, never -13.7 pts, 1.25+ +11.5 pts |
+| HE: players in reach moving (>= 100 u/s) at the release | 39.8% | 55.6% | 15.8 pts | **FAR** | out of reach at the landing: moving 0.1429 / still 0.0946 (pro 0.3348 / 0.1602) |
+| HE: out of reach at the landing by visible time (s) | 16% / 4% / 10% / 8% / 0% / 25% / 33% | 29% / 16% / 24% / 22% / 27% / 32% / 32% | 12.4 pts | **FAR** | players within reach at the release (bot n 38/25/40/12/1/4/3). Largest gaps: 0.75-1 -26.8 pts, 0.25-0.5 -13.8 pts, 0.5-0.75 -13.5 pts |
 
 ### Movement
 
 | Metric | Bot | Pro | Diff | Status | Note |
 |---|---|---|---|---|---|
-| Time share still / walk / run / crouch | 33% / 25% / 36% / 1% | 20% / 23% / 48% / 5% | 7.8 pts | **off** | alive time at 16 Hz: still < 10 u/s, moving > 30 u/s by crouch / walk key / run. Largest gaps: still +13.1 pts, run -12.0 pts, crouch -3.9 pts |
-| Speed distribution (fraction of max speed) | 33% / 10% / 11% / 18% / 7% / 6% / 16% | 20% / 9% / 11% / 26% / 6% / 8% / 21% | TV 0.15 | **off** | alive time at 16 Hz, horizontal speed / active weapon max speed. Largest gaps: 0-0.05 +13.3 pts, 0.4-0.6 -7.9 pts, 0.95-+ -5.4 pts |
-| Walk share of moving time | 41.4% | 34.4% | 7.0 pts | **off** | walk key while moving > 30 u/s (not crouched) |
-| Walk share by audible-threat distance d_eff (u) | 10 bins | 10 bins | 8.4 pts | **off** | moving, no own contact; d_eff from the team memory (gait.js). Largest gaps: 1000-1250 +15.0 pts, 1250-1500 +13.1 pts, 1500-2000 +10.5 pts |
-| Walk episode (s) | 0.25 / 0.44 / 1.56 | 0.31 / 0.75 / 3.69 | 42% | **FAR** | stretches of walking >= 0.25 s |
-| Run episode (s) | 0.25 / 0.38 / 1.81 | 0.25 / 0.50 / 3.50 | 25% | **off** | stretches of running >= 0.25 s |
-| Hold episode, speed < 20 u/s (s) | 0.25 / 0.69 / 3.13 | 0.25 / 0.50 / 2.50 | 25% | **off** | stretches >= 0.25 s |
-| Path length / nav shortest path | 1.000 / 1.029 / 1.307 | 0.985 / 1.028 / 1.260 | 2% | close | 3 s moving windows, same nav code (movestats.js windowGeometry) |
-| Corner clearance (u) | 1 / 6 / 38 | 2 / 11 / 91 | 41% | **FAR** | closest approach to the funnel corners of the shortest path |
-| Crouched share of calm still time | 19.0% | 24.8% | 5.8 pts | **off** | still, no enemy seen, not hurt in 3 s, not firing |
-| Holding an area: share of alive time | 52.5% | 30.9% | 21.6 pts | **FAR** | positions within 150 u over +-2 s, calm (the time composition comes from the brain) |
-| Holding an area: still / walk / run / crouch | 44% / 25% / 22% / 1% | 45% / 13% / 27% / 5% | 5.3 pts | **off** | key taps while holding (gait.js shuffle). Largest gaps: walk +11.7 pts, run -4.7 pts, crouch -3.8 pts |
-| Holding an area: ducked share | 10.1% | 19.6% | 9.5 pts | **off** | ducking while holding an area (gait.js duck at a hold; Known gaps: about half the pros' share) |
-| Holding an area: still stretch (s) | 0.06 / 0.19 / 1.50 | 0.06 / 0.13 / 0.81 | 50% | **FAR** | speed < 10 u/s while holding |
-| Stops out of a fight with a counter-strafe | 54.3% | 61.0% | 6.7 pts | **off** | from >= 0.6 x max speed to still, no shot within 0.5 s; enemy could be near / not: bot 0.554 / 0.493, pro 0.644 / 0.495 (bot n 6817) |
+| Time share still / walk / run / crouch | 31% / 26% / 36% / 1% | 20% / 23% / 48% / 5% | 7.7 pts | **off** | alive time at 16 Hz: still < 10 u/s, moving > 30 u/s by crouch / walk key / run. Largest gaps: still +11.6 pts, run -11.6 pts, crouch -3.9 pts |
+| Speed distribution (fraction of max speed) | 31% / 10% / 11% / 19% / 7% / 6% / 16% | 20% / 9% / 11% / 26% / 6% / 8% / 21% | TV 0.14 | **off** | alive time at 16 Hz, horizontal speed / active weapon max speed. Largest gaps: 0-0.05 +11.8 pts, 0.4-0.6 -6.8 pts, 0.95-+ -5.0 pts |
+| Walk share of moving time | 42.3% | 34.4% | 7.9 pts | **off** | walk key while moving > 30 u/s (not crouched) |
+| Walk share by audible-threat distance d_eff (u) | 10 bins | 10 bins | 9.3 pts | **off** | moving, no own contact; d_eff from the team memory (gait.js). Largest gaps: 1000-1250 +16.7 pts, 1250-1500 +15.8 pts, 1500-2000 +12.0 pts |
+| Walk episode (s) | 0.25 / 0.44 / 1.63 | 0.31 / 0.75 / 3.69 | 42% | **FAR** | stretches of walking >= 0.25 s |
+| Run episode (s) | 0.25 / 0.38 / 1.88 | 0.25 / 0.50 / 3.50 | 25% | **off** | stretches of running >= 0.25 s |
+| Hold episode, speed < 20 u/s (s) | 0.25 / 0.69 / 3.00 | 0.25 / 0.50 / 2.50 | 21% | **off** | stretches >= 0.25 s |
+| Path length / nav shortest path | 1.000 / 1.030 / 1.319 | 0.985 / 1.028 / 1.260 | 2% | close | 3 s moving windows, same nav code (movestats.js windowGeometry) |
+| Corner clearance (u) | 1 / 7 / 44 | 2 / 11 / 91 | 36% | **FAR** | closest approach to the funnel corners of the shortest path |
+| Crouched share of calm still time | 18.0% | 24.8% | 6.8 pts | **off** | still, no enemy seen, not hurt in 3 s, not firing |
+| Holding an area: share of alive time | 50.9% | 30.9% | 20.0 pts | **FAR** | positions within 150 u over +-2 s, calm (the time composition comes from the brain) |
+| Holding an area: still / walk / run / crouch | 43% / 25% / 22% / 1% | 45% / 13% / 27% / 5% | 5.7 pts | **off** | key taps while holding (gait.js shuffle). Largest gaps: walk +12.3 pts, run -4.4 pts, crouch -3.8 pts |
+| Holding an area: ducked share | 9.4% | 19.6% | 10.2 pts | **off** | ducking while holding an area (gait.js duck at a hold; Known gaps: about half the pros' share) |
+| Holding an area: still stretch (s) | 0.06 / 0.13 / 1.44 | 0.06 / 0.13 / 0.81 | 2% | close | speed < 10 u/s while holding |
+| Stops out of a fight with a counter-strafe | 53.8% | 61.0% | 7.2 pts | **off** | from >= 0.6 x max speed to still, no shot within 0.5 s; enemy could be near / not: bot 0.541 / 0.526, pro 0.644 / 0.495 (bot n 7138) |
 | Stop duration, >= 0.6 x max to still (s) | 0.13 / 0.31 / 0.56 | 0.13 / 0.31 / 0.69 | 18% | **off** | same stops |
-| Peek type mix (exposures) | 0% / 1% / 4% / 12% / 47% / 36% | 12% / 5% / 13% / 25% / 25% / 21% | TV 0.38 | **FAR** | line of sight gained while moving (bot n 1677, pro n 15979). Largest gaps: slow +22.3 pts, stop +15.7 pts, wide -13.2 pts |
-| Peek speed (fraction of max speed at exposure) | 0.142 / 0.579 / 1.000 | 0.180 / 0.750 / 1.000 | 9% | close | speed when the line of sight opens |
-| Displacement 3 s after a kill (u) | 15 / 166 / 495 | 48 / 232 / 486 | 28% | **off** | killer moving < 60 u/s at the kill, enemies left (bot n 525) |
-| Moved > 150 u within 3 s of a kill | 53.7% | 67.0% | 13.3 pts | **FAR** | same population |
-| Time of the first contact (s) | 9.61 / 14.83 / 28.97 | 5.83 / 13.82 / 47.99 | 28% | **off** | first damage between the sides |
-| T: callout of the first contact (share of rounds) | 11 bins | 11 bins | 4.2 pts | close | place of that side's player in the first damage. Largest gaps: UpperTunnel +12.9 pts, LongDoors +11.5 pts, MidDoors -4.7 pts |
-| CT: callout of the first contact (share of rounds) | 8 bins | 8 bins | 4.3 pts | close | place of that side's player in the first damage. Largest gaps: BombsiteB +11.4 pts, LongDoors +8.1 pts, MidDoors -4.2 pts |
+| Peek type mix (exposures) | 0% / 1% / 4% / 12% / 46% / 37% | 12% / 5% / 13% / 25% / 25% / 21% | TV 0.37 | **FAR** | line of sight gained while moving (bot n 1689, pro n 15979). Largest gaps: slow +20.7 pts, stop +16.4 pts, wide -12.6 pts |
+| Peek speed (fraction of max speed at exposure) | 0.160 / 0.603 / 1.000 | 0.180 / 0.750 / 1.000 | 9% | close | speed when the line of sight opens |
+| Displacement 3 s after a kill (u) | 11 / 175 / 462 | 48 / 232 / 486 | 25% | **off** | killer moving < 60 u/s at the kill, enemies left (bot n 493) |
+| Moved > 150 u within 3 s of a kill | 55.2% | 67.0% | 11.8 pts | **off** | same population |
+| Time of the first contact (s) | 7.59 / 16.08 / 30.35 | 5.83 / 13.82 / 47.99 | 29% | **off** | first damage between the sides |
+| T: callout of the first contact (share of rounds) | 11 bins | 11 bins | 3.6 pts | close | place of that side's player in the first damage. Largest gaps: UpperTunnel +10.9 pts, LongDoors +6.5 pts, OutsideLong -4.2 pts |
+| CT: callout of the first contact (share of rounds) | 8 bins | 8 bins | 3.9 pts | close | place of that side's player in the first damage. Largest gaps: BombsiteB +9.4 pts, Catwalk -5.4 pts, LongDoors +5.1 pts |
 
 ## Biggest gaps (rule brains, by severity)
 
@@ -233,21 +233,21 @@ Severity is the difference divided by the "off" threshold of its type (heatmaps:
 
 | # | Severity | Status | Gap |
 |---|---|---|---|
-| 1 | 32.2 | **FAR** | Movement and view: Yaw reversals per engaged second: bot 7.43 vs pro 0.60 (1128%) |
-| 2 | 3.6 | **FAR** | Shooting: Headshot rate, pistol: bot 35.1% vs pro 78.1% (43.0 pts) |
-| 3 | 2.4 | **FAR** | Aim: Crosshair error at the first shot by distance, p50 (deg): bot 3.9 / 2.1 / 2.3 / 1.9 / 1.4 vs pro 3.9 / 1.7 / 1.1 / 0.8 / 0.6 (85%) |
-| 4 | 2.3 | **FAR** | Reaction and aim: Fired within 1.5 s of appearing: bot 77.6% vs pro 50.6% (27.0 pts) |
-| 5 | 2.0 | **FAR** | Aim: Shots per kill: bot 28.27 vs pro 16.69 (69%) |
-| 6 | 1.9 | **FAR** | Utility: CT flash: enemies blinded per flash: bot 0.24 vs pro 0.74 (67%) |
-| 7 | 1.9 | **FAR** | Utility: T flash: teammates blinded per flash: bot 0.22 vs pro 0.67 (66%) |
-| 8 | 1.9 | **FAR** | Utility: CT HE damage to enemies per round: bot 35.85 vs pro 21.58 (66%) |
-| 9 | 1.9 | **FAR** | Utility: T fire damage to enemies per round: bot 2.77 vs pro 8.03 (66%) |
-| 10 | 1.8 | **FAR** | Movement and view: T flash: the thrower blinded per flash: bot 0.13 vs pro 0.36 (64%) |
-| 11 | 1.8 | **FAR** | Movement: Holding an area: share of alive time: bot 52.5% vs pro 30.9% (21.6 pts) |
-| 12 | 1.7 | **FAR** | Utility: CT flash: teammates blinded per flash: bot 0.34 vs pro 0.85 (60%) |
-| 13 | 1.6 | **FAR** | Movement and view: Velocity reversals per calm moving second: bot 0.46 vs pro 0.29 (58%) |
-| 14 | 1.6 | **FAR** | Utility: CT flashes per round: bot 1.43 vs pro 3.27 (56%) |
-| 15 | 1.6 | **FAR** | Aim: Crosshair error at the first shot, already aimed (deg): bot 0.6 / 2.0 / 8.1 vs pro 0.4 / 1.3 / 4.8 (55%) |
+| 1 | 31.3 | **FAR** | Movement and view: Yaw reversals per engaged second: bot 7.24 vs pro 0.60 (1096%) |
+| 2 | 3.9 | **FAR** | Shooting: Headshot rate, pistol: bot 30.9% vs pro 78.1% (47.2 pts) |
+| 3 | 2.6 | **FAR** | Aim: Crosshair error at the first shot by distance, p50 (deg): bot 3.7 / 2.2 / 2.0 / 1.8 / 1.8 vs pro 3.9 / 1.7 / 1.1 / 0.8 / 0.6 (90%) |
+| 4 | 2.4 | **FAR** | Aim: Shots per kill: bot 30.72 vs pro 16.69 (84%) |
+| 5 | 2.1 | **FAR** | Reaction and aim: Fired within 1.5 s of appearing: bot 75.3% vs pro 50.6% (24.7 pts) |
+| 6 | 2.0 | **FAR** | Movement and view: Flash: turn back after the pop (s): bot 0.00 / 0.13 / 1.06 vs pro 0.00 / 0.16 / 0.64 (71%) |
+| 7 | 1.9 | **FAR** | Outcomes: Round end: Time ran out: bot 28.0% vs pro 5.5% (22.5 pts) |
+| 8 | 1.8 | **FAR** | Utility: CT flash: teammates blinded per flash: bot 0.30 vs pro 0.85 (64%) |
+| 9 | 1.8 | **FAR** | Utility: T flash: teammates blinded per flash: bot 0.24 vs pro 0.67 (64%) |
+| 10 | 1.7 | **FAR** | Aim: Crosshair error at the first shot, already aimed (deg): bot 0.7 / 2.0 / 9.2 vs pro 0.4 / 1.3 / 4.8 (58%) |
+| 11 | 1.7 | **FAR** | Movement: Holding an area: share of alive time: bot 50.9% vs pro 30.9% (20.0 pts) |
+| 12 | 1.6 | **FAR** | Utility: CT flash: enemies blinded per flash: bot 0.32 vs pro 0.74 (57%) |
+| 13 | 1.6 | **FAR** | Movement and view: Velocity reversals per calm moving second: bot 0.46 vs pro 0.29 (57%) |
+| 14 | 1.6 | **FAR** | Utility: CT flashes per round: bot 1.41 vs pro 3.27 (57%) |
+| 15 | 1.5 | **FAR** | Movement: Peek type mix (exposures): bot 0% / 1% / 4% / 12% / 46% / 37% vs pro 12% / 5% / 13% / 25% / 25% / 21% (TV 0.37) |
 
 ## Learned runs (smoke model)
 
@@ -270,16 +270,16 @@ The learned brain in `web/data/brain/model.json` is a smoke-test model, so these
 
 ### Learned T vs rule CT: `learnedT_vs_rulesCT`
 
-17 close, 32 off, 68 far of 117 metrics. 4 rounds of `full_round_rifles`, seed 1, pro reference group `full_buy`.
+15 close, 33 off, 69 far of 117 metrics. 4 rounds of `full_round_rifles`, seed 1, pro reference group `full_buy`.
 
 > Smoke-test model: the learned brain was trained for a few steps only to prove the pipeline. These numbers say nothing about a real training run, and with this few rounds they are noisy.
 
-- **FAR**: Movement and view: Yaw reversals per engaged second: bot 6.29 vs pro 0.60 (940%)
-- **FAR**: Movement and view: Yaw reversals per calm second: bot 1.52 vs pro 0.25 (499%)
+- **FAR**: Movement and view: Yaw reversals per engaged second: bot 6.14 vs pro 0.60 (914%)
+- **FAR**: Movement and view: Yaw reversals per calm second: bot 1.49 vs pro 0.25 (487%)
 - **FAR**: Movement: Time of the first contact (s): bot 36.71 / 79.31 / 105 vs pro 5.83 / 13.82 / 47.99 (474%)
-- **FAR**: Movement and view: Unexplained big turns per minute: bot 7.91 vs pro 1.69 (368%)
+- **FAR**: Movement and view: Unexplained big turns per minute: bot 7.98 vs pro 1.69 (372%)
 - **FAR**: Outcomes: Round end: Time ran out: bot 100.0% vs pro 5.5% (94.5 pts)
-- **FAR**: Aim: Shots per kill: bot 58.60 vs pro 16.69 (251%)
+- **FAR**: Aim: Shots per kill: bot 54.50 vs pro 16.69 (227%)
 - **FAR**: Movement and view: Flash: thrower's teammates with LOS to the pop who turned away: bot 100.0% vs pro 34.2% (65.8 pts)
 - **FAR**: Outcomes: Plant rate: bot 0.0% vs pro 56.9% (56.9 pts)
 
@@ -291,7 +291,7 @@ The learned brain in `web/data/brain/model.json` is a smoke-test model, so these
 
 The **Pro or bot?** tab plays a 25-40 s clip, drawn with the same `render.js` view and the same overlays for both sources (dots, view cones, tracers, smokes, kill feed with weapons only; no weapon or hp labels, no round info), and asks the viewer to guess. After the guess it reveals the source (pro match id and round, or simulator seed) and keeps a running score.
 
-- Pro clips: 24 rounds in `web/data/replays/`. Bot clips: 13 rounds in `web/data/sim_replays/`, made by `tools/export_sim_replays.mjs` (rule brains, `full_round_rifles`, seeds from 1001; the export stops at a 7.8 MB budget, which is why it is not 24 rounds).
+- Pro clips: 24 rounds in `web/data/replays/`. Bot clips: 11 rounds in `web/data/sim_replays/`, made by `tools/export_sim_replays.mjs` (rule brains, `full_round_rifles`, seeds from 1001; the export stops at a 7.8 MB budget, which is why it is not 24 rounds).
 - Both sources are in replay format v1 and were checked against each other in `tests/scorecard_smoke.mjs`: 16 Hz, same track and event fields, flag bits, weapon ids in `weapons.json`, place names from the pro vocabulary, events limited to the pro vocabulary and pro field sets, 3 s tail after the round end, pids shuffled (pro pids are not grouped by team), random knife skins drawn from the pro knife distribution, dead players with hp 0 / armor 0 / weapon 0, yaw in [-180, 180].
 - Clip windows: length 25-40 s (same rule for both), start drawn uniformly from the round without the first 5 s, at least 6 fire/hurt/kill events inside, and the window never leaves the live part of the round.
 
