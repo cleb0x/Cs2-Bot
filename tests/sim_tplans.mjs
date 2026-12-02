@@ -55,7 +55,8 @@ await test('plan: every T follows a different pro of one library round; the bomb
     assert.ok(P && P.kind === 'T' && P.lib && ['A', 'B'].includes(P.site));
     const R = TP.lib.find((q) => q.id === P.lib);
     assert.equal(R.cls, tClass(w, w.players.filter((p) => p.team === 'T')));
-    assert.equal(P.arrive, R.commit);
+    assert.equal(P.tc, R.commit);
+    assert.equal(P.E, R.commitH);
     const srcs = b.pids.map((pid) => b.mind(pid).route.src);
     assert.equal(new Set(srcs).size, srcs.length, 'one pro per bot');
     const carrier = w.players.find((p) => p.team === 'T' && p.has_bomb);
@@ -119,6 +120,24 @@ await test('commit and switch: first entry onto the target site is noted; the me
   b.tplan.TP = { ...b.tplan.TP, switchW: keep };
   assert.ok(P.switched && P.site !== from && P.switched.from === from);
   for (const pid of b.pids) assert.equal(b.mind(pid).route.steps.length, 0);
+});
+
+await test('commit clock: with the pro numbers the team commits at the pro time; picks bring it forward, losses push it back', async () => {
+  const sim = await createSim({ ctx });
+  sim.loadScenario(await scenario('full_round_rifles'), { seed: 11 });
+  sim.step(2);
+  const w = sim.world, b = tBrain(w), P = b.plan, Z = b.tplan.TP.haz;
+  // replay the clock with a constant numbers difference d from 0 s: the commit time solves sum h0 exp(beta d) dt = E
+  const commitAt = (d) => { let H = 0; for (let t = 0; t < 115; t += 1 / 8) { H += Z.h0[Math.min(Z.h0.length - 1, Math.floor(t / Z.bin))] * Math.exp(Z.beta * d) / 8; if (H >= P.E) return t; } return Infinity; };
+  const even = commitAt(0), ahead = commitAt(2), behind = commitAt(-2);
+  assert.ok(ahead < even && even < behind, `commit ahead ${ahead} < even ${even} < behind ${behind}`);
+  // the brain's own clock with even numbers (nobody dead) commits when H reaches E
+  while (P.commitAt == null && w.t < 114 && !w.over) {
+    sim.step(8);
+    if (w.players.some((p) => !p.alive)) break;
+  }
+  if (!w.players.some((p) => !p.alive) && P.commitAt != null) assert.ok(Math.abs(P.commitAt - even) < 0.5, `commit ${P.commitAt} vs ${even}`);
+  console.log(`     plan ${P.lib}: pro commit ${P.tc} s, E ${P.E}; constant numbers -2 / 0 / +2 -> commit ${behind.toFixed(1)} / ${even.toFixed(1)} / ${ahead.toFixed(1)} s`);
 });
 
 await test('peeks: kind, keys and hold come from one library peek (no HP / AWP rule, no uniform hold)', async () => {
