@@ -178,6 +178,31 @@ await test('pro shots: the ballistic replay of recorded pro shots reproduces the
 });
 
 // ------------------------------------------------------------------ the aim controller
+// ------------------------------------------------------------------ the tracking noise
+await test('tracking noise: smooth second-order process with the measured sd, speed autocorrelation and reversal rate', () => {
+  const m = makeAimModel(AIM);
+  const TN = AIM.tracking_noise;
+  for (const band of TN.by_distance.filter((b) => b.check && b.n_runs_train > 500)) {
+    const ac = new AimController(m, makeRng(11));
+    const hs = [];
+    for (let i = 0; i < 64 * 400; i++) hs.push(ac.update(i / 64, 1 / 64, 0, band.d_mean).h);
+    const x = hs.slice(256);
+    const sd = Math.sqrt(mean(x.map((v) => v * v)));
+    assert.ok(Math.abs(sd / band.sd_h_deg - 1) < 0.15, `stationary sd at ${band.d_mean} u: ${sd.toFixed(3)} vs ${band.sd_h_deg}`);
+    const v = x.slice(1).map((y, i) => (y - x[i]) * 64);
+    const mv = mean(v);
+    const r1 = mean(v.slice(1).map((y, i) => (y - mv) * (v[i] - mv))) / mean(v.map((y) => (y - mv) ** 2));
+    assert.ok(r1 > 0.6, `speed autocorrelation at lag 1 ${r1.toFixed(3)} (pros ${TN.check.pro.acf_speed[0]}; white increments give < 0)`);
+    // reversals of the horizontal offset in runs of the pros' typical tracking-run length (22 ticks, mean-removed is
+    // irrelevant for reversals): the measured check rate of the band within a factor 1.6
+    let n = 0, last = -1e9, sg = 0;
+    for (let i = 0; i < v.length; i++) if (Math.abs(v[i]) >= 20) { const s = Math.sign(v[i]); if (i - last <= 16 && s !== sg) n++; last = i; sg = s; }
+    const rate = n / (v.length / 64), pro = band.check.h_reversals_per_s.pro;
+    assert.ok(rate < 1.6 * pro + 0.3 && rate > pro / 1.6 - 0.3, `reversals at ${band.d_mean} u: ${rate.toFixed(2)}/s vs pro ${pro}`);
+    console.log(`     ${band.lo}-${band.hi} u: sd ${sd.toFixed(2)} (fit ${band.sd_h_deg}), speed lag-1 autocorr ${r1.toFixed(2)}, h reversals ${rate.toFixed(2)}/s (pro tracking runs ${pro})`);
+  }
+});
+
 await test('aim controller: flick endpoints, durations and the pre-aimed adjustment follow aim.json', () => {
   const m = makeAimModel(AIM);
   const rng = makeRng(3);

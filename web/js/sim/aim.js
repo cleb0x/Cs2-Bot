@@ -18,8 +18,10 @@
 //     perpendicular scatter (both growing with the amplitude);
 //  3. corrections: after the measured gap, if the error left is above the player's correction threshold (drawn from
 //     the measured share of flicks corrected by the error left), a corrective submovement with the measured gain;
-//  4. tracking: between submovements the crosshair keeps its residual offset from the aim point, plus an
-//     Ornstein-Uhlenbeck noise (measured sd and time constant) and a lag behind the target's angular velocity;
+//  4. tracking: between submovements the crosshair keeps its residual offset from the aim point, plus a smooth
+//     second-order noise (x'' = -2 zeta omega x' - omega^2 x + white noise: the measured time structure of the pros'
+//     tracking error, whose speed stays correlated over 2-3 ticks; sd by distance, vertical / horizontal ratio, all
+//     from aim.json tracking_noise / tracking_ou) and a lag behind the target's angular velocity;
 //  5. recoil: the eye is pulled against the aim punch by the measured compensation gains (vertical, horizontal);
 //  6. the aim point is the measured aim height on the target, or the part of him that is exposed (body.js): when it
 //     moves, shift() keeps the crosshair in place and a corrective submovement follows.
@@ -50,9 +52,49 @@ function tableAt(rows, A, key) {
   return rows[rows.length - 1][key];
 }
 
+// Exact one-step transition of the unit-variance process x'' = -2 z w x' - w^2 x + noise over dt: Phi = expm(A dt)
+// (Taylor series; |A dt| < 1 at 64 Hz) and the Cholesky factor of the step noise Q = S - Phi S Phi^T, where
+// S = diag(1, w^2) is the stationary covariance of (x, x').
+export function secondOrderStep(w, z, dt) {
+  const A = [[0, 1], [-w * w, -2 * z * w]];
+  let P = [[1, 0], [0, 1]], T = [[1, 0], [0, 1]];
+  for (let k = 1; k <= 24; k++) {
+    T = [[(T[0][0] * A[0][0] + T[0][1] * A[1][0]) * dt / k, (T[0][0] * A[0][1] + T[0][1] * A[1][1]) * dt / k],
+         [(T[1][0] * A[0][0] + T[1][1] * A[1][0]) * dt / k, (T[1][0] * A[0][1] + T[1][1] * A[1][1]) * dt / k]];
+    P = [[P[0][0] + T[0][0], P[0][1] + T[0][1]], [P[1][0] + T[1][0], P[1][1] + T[1][1]]];
+  }
+  const s0 = 1, s1 = w * w;
+  const q00 = s0 - (P[0][0] * P[0][0] * s0 + P[0][1] * P[0][1] * s1);
+  const q01 = -(P[0][0] * P[1][0] * s0 + P[0][1] * P[1][1] * s1);
+  const q11 = s1 - (P[1][0] * P[1][0] * s0 + P[1][1] * P[1][1] * s1);
+  const l00 = Math.sqrt(Math.max(q00, 0)), l10 = l00 > 0 ? q01 / l00 : 0, l11 = Math.sqrt(Math.max(q11 - l10 * l10, 0));
+  return { P, L: [[l00, 0], [l10, l11]] };
+}
+
 export function makeAimModel(aim) {
   if (!aim || !aim.flick) throw new Error('aim: web/data/stats/aim.json is missing or has no flick block');
-  const fl = aim.flick, mjl = fl.min_jerk_duration_law, cor = aim.corrections, ou = aim.tracking_ou;
+  if (!aim.tracking_noise) throw new Error('aim: aim.json has no tracking_noise block (python -m cs2bot.stats.build_aim)');
+  const fl = aim.flick, mjl = fl.min_jerk_duration_law, cor = aim.corrections, ou = aim.tracking_ou, tn = aim.tracking_noise;
+  // the noise by distance (aim.json tracking_noise.by_distance): omega and the stationary sd per axis, linear in the
+  // distance between the bands' mean distances
+  const nb = tn.by_distance;
+  const noiseAt = (d) => {
+    let i = 0;
+    while (i + 1 < nb.length && d > nb[i + 1].d_mean) i++;
+    const a = nb[i], b = nb[Math.min(i + 1, nb.length - 1)];
+    const f = b === a ? 0 : Math.max(0, Math.min(1, (d - a.d_mean) / (b.d_mean - a.d_mean)));
+    return { w: a.omega_rad_s + (b.omega_rad_s - a.omega_rad_s) * f, sh: a.sd_h_deg + (b.sd_h_deg - a.sd_h_deg) * f, sv: a.sd_v_deg + (b.sd_v_deg - a.sd_v_deg) * f };
+  };
+  const steps = new Map();
+  // measured tracking sd (deg, mean-removed runs, h and v pooled) at the target's distance, interpolated over the
+  // measured distance bands
+  const ouSdAt = (d) => {
+    const rows = ou.by_distance;
+    if (!rows || !rows.length) return ou.sd_deg;
+    if (d <= rows[0].d_mean) return rows[0].sd_deg;
+    for (let i = 1; i < rows.length; i++) if (d <= rows[i].d_mean) { const f = (d - rows[i - 1].d_mean) / (rows[i].d_mean - rows[i - 1].d_mean); return rows[i - 1].sd_deg + (rows[i].sd_deg - rows[i - 1].sd_deg) * f; }
+    return rows[rows.length - 1].sd_deg;
+  };
   const rows = fl.endpoint_table.filter((r) => r.A <= 80);
   // correction threshold distribution: P(threshold <= e) = measured share of flicks corrected with error e left
   const trig = cor.trigger_by_end_error.map((b) => [(b.lo + b.hi) / 2, b.share_corrected]);
@@ -96,15 +138,18 @@ export function makeAimModel(aim) {
       return Infinity;
     },
     postFlickShot: qfn(fl.first_shot_after_flick_end_s),
-    // OU sd (deg per axis) at the target's distance: interpolated over the measured distance bands
-    ouSdAt: (d) => {
-      const rows = ou.by_distance;
-      if (!rows || !rows.length) return ou.sd_deg;
-      if (d <= rows[0].d_mean) return rows[0].sd_deg;
-      for (let i = 1; i < rows.length; i++) if (d <= rows[i].d_mean) { const f = (d - rows[i - 1].d_mean) / (rows[i].d_mean - rows[i - 1].d_mean); return rows[i - 1].sd_deg + (rows[i].sd_deg - rows[i - 1].sd_deg) * f; }
-      return rows[rows.length - 1].sd_deg;
+    ouSdAt,
+    // the tracking noise at distance d: omega (rad/s) and the stationary sd per axis (deg); noiseSdAt(d) is the pooled
+    // stationary sd (removed in quadrature from the measured endpoint scatter)
+    noiseAt,
+    noiseSdAt: (d) => { const n = noiseAt(d); return Math.sqrt((n.sh * n.sh + n.sv * n.sv) / 2); },
+    // one-step transition of the unit process with omega w at dt (cached per 0.05 rad/s)
+    step: (w, dt) => {
+      const k = Math.round(w * 20) + ':' + dt;
+      let st = steps.get(k);
+      if (!st) { st = secondOrderStep(Math.round(w * 20) / 20, tn.zeta, dt); steps.set(k, st); }
+      return st;
     },
-    ouSd: ou.sd_deg, ouTau: ou.tau_s,
     lagTau: aim.tracking.lag_law.tau_s,
     // aim point: crosshair height relative to the head centre at the first shot, standing / crouched target
     aimOffsetStand: (ap.offset_units_standing_target || ap.offset_units).p50,
@@ -119,7 +164,8 @@ export function makeAimModel(aim) {
 export class AimController {
   constructor(model, rng) {
     this.m = model; this.rng = rng;
-    this.oh = 0; this.ov = 0;               // OU noise (deg)
+    this.oh = 0; this.ov = 0;               // tracking noise (deg)
+    this.nz = [0, 0, 0, 0];                  // unit noise state per axis: x_h, x_h', x_v, x_v'
     this.rh = 0; this.rv = 0;               // residual offset from the aim point (deg)
     this.mv = null;                          // active submovement
     this.flickEnd = -Infinity;
@@ -132,8 +178,8 @@ export class AimController {
     const A = Math.hypot(h, v);
     const m = this.m, rng = this.rng;
     let gain, perp;
-    if (primary === 'adjust') ({ gain, perp } = m.adjust(A, this.dist, rng, m.ouSdAt(this.dist)));
-    else if (primary) ({ gain, perp } = m.endpoint(A, rng, m.ouSdAt(this.dist)));
+    if (primary === 'adjust') ({ gain, perp } = m.adjust(A, this.dist, rng, m.noiseSdAt(this.dist)));
+    else if (primary) ({ gain, perp } = m.endpoint(A, rng, m.noiseSdAt(this.dist)));
     else { gain = m.corrGain(rng); perp = 0; }
     const ux = A > 1e-6 ? h / A : 1, uy = A > 1e-6 ? v / A : 0;
     // end offset: (1 - gain) of the start offset along it, plus the perpendicular scatter
@@ -182,10 +228,17 @@ export class AimController {
   update(t, dt, omegaH = 0, dist = 800) {
     const m = this.m;
     this.dist = dist;
-    // OU noise of the hold / tracking phases (sd measured by distance)
-    const a = Math.exp(-dt / m.ouTau), sd = m.ouSdAt(dist) * Math.sqrt(1 - a * a);
-    this.oh = this.oh * a + this.rng.normal(0, sd);
-    this.ov = this.ov * a + this.rng.normal(0, sd);
+    // smooth tracking noise of the hold / tracking phases: the unit second-order process (exact step), scaled by the
+    // stationary sd at the target's distance per axis
+    const nz = m.noiseAt(dist);
+    const { P, L } = m.step(nz.w, dt), z = this.nz;
+    for (let a = 0; a < 4; a += 2) {
+      const n0 = this.rng.normal(0, 1), n1 = this.rng.normal(0, 1);
+      const x = P[0][0] * z[a] + P[0][1] * z[a + 1] + L[0][0] * n0;
+      const v = P[1][0] * z[a] + P[1][1] * z[a + 1] + L[1][0] * n0 + L[1][1] * n1;
+      z[a] = x; z[a + 1] = v;
+    }
+    this.oh = z[0] * nz.sh; this.ov = z[2] * nz.sv;
     let h = this.rh, v = this.rv;
     if (this.mv) {
       const mv = this.mv, s = (t - mv.t0) / mv.D;

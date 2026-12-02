@@ -32,6 +32,7 @@ import numpy as np
 from . import common as C
 from . import measure as Ms
 from . import aim_measure as A
+from . import aim_engaged as AE
 from .build_combat import load_vis, pick_targets, active_max_speed, GAP_FRAMES, PREFIRE_TICKS
 from .common import CATS, GUN_CATS, WEAPONS, TPS
 from cs2bot.attribution import ATTRIBUTION
@@ -321,6 +322,8 @@ def measure(ds):
                         R["ou"][0] += float(np.dot(x[:-1], x[1:])); R["ou"][1] += float(np.dot(x, x)); R["ou"][4] += len(x)
                         R.setdefault("ou_dist", []).append((float(g["dist"][ks_].mean()), float(np.dot(x, x)), len(x)))
                     R["ou"][5].append((float(ehc[ks_].mean()), float(evh[ks_].mean()), float(g["dist"][ks_].mean())))
+                    # the runs themselves for the time structure of the noise (aim_engaged.fit_tracking_noise)
+                    R.setdefault("trk_runs", []).append((d["split"], float(g["dist"][ks_].mean()), ehc[ks_].astype(float), evh[ks_].astype(float)))
             # ---- time to kill: the window ends with a death and this observer's bullet hurt the enemy on the death
             #      tick (or up to 2 ticks before): first shot of the engagement -> that hit
             if first_shot is not None and nk < n:
@@ -511,6 +514,11 @@ def fit_controller(R):
         out["tracking_ou"]["by_distance"] = rows_
         out["tracking_ou"]["sd_law"] = dict(form="sd_deg^2 = a_deg^2 + (b_units / d * 57.3)^2", a_deg=round(float(np.sqrt(coef[0])), 4),
                                             b_units=round(float(np.sqrt(coef[1])), 3))
+    # the time structure of the tracking noise: a second-order process fitted on the train runs, checked on val + test
+    tr_ = [r_ for r_ in R.get("trk_runs", []) if r_[0] == "train"]
+    ck_ = [r_ for r_ in R.get("trk_runs", []) if r_[0] != "train"]
+    if tr_ and ck_:
+        out["tracking_noise"] = AE.fit_tracking_noise([r_[1:] for r_ in tr_], [r_[1:] for r_ in ck_])
     # tracking: lag along the target's motion; error = -tau * omega + noise (h error sign: view - target)
     tr = np.array(R["track"], dtype=float)
     if len(tr):
