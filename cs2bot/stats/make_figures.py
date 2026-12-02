@@ -134,7 +134,9 @@ def fig_burst():
     fig.tight_layout(); fig.savefig(IMG / "stats_burst.png", dpi=100); plt.close(fig)
 
 
-def main():
+def main(argv=None):
+    import argparse
+    argparse.ArgumentParser(description="Redraw the stats figures into docs/img from web/data/stats/*.json.").parse_args(argv)
     IMG.mkdir(parents=True, exist_ok=True)
     for f in (fig_positions, fig_holds, fig_events, fig_reaction, fig_hit, fig_burst):
         f()

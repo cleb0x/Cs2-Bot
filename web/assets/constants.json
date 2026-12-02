@@ -175,19 +175,19 @@
   "plant_time": {
    "value": null,
    "source": null,
-   "note": "Not stored in weapons.vdata, items_game.txt, convars.txt or gamemode_competitive.cfg (searched for plant/defus). The timings are hard-coded in the server binary, so no file source could be verified here.",
+   "note": "Not stored in weapons.vdata, items_game.txt, convars.txt or gamemode_competitive.cfg (searched for plant/defus). No file source could be verified here (they are probably hard-coded in the server binary, which is not in the repo).",
    "community_unverified": 3.2
   },
   "defuse_time_no_kit": {
    "value": null,
    "source": null,
-   "note": "Not stored in weapons.vdata, items_game.txt, convars.txt or gamemode_competitive.cfg (searched for plant/defus). The timings are hard-coded in the server binary, so no file source could be verified here.",
+   "note": "Not stored in weapons.vdata, items_game.txt, convars.txt or gamemode_competitive.cfg (searched for plant/defus). No file source could be verified here (they are probably hard-coded in the server binary, which is not in the repo).",
    "community_unverified": 10.0
   },
   "defuse_time_kit": {
    "value": null,
    "source": null,
-   "note": "Not stored in weapons.vdata, items_game.txt, convars.txt or gamemode_competitive.cfg (searched for plant/defus). The timings are hard-coded in the server binary, so no file source could be verified here.",
+   "note": "Not stored in weapons.vdata, items_game.txt, convars.txt or gamemode_competitive.cfg (searched for plant/defus). No file source could be verified here (they are probably hard-coded in the server binary, which is not in the repo).",
    "community_unverified": 5.0
   },
   "c4_timer": {
@@ -214,5 +214,6 @@
    "source": "docs/CONTRACTS.md"
   }
  },
- "notes": "value null = could not be verified from a game file; see note / community_unverified."
+ "notes": "value null = could not be verified from a game file; see note / community_unverified.",
+ "attribution": "Valve game files via SteamDatabase/GameTracking-CS2; Counter-Strike 2 is Valve's; see NOTICE"
 }

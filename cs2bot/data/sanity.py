@@ -1,6 +1,6 @@
 """Sanity statistics over all downloaded Dust2 matches; prints JSON (used for docs/DATA.md).
 
-    python -m cs2bot.data.sanity > /home/user/cs2-data/processed/sanity.json
+    python -m cs2bot.data.sanity > "$CS2BOT_DATA/processed/sanity.json"
 """
 from __future__ import annotations
 
@@ -73,7 +73,9 @@ def check_match(mid: str) -> dict:
     return out
 
 
-def main():
+def main(argv=None):
+    import argparse
+    argparse.ArgumentParser(description="Sanity statistics over all downloaded Dust2 matches; JSON on stdout, progress on stderr (~12 min).").parse_args(argv)
     ms = L.list_matches()
     res = []
     for i, row in ms.iterrows():

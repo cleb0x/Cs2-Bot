@@ -8,9 +8,9 @@ python -m cs2bot.stats.build_combat        # web/data/stats/combat.json     (72 
 python -m cs2bot.stats.make_figures        # docs/img/stats_*.png
 python -m pytest tests/test_stats.py
 ```
-Per-match raw samples are cached in `/home/user/cs2-data/processed/stats/{heat,combat}/` (`--no-cache` recomputes). Total runtime from scratch: about 1.5 min on this machine. `--extra` adds the 200 unannotated matches (off by default; visibility-based numbers skip them; only checked on one match, not run at scale).
+Per-match raw samples are cached in `$CS2BOT_DATA/processed/stats/{heat,combat}/` (`--no-cache` recomputes). Total runtime from scratch: about 2 to 3 min of CPU on 4 cores for the three builders (utility alone about 30 s), more under load. `--extra` adds the 200 unannotated matches (off by default; visibility-based numbers skip them; only checked on one match, not run at scale).
 
-Rounds used: 768 (train 606, val 89, test 73), i.e. every round with no missing player rows and `end_tick > start_tick`; test match `42c82cacb8` contributes nothing. `t = 0` is the `round_freeze_end` tick; teams come from `rounds().teams`; alive = `player_alive`. Only the live window (freeze end to `round_end`) is used. Every method is also described, in one or two sentences, in `combat.json` -> `notes`.
+Rounds used by the shipped JSON files: 768 (train 606, val 89, test 73), built before the loader fixes; the test match `42c82cacb8` contributed nothing then. `common.valid_rounds` now keeps every round whose 10 team players have no null rows from freeze end on (803 rounds: train 626, val 90, test 87, including all of `42c82cacb8`), so a rebuild of `web/data/stats/` gives slightly different numbers; the files have not been regenerated yet. `t = 0` is the `round_freeze_end` tick; teams come from `rounds().teams`; alive = `player_alive`. Only the live window (freeze end to `round_end`) is used. Every method is also described, in one or two sentences, in `combat.json` -> `notes`.
 
 ## Heatmaps
 

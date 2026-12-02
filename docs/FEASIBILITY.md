@@ -1,6 +1,6 @@
 # Feasibility
 
-This file records what was tested in this container before the build. It is based on the probe log at `/home/user/cs2-data/probes_summary.txt`. Numbers are copied from that log. Items marked "not tested" were not run.
+This file records what was tested in this container before the build. It is based on the probe log at `$CS2BOT_DATA/probes_summary.txt`. Numbers are copied from that log. Items marked "not tested" were not run.
 
 ## Summary
 
