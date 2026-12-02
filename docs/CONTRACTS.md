@@ -189,7 +189,8 @@ sim.state({ belief, sightLines, paths }); sim.summary(); sim.events(); sim.on('e
 - `utility` counts grenades per kind (`molotov` is the molotov for T and the incendiary for CT; `incendiary` is accepted as an alias); counts are clamped to 4 in total, 2 flashes and 1 of each other kind.
 
 **Runner summaries** (`web/data/sim/*.json`, written by `tools/simulate.mjs`, each < 3 MB):
-- `{ version: 1, kind: 'cs2bot-sim-summary', scenario, brains, seed, rounds, perf, outcomes, deaths_per_round, rounds_list, heatmaps, kills, kills_columns, engagement_dist, reaction_ms, time_to_aim_ms, hit_prob, counter_strafe, shots_per_kill, hs_rate, burst, duels, times, intents, stuck, utility, reference }`.
+- `{ version: 1, kind: 'cs2bot-sim-summary', scenario, brains, seed, rounds, perf, outcomes, deaths_per_round, trades, rounds_list, heatmaps, kills, kills_columns, engagement_dist, reaction_ms, time_to_aim_ms, hit_prob, counter_strafe, shots_per_kill, hs_rate, burst, duels, times, intents, stuck, utility, reference }`.
+- `trades` = `{ window_s: 5, T | CT: { deaths, traded, rate } }`: deaths (opposite-team kills) whose killer is killed by a teammate of the victim within 5 s, by victim side (the definition of `comms.json` `trades`).
 - `utility` (grenades per round by side and kind, blinds per flash, grenade damage to enemies per round) uses the definitions of `web/data/stats/utility.json`; `reference.utility` holds the pro numbers in the same layout.
 - `heatmaps` uses the grid, keys (`{T,CT}_pos_{0_20,20_45,45_75,75_plus,post}`, `{T,CT}_{deaths,kills}`), smoothing and normalisation of `heatmaps.json`.
 - `reaction_ms`, `time_to_aim_ms`, `hit_prob`, `burst`, `counter_strafe`, `duels` and `times` follow the definitions and layouts of `combat.json`.

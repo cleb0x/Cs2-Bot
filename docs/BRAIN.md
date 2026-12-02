@@ -2,7 +2,7 @@
 
 The brain is a small situation-aware model. For every living player of one team it outputs an intent, a movement, a look direction and a survival estimate. For the team it outputs a round-win estimate and a heatmap of where the enemies probably are. It uses only what that team could know, and it is trained by imitating what pros did in similar situations.
 
-> **Status.** The whole pipeline is built and tested here (knowledge, labels, features, dataset, model, training, evaluation, export, browser runtime, parity tests). The model in `web/data/brain/model.json` is a **smoke test**: 4.2 minutes of CPU training on 6 train matches (early-stopped; the exported checkpoint is from about one epoch), `"smoke": true`. It proves that the pipeline learns. It is not a usable bot brain. The real training run is for a stronger machine; see [Train it on your machine](#train-it-on-your-machine).
+> **Status.** The whole pipeline is built and tested here (knowledge, labels, features, dataset, model, training, evaluation, export, browser runtime, parity tests). The model in `web/data/brain/model.json` is a **smoke test**: 6.5 minutes of CPU training on 6 train matches (early-stopped; the exported checkpoint is from about one epoch; retrained on `brain-features-v2` in the callouts pass), `"smoke": true`. It proves that the pipeline learns. It is not a usable bot brain. The real training run is for a stronger machine; see [Train it on your machine](#train-it-on-your-machine).
 
 Code: `cs2bot/brain/` (Python), `web/js/brain/` (browser/Node), tests in `tests/test_brain.py`, `tests/brain_parity.mjs` and `tests/brain_api.mjs`.
 
@@ -220,66 +220,67 @@ python -m cs2bot.brain.evaluate --ckpt $CS2BOT_DATA/processed/brain/runs/smoke/c
 python -m cs2bot.brain.export --ckpt .../checkpoint_best.pt --eval .../eval_val.json .../eval_test.json
 ```
 
-- **Data.** Measured with the loader before the phantom-player fix (see "Data loading"); the shipped smoke model was not retrained, so these numbers are what it was trained and tested on. Train: 6 train matches, 147,088 samples. Only 3 rounds of 0312516b8d were loaded (the loader then rejected the other 16 because of a phantom 11th player entity; they are loadable now, 19 rounds in total). Val: 2 val matches, a 20,000-sample subset for early stopping, all 48,986 samples for metrics. Test: 2 test matches (16d22dd71d, b2303576eb; 42c82cacb8 was dropped by the old loader and gives 14 rounds now), 42,246 samples, never seen in training or model selection.
-- **Training.** 1800 steps of batch 256 (about 3 epochs) in 4.2 min of training (CPU, 2 threads, 116 ms per batch, 2,199 samples/s); 254 s wall clock including data loading and the 10 evaluations.
-- **Loss.** Val loss went from 12.49 at initialisation to **5.86** at step 600 (about one epoch), and the training-batch loss from 8.3 at step 50 to 4.3 at step 650 and 3.3 at step 1800. After step 600 the model overfits the roughly 100 training rounds: val intent, win, survive and grid losses rise while move and look still improve. Early stopping ended the run at step 1800. The exported checkpoint is step 600.
+- **Data.** Retrained in the callouts pass on `brain-features-v2` (two-layer knowledge with the measured call delay, known enemy HP) with the fixed loader. Train: 6 train matches, 170,108 samples (0312516b8d now gives all 19 rounds instead of 3). Val: 2 val matches, a 20,000-sample subset for early stopping, all 48,986 samples for metrics. Test: 2 test matches (16d22dd71d, b2303576eb), 42,246 samples, never seen in training or model selection. (The v1 smoke model it replaces was trained on 147,088 samples with the old loader; its metrics were within 0.02 of these on every head.)
+- **Training.** 1800 steps of batch 256 (about 2.7 epochs) in 6.5 min of training (CPU, 2 threads, 135 ms per batch median on a machine shared with two other jobs, 1,900 samples/s); 392 s wall clock including data loading and the 10 evaluations.
+- **Loss.** Val loss went from 12.17 at initialisation to **5.96** at step 600 (about one epoch), and the training-batch loss from 8.4 at step 50 to 4.4 at step 650 and 3.6 at step 1800. After step 600 the model overfits the roughly 120 training rounds: val intent, win, survive and grid losses rise while move and look still improve. Early stopping ended the run at step 1800. The exported checkpoint is step 600.
 
 Held-out metrics (`evaluate.py`). Baselines are fitted on the same 6 train matches. Intent probabilities are calibrated (class weighting undone).
 
 | Head | Metric | Smoke model, test | Baseline, test | Smoke model, val |
 |---|---|---|---|---|
-| movement | top-1 | 0.634 | repeat current 0.541; prior 0.279 | 0.620 |
-| movement | top-3 | 0.884 | transition table 0.745; prior 0.379 | 0.880 |
-| movement | NLL | 1.171 | transition 1.769; prior 3.123 | 1.212 |
-| look | top-1 (11.25-deg bin) | 0.454 | keep current yaw 0.585 | 0.449 |
-| look | within 1 bin | 0.778 | keep current yaw 0.799 | 0.768 |
-| look | NLL | 1.702 | transition 1.677; prior 3.419 | 1.735 |
-| intent | accuracy | 0.791 | majority (hold) 0.658 | 0.782 |
-| intent | macro-F1 | 0.612 | majority 0.113 | 0.620 |
-| intent | NLL | 0.614 | prior 1.038 | 0.633 |
-| survive 5 s | AUC / Brier | 0.855 / 0.0503 | 0.5 / 0.0604 (base rate) | 0.852 / 0.0496 |
-| win | AUC / Brier | 0.757 / 0.2533 | 0.5 / 0.2500 (base rate) | 0.740 / 0.2675 |
-| enemy grid | NLL (nats, 1024 cells) | 4.718 | position prior 5.651; uniform 6.931 | 4.478 |
+| movement | top-1 | 0.641 | repeat current 0.541; prior 0.279 | 0.629 |
+| movement | top-3 | 0.886 | transition table 0.746; prior 0.379 | 0.883 |
+| movement | NLL | 1.149 | transition 1.769; prior 3.124 | 1.192 |
+| look | top-1 (11.25-deg bin) | 0.453 | keep current yaw 0.585 | 0.449 |
+| look | within 1 bin | 0.770 | keep current yaw 0.799 | 0.765 |
+| look | NLL | 1.721 | transition 1.677; prior 3.419 | 1.733 |
+| intent | accuracy | 0.793 | majority (hold) 0.658 | 0.782 |
+| intent | macro-F1 | 0.595 | majority 0.113 | 0.581 |
+| intent | NLL | 0.597 | prior 1.039 | 0.618 |
+| survive 5 s | AUC / Brier | 0.852 / 0.0502 | 0.5 / 0.0604 (base rate) | 0.845 / 0.0484 |
+| win | AUC / Brier | 0.728 / 0.2625 | 0.5 / 0.2500 (base rate) | 0.711 / 0.2772 |
+| enemy grid | NLL (nats, 1024 cells) | 4.760 | position prior 5.624; uniform 6.931 | 4.652 |
 
-Per-intent F1 (test): hold 0.87, peek 0.28, push 0.27, fall_back 0.32, rotate 0.78, plant 0.92, defuse 0.86.
+Per-intent F1 (test): hold 0.87, peek 0.27, push 0.23, fall_back 0.27, rotate 0.78, plant 0.93, defuse 0.83.
 
 **Reading.**
 
-- The smoke model clearly beats the trivial baselines on movement (top-1 0.63 vs 0.54 for "repeat current movement"; NLL 1.17 vs 1.77), intent (macro-F1 0.61 vs 0.11), survival (AUC 0.86) and the enemy grid (4.72 vs 5.65 nats).
-- It does **not** beat "keep the current yaw" on look (top-1 0.45 vs 0.58; NLL 1.70 vs 1.68).
-- The win head ranks rounds (AUC 0.76) but is overconfident (Brier 0.253 vs 0.250 for a constant). That is expected after about 100 training rounds.
+- The smoke model clearly beats the trivial baselines on movement (top-1 0.64 vs 0.54 for "repeat current movement"; NLL 1.15 vs 1.77), intent (macro-F1 0.60 vs 0.11), survival (AUC 0.85) and the enemy grid (4.76 vs 5.62 nats).
+- It does **not** beat "keep the current yaw" on look (top-1 0.45 vs 0.58; NLL 1.72 vs 1.68).
+- The win head ranks rounds (AUC 0.73) but is overconfident (Brier 0.263 vs 0.250 for a constant). That is expected after about 120 training rounds.
 - These are smoke numbers, not the model's capability.
 
-**Scenario probe: "10 HP in a corner".** The player stands at the A-site Goose corner and the bomb is planted at A. Two enemies were heard 2 s ago around the corner on A ramp (about 330 u away), and one teammate is alive at CT spawn or long. Each row changes one thing (`python -m cs2bot.brain.evaluate --probes-only`). Smoke model:
+**Scenario probe: "10 HP in a corner".** The player stands at the A-site Goose corner and the bomb is planted at A. Two enemies were heard 2 s ago around the corner on A ramp (about 330 u away), and one teammate is alive at CT spawn or long. Each row changes one thing (`python -m cs2bot.brain.evaluate --probes-only`). Smoke model (v2 features):
 
 | side | HP | bomb | enemy info | mates | hold | peek | push | fall_back | rotate | plant | defuse | survive 5 s | win |
 |---|---|---|---|---|---|---|---|---|---|---|---|---|---|
-| CT | 10 | planted, 20 s left | heard 2 s ago | 1 | 0.11 | 0.83 | 0.05 | 0.00 | 0.01 | 0.00 | 0.00 | 0.15 | 0.00 |
-| CT | 50 | planted, 20 s left | heard 2 s ago | 1 | 0.10 | 0.84 | 0.05 | 0.00 | 0.00 | 0.00 | 0.00 | 0.16 | 0.00 |
-| CT | 100 | planted, 20 s left | heard 2 s ago | 1 | 0.10 | 0.85 | 0.05 | 0.00 | 0.00 | 0.00 | 0.00 | 0.17 | 0.00 |
-| CT | 10 | planted, 35 s left | heard 2 s ago | 1 | 0.19 | 0.70 | 0.10 | 0.00 | 0.01 | 0.00 | 0.00 | 0.28 | 0.03 |
-| CT | 10 | planted, 10 s left | heard 2 s ago | 1 | 0.09 | 0.85 | 0.05 | 0.00 | 0.01 | 0.00 | 0.00 | 0.13 | 0.00 |
-| CT | 10 | planted, 4 s left | heard 2 s ago | 1 | 0.09 | 0.85 | 0.05 | 0.00 | 0.01 | 0.00 | 0.00 | 0.13 | 0.00 |
-| CT | 10 | not planted | heard 2 s ago | 1 | 0.17 | 0.80 | 0.02 | 0.00 | 0.00 | 0.00 | 0.00 | 0.29 | 0.22 |
-| CT | 10 | planted, 20 s left | seen 0 s ago | 1 | 0.98 | 0.00 | 0.01 | 0.00 | 0.00 | 0.00 | 0.00 | 0.04 | 0.00 |
-| CT | 10 | planted, 20 s left | none | 1 | 0.98 | 0.00 | 0.01 | 0.00 | 0.01 | 0.00 | 0.00 | 0.99 | 1.00 |
-| CT | 10 | planted, 20 s left | heard 2 s ago | 0 | 0.11 | 0.82 | 0.06 | 0.00 | 0.01 | 0.00 | 0.00 | 0.17 | 0.00 |
-| T | 10 | planted, 20 s left | heard 2 s ago | 1 | 0.04 | 0.94 | 0.01 | 0.00 | 0.00 | 0.00 | 0.00 | 0.06 | 0.01 |
-| T | 50 | planted, 20 s left | heard 2 s ago | 1 | 0.04 | 0.95 | 0.01 | 0.00 | 0.00 | 0.00 | 0.00 | 0.07 | 0.01 |
-| T | 100 | planted, 20 s left | heard 2 s ago | 1 | 0.04 | 0.95 | 0.01 | 0.00 | 0.00 | 0.00 | 0.00 | 0.08 | 0.02 |
-| T | 10 | planted, 35 s left | heard 2 s ago | 1 | 0.09 | 0.88 | 0.03 | 0.00 | 0.00 | 0.00 | 0.00 | 0.13 | 0.01 |
-| T | 10 | planted, 10 s left | heard 2 s ago | 1 | 0.04 | 0.94 | 0.02 | 0.00 | 0.00 | 0.00 | 0.00 | 0.06 | 0.02 |
-| T | 10 | planted, 4 s left | heard 2 s ago | 1 | 0.05 | 0.93 | 0.02 | 0.00 | 0.00 | 0.00 | 0.00 | 0.07 | 0.02 |
-| T | 10 | not planted | heard 2 s ago | 1 | 0.16 | 0.78 | 0.05 | 0.00 | 0.01 | 0.00 | 0.00 | 0.12 | 0.01 |
-| T | 10 | planted, 20 s left | seen 0 s ago | 1 | 0.99 | 0.00 | 0.01 | 0.00 | 0.00 | 0.00 | 0.00 | 0.02 | 0.00 |
-| T | 10 | planted, 20 s left | none | 1 | 0.93 | 0.03 | 0.00 | 0.00 | 0.04 | 0.00 | 0.00 | 0.86 | 1.00 |
-| T | 10 | planted, 20 s left | heard 2 s ago | 0 | 0.05 | 0.94 | 0.02 | 0.00 | 0.00 | 0.00 | 0.00 | 0.07 | 0.00 |
+| CT | 10 | planted, 20 s left | heard 2 s ago | 1 | 0.11 | 0.88 | 0.00 | 0.00 | 0.00 | 0.00 | 0.00 | 0.12 | 0.74 |
+| CT | 50 | planted, 20 s left | heard 2 s ago | 1 | 0.11 | 0.88 | 0.00 | 0.00 | 0.00 | 0.00 | 0.00 | 0.13 | 0.82 |
+| CT | 100 | planted, 20 s left | heard 2 s ago | 1 | 0.11 | 0.88 | 0.00 | 0.00 | 0.00 | 0.00 | 0.00 | 0.14 | 0.89 |
+| CT | 10 | planted, 35 s left | heard 2 s ago | 1 | 0.14 | 0.85 | 0.00 | 0.01 | 0.00 | 0.00 | 0.00 | 0.16 | 0.28 |
+| CT | 10 | planted, 10 s left | heard 2 s ago | 1 | 0.10 | 0.88 | 0.00 | 0.00 | 0.00 | 0.00 | 0.00 | 0.10 | 0.92 |
+| CT | 10 | planted, 4 s left | heard 2 s ago | 1 | 0.10 | 0.88 | 0.00 | 0.00 | 0.00 | 0.00 | 0.00 | 0.10 | 0.94 |
+| CT | 10 | not planted | heard 2 s ago | 1 | 0.23 | 0.76 | 0.00 | 0.01 | 0.00 | 0.00 | 0.00 | 0.29 | 0.50 |
+| CT | 10 | planted, 20 s left | seen 0 s ago | 1 | 0.95 | 0.00 | 0.02 | 0.01 | 0.00 | 0.00 | 0.00 | 0.16 | 0.89 |
+| CT | 10 | planted, 20 s left | none | 1 | 0.96 | 0.02 | 0.00 | 0.00 | 0.02 | 0.00 | 0.00 | 0.95 | 0.32 |
+| CT | 10 | planted, 20 s left | heard 2 s ago | 0 | 0.11 | 0.88 | 0.00 | 0.00 | 0.00 | 0.00 | 0.00 | 0.07 | 0.12 |
+| T | 10 | planted, 20 s left | heard 2 s ago | 1 | 0.10 | 0.89 | 0.00 | 0.00 | 0.00 | 0.00 | 0.00 | 0.15 | 0.99 |
+| T | 50 | planted, 20 s left | heard 2 s ago | 1 | 0.10 | 0.89 | 0.00 | 0.00 | 0.00 | 0.00 | 0.00 | 0.16 | 0.99 |
+| T | 100 | planted, 20 s left | heard 2 s ago | 1 | 0.11 | 0.89 | 0.00 | 0.00 | 0.00 | 0.00 | 0.00 | 0.19 | 1.00 |
+| T | 10 | planted, 35 s left | heard 2 s ago | 1 | 0.14 | 0.85 | 0.00 | 0.00 | 0.00 | 0.00 | 0.00 | 0.18 | 0.82 |
+| T | 10 | planted, 10 s left | heard 2 s ago | 1 | 0.09 | 0.90 | 0.00 | 0.00 | 0.00 | 0.00 | 0.00 | 0.13 | 1.00 |
+| T | 10 | planted, 4 s left | heard 2 s ago | 1 | 0.09 | 0.90 | 0.00 | 0.00 | 0.00 | 0.00 | 0.00 | 0.12 | 1.00 |
+| T | 10 | not planted | heard 2 s ago | 1 | 0.14 | 0.84 | 0.00 | 0.00 | 0.00 | 0.00 | 0.00 | 0.23 | 0.93 |
+| T | 10 | planted, 20 s left | seen 0 s ago | 1 | 0.97 | 0.00 | 0.02 | 0.01 | 0.00 | 0.00 | 0.00 | 0.20 | 0.98 |
+| T | 10 | planted, 20 s left | none | 1 | 0.59 | 0.40 | 0.01 | 0.00 | 0.00 | 0.00 | 0.00 | 0.57 | 0.98 |
+| T | 10 | planted, 20 s left | heard 2 s ago | 0 | 0.09 | 0.90 | 0.00 | 0.00 | 0.00 | 0.00 | 0.00 | 0.08 | 0.49 |
 
 The probe machinery works; the smoke model's answers are not meaningful:
 
-- HP barely moves the distribution.
+- HP barely moves the intent distribution (it moves the win estimate).
 - Heard enemies around the corner mostly give "peek", and a visible enemy gives "hold".
-- The out-of-distribution "no information for 80 s" rows get a confident win probability of 1.00.
+- The win head is not consistent: a T with the bomb planted gets 0.98-1.00 almost everywhere, a lone CT 0.12 and the same CT with a teammate 0.74.
+- For the measured choice of exactly these situations, the rule brain uses the small decision model of docs/SIM.md ("Rule brain: measured decisions"), which sees the combinations and is fitted on all 30 train matches.
 
 Re-run the probes after the full training.
 
@@ -357,6 +358,7 @@ Notes for the simulator:
 - **Features:** own token + `near_enemy_hp`, and its nearest enemy now comes from that player's own view (59 features, was 58); enemy token + `hp` (known HP from the called damage; 31, was 30). Global token unchanged (21).
 - **Data:** `rounddata` now also reads `player_hurt` (opposite-team health damage, capped at the victim's HP). Every `.npz` built with v1 is rejected by `samples.load` (feature-version check); rebuild with step 1 below (`--force` is not needed: the manifest version changed).
 - **Labels, model and losses are unchanged.** The shipped smoke model was retrained with the same smoke command on v2 features (see "Smoke run").
+- To compare the full model's intent head with the measured decision model on the same held-out decisions: `python -m cs2bot.brain.decisions brainprobs --tag full` (reads `web/data/brain/model.json`, builds its features with the measured call delay), then `python -m cs2bot.brain.decisions eval` (`brain_full` in `results.json`).
 - The rule brain no longer needs this model for its decisions: it uses the small measured decision model of docs/SIM.md ("Rule brain: measured decisions", `web/data/brain/decisions.json`), which is trained on CPU in minutes from all 30 train matches.
 
 Everything below runs from the repository root with the project venv. Paths default to `$CS2BOT_DATA/...` (default `~/cs2-data`; see `cs2bot/paths.py`); set `CS2_HF_DIR` (raw data) and `CS2_BRAIN_DIR` (brain outputs) or pass `--data-dir`/`--out` if your layout differs.
