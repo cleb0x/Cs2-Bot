@@ -1,0 +1,33 @@
+// HTML for the Thoughts card (intent bars, survive, sees/hears, team knowledge) and the team list.
+import { INTENTS, INTENT_LABEL, INTENT_COLOR, esc } from './util.js';
+
+export function intentBars(probs, pick) {
+  if (!probs) return '<div class="muted">No decision yet. Press play or step once.</div>';
+  return `<div class="ibars">${INTENTS.map((k) => {
+    const v = probs[k] ?? 0;
+    return `<div class="ib${k === pick ? ' pick' : ''}" title="${INTENT_LABEL[k]}: ${(v * 100).toFixed(1)}%">` +
+      `<span class="il">${INTENT_LABEL[k]}</span><span class="itrack"><i style="width:${(v * 100).toFixed(1)}%;background:${INTENT_COLOR[k]}"></i></span>` +
+      `<span class="iv mono">${v >= 0.995 ? '100' : (v * 100).toFixed(v < 0.1 ? 1 : 0)}%</span></div>`;
+  }).join('')}</div>`;
+}
+
+export function teamPlan(team, dbg) {
+  if (!dbg || !dbg.plan) return '';
+  const p = dbg.plan;
+  if (team === 'T') return `${esc(p.name)} (${p.site || '?'}), phase ${esc(p.phase)}`;
+  const r = p.retake;
+  return `phase ${esc(p.phase)}${p.rotated ? ', rotated' : ''}${r ? `, retake ${r.site}${r.save ? ' (save)' : ''}${r.odds != null ? ` odds ${(r.odds * 100).toFixed(0)}%` : ''}` : ''}`;
+}
+
+export function knowledgeRows(mem, t, placeOf, ownTeam) {
+  if (!mem) return '';
+  const rows = mem.enemies.map((e) => {
+    let what;
+    if (e.dead) what = '<span class="muted">dead</span>';
+    else if (e.seen_by.length) what = `<b class="ok">seen now</b> by ${e.seen_by.map((p) => 'P' + p).join(', ')}`;
+    else if (e.source === 'none') what = '<span class="muted">no information (assumed at spawn)</span>';
+    else what = `${e.source} ${(t - e.t).toFixed(1)} s ago, ${esc(placeOf(e.x, e.y, e.z))}`;
+    return `<div class="kn"><span class="${ownTeam === 'T' ? 'CT' : 'T'} nm">P${e.pid}</span><span>${what}</span></div>`;
+  });
+  return rows.join('') || '<div class="muted">-</div>';
+}
