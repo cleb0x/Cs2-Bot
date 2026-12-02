@@ -402,6 +402,27 @@ export class TPlanner {
 
   _reached(p, st) { return Math.hypot(p.x - st.spot.x, p.y - st.spot.y) < 90 && Math.abs(p.z - (st.spot.z ?? p.z)) < 70; }
 
+  // [plan-decisions] the plan facts of player p that the measured decision model reads (cs2bot/brain/planfacts.py, the
+  // same definitions on pro rounds): before the plant, the team's target site, whether it has left for the site
+  // (P.commitAt: the release of the commit clock), whether its first T is on the site (P.entered), the seconds to the
+  // planned entry (P.arrive), his path distance to the target site (area-graph field of ctplans.json `sites`) and
+  // whether he stands on it. Only his own team's plan and his own position. null after the plant; a team that saves has
+  // no target any more (as pro rounds without a commit: T_known 0, the distance to the nearer site)
+  facts(p) {
+    const w = this.w, P = this.b.plan;
+    if (!P || P.phase === 'planted' || !P.site) return null;
+    const FF = w.ctx.ctplans && w.ctx.ctplans.fields;
+    const fd = (s) => { const v = FF && p.ai != null && p.ai >= 0 ? FF[s][p.ai] : 3000; return Number.isFinite(v) ? v : 3000; };
+    if (P.save) return { T_known: 0, T_to_entry: Infinity, T_dist: Math.min(fd('A'), fd('B')) };
+    const d = fd(P.site);
+    const entered = P.entered != null;
+    return {
+      T_known: 1, T_left: P.commitAt != null ? 1 : 0, T_entered: entered ? 1 : 0,
+      T_to_entry: entered ? 0 : Math.max(0, P.arrive - w.t), T_since_entry: entered ? w.t - P.entered : 0,
+      T_dist: d, T_on_target: onSite(w, p) === P.site ? 1 : 0,
+    };
+  }
+
   // after a detour (fetching the dropped bomb): continue with the first step not yet over
   resync(p, m) {
     const R = m.route;

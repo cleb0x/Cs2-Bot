@@ -226,11 +226,13 @@ function utilityRecord(w) {
 function mapToObj(m) { const o = {}; for (const [k, g] of m) o[k] = [...g.entries()]; return o; }
 
 // Pro intent label rules (docs/BRAIN.md "Labels") on 8 Hz frames; every LABEL_SAMPLE-th frame is labelled.
-export function labelIntents(frames, events) {
+// opts.every: label every k-th frame instead; opts.out: an array that also receives { pid, t, label } per label.
+export function labelIntents(frames, events, opts = {}) {
   const counts = { hold: 0, peek: 0, push: 0, fall_back: 0, rotate: 0, plant: 0, defuse: 0 };
   const plants = events.filter((e) => e.type === 'plant'), defuses = events.filter((e) => e.type === 'defuse');
   const n = frames.length;
-  for (let i = 0; i + 1 < n; i += LABEL_SAMPLE) {
+  const every = opts.every || LABEL_SAMPLE;
+  for (let i = 0; i + 1 < n; i += every) {
     const f0 = frames[i];
     const j = Math.min(n - 1, i + H);
     for (const p of f0.pl) {
@@ -276,6 +278,7 @@ export function labelIntents(frames, events) {
       if (!label && net >= 320) label = 'rotate';
       if (!label) label = 'hold';
       counts[label]++;
+      if (opts.out) opts.out.push({ pid, t: t0, label });
     }
   }
   return counts;
