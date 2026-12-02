@@ -116,8 +116,9 @@ export class Body {
   onFlashIncoming(g, yawTo, own) {
     if (this.target != null) return;
     if (this.rng() >= (own ? FLASH_AVOID.team : FLASH_AVOID.enemy)) return;
-    const side = wrap(this.p.yaw - yawTo) >= 0 ? 1 : -1;
-    this.avoidFlash = { yaw: wrap(yawTo + side * 110), until: g.t_det + 0.2 };
+    const rel = wrap(this.p.yaw - yawTo);
+    // already facing at least 110 deg away: keep the view; else turn to 110 deg off on the nearer side
+    this.avoidFlash = { yaw: Math.abs(rel) >= 110 ? this.p.yaw : wrap(yawTo + (rel >= 0 ? 1 : -1) * 110), until: g.t_det + 0.2 };
     // an enemy who sees it coming also steps back, away from the flash point (out of its line of sight if he can)
     if (!own && !this.p.planting && !this.p.defusing && !this.cmd.urgent) this.dodge = { x: g.x, y: g.y, until: g.t_det };
   }

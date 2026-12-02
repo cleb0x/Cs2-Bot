@@ -152,8 +152,10 @@ export class Grenades {
       if (d > this.R.flash.R * 0.8) continue;
       const yawTo = Math.atan2(g.y - p.y, g.x - p.x) / D2R;
       const off = Math.abs(((yawTo - p.yaw + 540) % 360) - 180);
-      if (off > 80) continue;
       const own = p.team === g.team;
+      // the thrower's team knows where it pops (call) and keeps or turns its view away wherever it faces now;
+      // enemies react only to a flash in front of them
+      if (!own && off > 80) continue;
       // an enemy perceives it by seeing the grenade or by hearing the throw (within the step radius)
       if (!own && !w.los(p.x, p.y, ez, g.x, g.y, g.z) && !(Math.hypot(p.x - g.rx, p.y - g.ry, p.z - g.rz) <= this.R.hearFire)) continue;
       b.onFlashIncoming(g, yawTo, own);
