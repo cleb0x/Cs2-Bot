@@ -3,7 +3,7 @@
 //   const rf = recordingFrames(rec, los)          // 8 Hz frames of the real round (positions, places, LOS, plant / defuse)
 //   labelAt(frames, i, pid, plants, defuses)       // docs/BRAIN.md intent label of the 2 s window starting at frame i
 //   windowMetrics({ rec, rf, pvb, tEnd })          // per bot: bot vs the real pro he replaced ('ghost')
-//   otherProMetrics({ rec, rf, other, orf, t0, t0o, tEnd, side })   // baseline: a real pro of another round
+//   otherProMetrics({ rec, rf, other, orf, t0, t0o, tEnd, side, pairs })   // baseline: real pros of another round
 //
 // Frames: { t, bomb: [x, y] | null, pl: [{ pid, team, alive, x, y, z, yaw, los, planting, defusing, place }] } at 8 Hz.
 // The label rules are those of docs/BRAIN.md (and recorder.js labelIntents), applied per player and window:
@@ -17,6 +17,7 @@ export const FRAME_HZ = 8;
 export const H = 16;                   // label window: 16 frames = 2 s
 export const INTENTS = ['hold', 'peek', 'push', 'fall_back', 'rotate', 'plant', 'defuse'];
 export const HORIZONS = [2, 5, 10, 15];
+const DIST_AT = [0, ...HORIZONS];      // distances are also taken at the hand-over (+0 s: the start offset)
 const SMOKE_S = 22.06;
 
 const wrap180 = (a) => ((((a + 180) % 360) + 360) % 360) - 180;
@@ -155,7 +156,7 @@ export function windowMetrics({ rec, rf, pvb, tEnd }) {
   for (const p of bots) {
     const pid = p.pid;
     const b = { pid, dist: {}, place_same: 0, place_n: 0, yaw_diff: [], labels: [], alive_end: null, ghost_alive_end: null };
-    for (const h of HORIZONS) {
+    for (const h of DIST_AT) {
       const t = t0 + h;
       if (t > tEnd + 1e-6) continue;
       const i = frameAt(sf, t), gi = frameAt(rf, t);
@@ -187,26 +188,27 @@ export function windowMetrics({ rec, rf, pvb, tEnd }) {
   return out;
 }
 
-// Baseline 'random other pro': the real players of the same side in another round, from the same start moment, paired
-// with this round's players by nearest position at the start (greedy), compared with this round's real players.
-export function otherProMetrics({ rec, rf, other, orf, t0, t0o, tEnd, side, pids }) {
+// Baselines with real pros of another round, from the same start moment, compared with this round's real players.
+// Without `pairs` ('another pro'): the same side's players of the other round, paired with this round's players by nearest
+// position at the start (greedy, one to one). With `pairs` ([[pid, other pid], ...], 'nearest-spot pro'): those pairs.
+export function otherProMetrics({ rec, rf, other, orf, t0, t0o, tEnd, side, pids, pairs: given }) {
   const plantsA = rec.events.filter((e) => e.type === 'plant'), defA = rec.events.filter((e) => e.type === 'defuse');
   const plantsB = other.events.filter((e) => e.type === 'plant'), defB = other.events.filter((e) => e.type === 'defuse');
   const gi0 = frameAt(rf, t0), oi0 = frameAt(orf, t0o);
   if (gi0 < 0 || oi0 < 0) return null;
   const mine = rf[gi0].pl.filter((p) => p.team === side && p.alive && (!pids || pids.includes(p.pid)));
   const theirs = orf[oi0].pl.filter((p) => p.team === side && p.alive);
-  const pairs = [];
-  const used = new Set();
-  const cand = [];
-  for (const a of mine) for (const b of theirs) cand.push([Math.hypot(a.x - b.x, a.y - b.y), a.pid, b.pid]);
-  cand.sort((x, y) => x[0] - y[0]);
-  const usedA = new Set();
-  for (const [, a, b] of cand) { if (usedA.has(a) || used.has(b)) continue; usedA.add(a); used.add(b); pairs.push([a, b]); }
+  const pairs = given ? given.filter(([a, b]) => mine.some((p) => p.pid === a) && theirs.some((p) => p.pid === b)) : [];
+  if (!given) {
+    const used = new Set(), usedA = new Set(), cand = [];
+    for (const a of mine) for (const b of theirs) cand.push([Math.hypot(a.x - b.x, a.y - b.y), a.pid, b.pid]);
+    cand.sort((x, y) => x[0] - y[0]);
+    for (const [, a, b] of cand) { if (usedA.has(a) || used.has(b)) continue; usedA.add(a); used.add(b); pairs.push([a, b]); }
+  }
   const out = { bots: [] };
   for (const [pid, opid] of pairs) {
     const b = { pid, other: opid, dist: {}, place_same: 0, place_n: 0, yaw_diff: [], labels: [], alive_end: null, ghost_alive_end: null };
-    for (const h of HORIZONS) {
+    for (const h of DIST_AT) {
       if (t0 + h > tEnd + 1e-6) continue;
       const gi = frameAt(rf, t0 + h), oi = frameAt(orf, t0o + h);
       if (gi < 0 || oi < 0) continue;

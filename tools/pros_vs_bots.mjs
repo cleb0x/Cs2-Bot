@@ -6,11 +6,14 @@
 //   options: --data <dir> --workers 4 --modes rules,still --out web/data/pvb/summary.json --no-shipped --seed 1
 //
 // Per round and side: situation windows (round start, +20 s, +45 s, 2 s after the plant; until the first kill involving
-// the bot side or 30 s / 15 s) with the bots (rule brain), a 'stand still' baseline and the 'random other pro' baseline
-// (analytic: the same side's real players of another round from the same moment), then the full round from the start
-// with the drop-out rule. Also the shot-model validation: every real gun shot traced against the real opponents.
+// the bot side or 30 s / 15 s) with the bots (rule brain), a 'stand still' baseline and two real-pro baselines (analytic,
+// from recordings only): 'another pro' (the same side's real players of one random round of another match, from the same
+// moment, paired by nearest start position) and 'nearest-spot pro' (for each real player, the same-side real player of
+// any round of another match who stood nearest to him at the same moment). Then the full round from the start with the
+// drop-out rule. Also the shot-model validation: every real gun shot traced against the real opponents.
 
 import fs from 'node:fs/promises';
+import { writeFileSync } from 'node:fs';
 import path from 'node:path';
 import os from 'node:os';
 import { fileURLToPath } from 'node:url';
@@ -34,7 +37,7 @@ async function worker() {
   const { makeShotModel } = await import('../web/js/sim/shotmodel.js');
   const { recordingFrames, windowMetrics, otherProMetrics, roundMetrics } = await import('../web/js/sim/pvbmetrics.js');
   const { makeRng } = await import('../web/js/sim/rng.js');
-  const job = JSON.parse(process.env.PVB_JOB);
+  const job = JSON.parse(await fs.readFile(process.env.PVB_JOB_FILE, 'utf8'));
   const fetchFs = makeFileFetch((p) => fs.readFile(p));
   const ctx = await loadContext({ base: root + '/web/', fetch: fetchFs });
   const sm = makeShotModel(ctx.weapons, JSON.parse(await fs.readFile(path.join(root, 'web/data/pvb/shot_model.json'), 'utf8')));
@@ -46,10 +49,11 @@ async function worker() {
     const doc = JSON.parse(await fs.readFile(path.join(job.dir, e.file), 'utf8'));
     const rec = prepareRecording(doc, { extras: extras ? extras[e.id] : null, duration: e.duration, id: e.id });
     const v = { rec, rf: recordingFrames(rec, ctx.los) };
-    if (cache.size > 6) cache.delete(cache.keys().next().value);
+    if (cache.size > 24) cache.delete(cache.keys().next().value);
     cache.set(e.id, v);
     return v;
   };
+  const byId = new Map(job.all.map((o) => [o.id, o]));
   const hash = (s) => { let h = 2166136261; for (const c of s) { h ^= c.charCodeAt(0); h = Math.imul(h, 16777619) >>> 0; } return h; };
   const out = { windows: [], rounds: [], shots: {}, timing: { ms: 0, windows: 0, rounds: 0 } };
   const t00 = Date.now();
@@ -105,6 +109,25 @@ async function worker() {
           const m = otherProMetrics({ rec, rf, other: oth.rec, orf: oth.rf, t0: st.t, t0o, tEnd, side });
           if (m) { Object.assign(m, { id: e.id, other_id: oe.id, mode: 'other_pro', side, start: st.key, t0: st.t, tEnd, dur: tEnd - st.t }); out.windows.push(m); }
         }
+        // baseline: for each real player, the nearest same-side real player at the same moment in a round of another match
+        const near = (job.near[e.id] || {})[st.key] || [];
+        const groups = new Map();
+        for (const [pid, oid, opid] of near) {
+          if (rec.tracks.get(pid).team !== side) continue;
+          if (!groups.has(oid)) groups.set(oid, []);
+          groups.get(oid).push([pid, opid]);
+        }
+        const nb = [];
+        let nEnd = st.t;
+        for (const [oid, pairs] of groups) {
+          const oo = await load(byId.get(oid));
+          const t0n = startTime(oo.rec, st.key);
+          if (t0n == null) continue;
+          const tEnd = Math.min(rulesEnd ?? st.t + st.horizon, st.t + Math.min(st.horizon, oo.rec.roundEndT - t0n));
+          const m = otherProMetrics({ rec, rf, other: oo.rec, orf: oo.rf, t0: st.t, t0o: t0n, tEnd, side, pairs });
+          if (m) { for (const b of m.bots) b.other_id = oid; nb.push(...m.bots); nEnd = Math.max(nEnd, tEnd); }
+        }
+        if (nb.length) out.windows.push({ id: e.id, mode: 'nearest_pro', side, start: st.key, t0: st.t, tEnd: nEnd, dur: nEnd - st.t, bots: nb });
       }
     }
     process.stderr.write(`[w${job.wi}] ${e.id} done (${((Date.now() - t00) / 1000).toFixed(0)} s)\n`);
@@ -158,7 +181,7 @@ const INT = ['hold', 'peek', 'push', 'fall_back', 'rotate', 'plant', 'defuse'];
 function aggWindows(ws) {
   const bots = ws.flatMap((w) => w.bots);
   const dist = {};
-  for (const h of [2, 5, 10, 15]) {
+  for (const h of [0, 2, 5, 10, 15]) {
     const v = bots.map((b) => b.dist[h]).filter((x) => x != null);
     dist[h] = { p25: r3(q(v, 0.25)), p50: r3(q(v, 0.5)), p75: r3(q(v, 0.75)), mean: r3(v.reduce((s, x) => s + x, 0) / (v.length || 1)), n: v.length,
       under_300: r3(v.filter((x) => x < 300).length / (v.length || 1)) };
@@ -245,6 +268,7 @@ function summarize(parts) {
     win[m] = { all: aggWindows(ws), by_side: {}, by_start: {} };
     for (const s of ['T', 'CT']) win[m].by_side[s] = aggWindows(ws.filter((w) => w.side === s));
     for (const k of ['start', 't20', 't45', 'plant']) win[m].by_start[k] = aggWindows(ws.filter((w) => w.start === k));
+    win[m].by_start.mid = aggWindows(ws.filter((w) => w.start !== 'start'));   // the mid-round take-overs together
   }
   const rnd = {};
   for (const m of [...new Set(rounds.map((r) => r.mode))]) {
@@ -255,7 +279,40 @@ function summarize(parts) {
     timing: { worker_ms: parts.reduce((s, p) => s + p.timing.ms, 0), window_runs: parts.reduce((s, p) => s + p.timing.windows, 0), round_runs: parts.reduce((s, p) => s + p.timing.rounds, 0) } };
 }
 
+// For every round, start moment and real player alive then: the same-side real player of a round of another match who
+// stood nearest (3-D) at the same moment ('nearest-spot pro' baseline). { <round id>: { <start key>: [[pid, other round id,
+// other pid, distance]] } }
+async function nearestPros(dir, entries, pool, shipped) {
+  const { prepareRecording, windowStarts, sampleTrack } = await import('../web/js/sim/recorded.js');
+  const extras = shipped ? JSON.parse(await fs.readFile(path.join(root, 'web/data/pvb/extras.json'), 'utf8')).rounds : null;
+  const rows = [];
+  for (const e of pool) {
+    const doc = JSON.parse(await fs.readFile(path.join(dir, e.file), 'utf8'));
+    const rec = prepareRecording(doc, { extras: extras ? extras[e.id] : null, duration: e.duration, id: e.id });
+    for (const st of windowStarts(rec)) for (const [pid, tr] of rec.tracks) {
+      if (!(rec.deathT.get(pid) > st.t + 1e-6)) continue;
+      const s = sampleTrack(tr, st.t, rec.hz);
+      rows.push({ id: e.id, match_id: e.match_id, key: st.key, team: tr.team, pid, x: s.x, y: s.y, z: s.z });
+    }
+  }
+  const ids = new Set(entries.map((e) => e.id));
+  const out = {};
+  for (const a of rows) {
+    if (!ids.has(a.id)) continue;
+    let best = null, bd = Infinity;
+    for (const b of rows) {
+      if (b.key !== a.key || b.team !== a.team || b.match_id === a.match_id) continue;
+      const d = Math.hypot(a.x - b.x, a.y - b.y, a.z - b.z);
+      if (d < bd) { bd = d; best = b; }
+    }
+    if (!best) continue;
+    ((out[a.id] ||= {})[a.key] ||= []).push([a.pid, best.id, best.pid, Math.round(bd)]);
+  }
+  return out;
+}
+
 async function runSet(name, dir, entries, all, shipped) {
+  const near = await nearestPros(dir, entries, all, shipped);
   const chunks = Array.from({ length: WORKERS }, () => []);
   // balance by duration (longest first, round-robin by load)
   const load = new Array(WORKERS).fill(0);
@@ -266,8 +323,10 @@ async function runSet(name, dir, entries, all, shipped) {
     if (!ch.length) return res();
     const outFile = path.join(tmp, `part${wi}.json`);
     files.push(outFile);
-    const job = { wi, dir, entries: ch, all, shipped, modes: MODES, seed: SEED, outFile };
-    const cp = fork(fileURLToPath(import.meta.url), ['--worker'], { env: { ...process.env, PVB_JOB: JSON.stringify(job) }, stdio: ['ignore', 'inherit', 'inherit', 'ipc'] });
+    const job = { wi, dir, entries: ch, all, shipped, modes: MODES, seed: SEED, outFile, near: Object.fromEntries(ch.map((e) => [e.id, near[e.id] || {}])) };
+    const jobFile = path.join(tmp, `job${wi}.json`);
+    writeFileSync(jobFile, JSON.stringify(job));
+    const cp = fork(fileURLToPath(import.meta.url), ['--worker'], { env: { ...process.env, PVB_JOB_FILE: jobFile }, stdio: ['ignore', 'inherit', 'inherit', 'ipc'] });
     cp.on('exit', (code) => (code === 0 ? res() : rej(new Error(`worker ${wi} exited with ${code}`))));
   })));
   const parts = [];
