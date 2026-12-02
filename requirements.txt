@@ -1,0 +1,12 @@
+numpy
+pandas
+pyarrow
+polars
+huggingface_hub
+awpy==3.3.1
+demoparser2==0.42.2
+matplotlib
+scipy
+pillow
+# CPU build: pip install torch --index-url https://download.pytorch.org/whl/cpu
+torch
