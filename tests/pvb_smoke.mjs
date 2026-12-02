@@ -76,7 +76,9 @@ try {
   const sel = await page.evaluate(() => window.cs2Pvb.S.selected);
   check('clicking a bot row selects it', sel != null, `P${sel}`);
   if (shotsDir) {
+    await page.waitForFunction(() => window.cs2Pvb.S.pvb.world.t > 13 || window.cs2Pvb.S.over, null, { timeout: 60000 });
     await page.evaluate(() => window.cs2Pvb.setPlaying(false));
+    await sleep(300);
     await page.screenshot({ path: resolve(shotsDir, 'pvb_tab.png'), fullPage: false });
     await page.evaluate(() => window.cs2Pvb.setPlaying(true));
   }

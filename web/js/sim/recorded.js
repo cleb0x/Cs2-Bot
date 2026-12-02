@@ -317,7 +317,6 @@ export class PvbRound {
         if (id === NADE_ID.smoke) util.smoke++; else if (id === NADE_ID.flash) util.flash++;
         else if (id === NADE_ID.he) util.he++; else if (id === NADE_ID.molotov || id === NADE_ID.incendiary) util.molotov++;
       }
-      // the inventory lists a second flash only once in some exports: keep at least what the player threw later
       helmet = kit.helmet;
     } else {
       const d = DEFAULT_KIT[p.team];

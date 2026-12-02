@@ -38,7 +38,7 @@ function template() {
         <div class="hud r"><span class="pv-clock mono">0:00.0</span><span class="pv-bomb mono" hidden></span></div>
         <div class="sb-banner pv-banner" hidden><div class="bn-main"><b class="bn-win"></b><span class="bn-why muted"></span></div>
           <div class="bn-btns"><button class="btn pv-again" type="button">Play again</button></div></div>
-        <div class="empty pv-loading"><b>Loading...</b><span class="muted pv-load-sub">simulator, pro round</span></div>
+        <div class="empty pv-loading"><b>Loading...</b><span class="muted">simulator, pro round</span></div>
       </div>
       <div class="controls">
         <button class="btn play" title="Play / pause (space)" aria-label="Play or pause" type="button">&#9654;</button>
@@ -112,7 +112,8 @@ export function init(app, root) {
     const gen = ++S.gen;
     setPlaying(false);
     el.banner.hidden = true; S.over = false; S.selected = null;
-    el.loading.hidden = false; $('.pv-load-sub').textContent = 'replaying the real round up to the start moment';
+    el.loading.hidden = false;
+    el.loading.innerHTML = '<b>Loading...</b><span class="muted">replaying the real round up to the start moment</span>';
     try {
       const { rec, rf } = await loadRound(el.round.value);
       if (gen !== S.gen) return;
