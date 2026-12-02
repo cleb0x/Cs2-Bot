@@ -193,6 +193,204 @@
     }
    }
   },
+  "class_mix_by_round_of_half": {
+   "T": [
+    {
+     "round": 1,
+     "n": 70,
+     "pistol": 1.0,
+     "eco": 0.0,
+     "force": 0.0,
+     "full": 0.0
+    },
+    {
+     "round": 2,
+     "n": 80,
+     "pistol": 0.0,
+     "eco": 0.287,
+     "force": 0.175,
+     "full": 0.537
+    },
+    {
+     "round": 3,
+     "n": 78,
+     "pistol": 0.0,
+     "eco": 0.064,
+     "force": 0.179,
+     "full": 0.756
+    },
+    {
+     "round": 4,
+     "n": 78,
+     "pistol": 0.0,
+     "eco": 0.179,
+     "force": 0.115,
+     "full": 0.705
+    },
+    {
+     "round": 5,
+     "n": 77,
+     "pistol": 0.0,
+     "eco": 0.091,
+     "force": 0.039,
+     "full": 0.87
+    },
+    {
+     "round": 6,
+     "n": 72,
+     "pistol": 0.0,
+     "eco": 0.083,
+     "force": 0.111,
+     "full": 0.806
+    },
+    {
+     "round": 7,
+     "n": 68,
+     "pistol": 0.0,
+     "eco": 0.118,
+     "force": 0.029,
+     "full": 0.853
+    },
+    {
+     "round": 8,
+     "n": 64,
+     "pistol": 0.0,
+     "eco": 0.109,
+     "force": 0.062,
+     "full": 0.828
+    },
+    {
+     "round": 9,
+     "n": 59,
+     "pistol": 0.0,
+     "eco": 0.085,
+     "force": 0.119,
+     "full": 0.797
+    },
+    {
+     "round": 10,
+     "n": 53,
+     "pistol": 0.0,
+     "eco": 0.075,
+     "force": 0.038,
+     "full": 0.887
+    },
+    {
+     "round": 11,
+     "n": 47,
+     "pistol": 0.0,
+     "eco": 0.064,
+     "force": 0.085,
+     "full": 0.851
+    },
+    {
+     "round": 12,
+     "n": 43,
+     "pistol": 0.0,
+     "eco": 0.0,
+     "force": 0.023,
+     "full": 0.977
+    }
+   ],
+   "CT": [
+    {
+     "round": 1,
+     "n": 70,
+     "pistol": 1.0,
+     "eco": 0.0,
+     "force": 0.0,
+     "full": 0.0
+    },
+    {
+     "round": 2,
+     "n": 80,
+     "pistol": 0.0,
+     "eco": 0.263,
+     "force": 0.225,
+     "full": 0.512
+    },
+    {
+     "round": 3,
+     "n": 78,
+     "pistol": 0.0,
+     "eco": 0.115,
+     "force": 0.141,
+     "full": 0.744
+    },
+    {
+     "round": 4,
+     "n": 78,
+     "pistol": 0.0,
+     "eco": 0.115,
+     "force": 0.077,
+     "full": 0.808
+    },
+    {
+     "round": 5,
+     "n": 77,
+     "pistol": 0.0,
+     "eco": 0.104,
+     "force": 0.078,
+     "full": 0.818
+    },
+    {
+     "round": 6,
+     "n": 72,
+     "pistol": 0.0,
+     "eco": 0.056,
+     "force": 0.042,
+     "full": 0.903
+    },
+    {
+     "round": 7,
+     "n": 68,
+     "pistol": 0.0,
+     "eco": 0.103,
+     "force": 0.074,
+     "full": 0.824
+    },
+    {
+     "round": 8,
+     "n": 64,
+     "pistol": 0.0,
+     "eco": 0.062,
+     "force": 0.062,
+     "full": 0.875
+    },
+    {
+     "round": 9,
+     "n": 59,
+     "pistol": 0.0,
+     "eco": 0.051,
+     "force": 0.153,
+     "full": 0.797
+    },
+    {
+     "round": 10,
+     "n": 53,
+     "pistol": 0.0,
+     "eco": 0.019,
+     "force": 0.094,
+     "full": 0.887
+    },
+    {
+     "round": 11,
+     "n": 47,
+     "pistol": 0.0,
+     "eco": 0.085,
+     "force": 0.021,
+     "full": 0.894
+    },
+    {
+     "round": 12,
+     "n": 43,
+     "pistol": 0.0,
+     "eco": 0.0,
+     "force": 0.023,
+     "full": 0.977
+    }
+   ]
+  },
   "matchup": {
    "eco_vs_full": {
     "win": 0.125,
@@ -314,6 +512,7 @@
   "class_borders": [
    7250,
    14450
-  ]
+  ],
+  "pickups_per_round": 1.045
  }
 }

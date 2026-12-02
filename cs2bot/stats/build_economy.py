@@ -4,7 +4,8 @@
 
 Matches: the 40 annotated 1k-release matches (cs2bot.data.load.list_matches(), never the 'extra' ones). Per-match
 samples (money, inventory, armor, kit at the buy start and at freeze end; kills, plants, defuses; save decision
-points) are cached in /home/user/cs2-data/processed/stats/economy/<match>.json (cs2bot/stats/econ_extract.py).
+points) are cached in $CS2_PROCESSED/stats/economy/<match>.json (cs2bot/stats/econ_extract.py), the pickup
+opportunities in $CS2_PROCESSED/stats/economy_pickups/<match>.json (cs2bot/stats/econ_pickups.py).
 Models are fitted on the 30 train matches and evaluated on the 5 val and 5 test matches. Method and schema:
 docs/SIM.md "Economy" and docs/CONTRACTS.md "Economy".
 
@@ -19,17 +20,16 @@ What is measured:
   money inside the same (side, team class, kept primary, AWPer) situation; the bandwidth is the one with the best
   val log-likelihood;
 - drops: who receives a primary from a teammate (logistic regression), who gives it, and which weapon;
-- saves: a discrete-time hazard (logistic regression) of starting to save at a kill or the plant.
+- saves: a discrete-time hazard (logistic regression) of starting to save at a kill or the plant;
+- pickups: whether a player who comes within reach of a primary on the ground picks it up (logistic regression).
 """
 from __future__ import annotations
 
 import argparse
 import json
 import math
-import os
 import re
 import time
-from pathlib import Path
 from collections import Counter, defaultdict
 
 import numpy as np
@@ -37,8 +37,11 @@ from scipy.optimize import minimize
 from scipy.signal import argrelextrema
 from scipy.stats import gaussian_kde
 
+from cs2bot import paths as PATHS
+
 from . import common as C
 from . import econ_extract as E
+from . import econ_pickups as EP
 
 OUT = C.OUT_DIR / "economy.json"
 SIDES = ("T", "CT")
@@ -135,7 +138,7 @@ def side_of_half(n):
     return 0 if n < 12 else 1 if n < 24 else 2 + (n - 24) // 3
 
 
-GT_DIR = Path(os.environ.get("CS2_GT_DIR", "/home/user/cs2-data/gt"))   # SteamDatabase GameTracking-CS2 files
+GT_DIR = PATHS.GT_DIR   # SteamDatabase GameTracking-CS2 files ($CS2BOT_DATA/gt, cs2bot/paths.py)
 
 
 def buy_sides():
@@ -176,6 +179,24 @@ def load_samples(no_cache=False):
         if d is None:
             d = E.extract(m.match_id, m.split, prim)
             cf.write_text(E.to_json(d))
+        out.append(d)
+    return out
+
+
+def load_pickups(no_cache=False):
+    cache = C.PROC / "economy_pickups"
+    cache.mkdir(parents=True, exist_ok=True)
+    out = []
+    for _, m in C.matches().iterrows():
+        cf = cache / f"{m.match_id}.json"
+        d = None
+        if cf.exists() and not no_cache:
+            d = json.loads(cf.read_text())
+            if d.get("version") != EP.VERSION:
+                d = None
+        if d is None:
+            d = EP.extract(m.match_id, m.split, W)
+            cf.write_text(EP.to_json(d))
         out.append(d)
     return out
 
@@ -432,6 +453,9 @@ def pro_reference(no_cache=False):
     teamrows, prows, classes = tables(data)
     ref = pro_reference_from(teamrows, prows, data)
     ref["class_borders"] = classes["borders"]
+    pdata = load_pickups(no_cache)
+    nr = sum(d["rounds"] for d in pdata)
+    ref["pickups_per_round"] = r3(sum(d["pickups"] for d in pdata) / max(1, nr))
     return ref
 
 
@@ -452,13 +476,16 @@ def main():
     baskets = fit_baskets(prows)
     drops = fit_drops(prows, teamrows)
     saves = fit_saves(data, teamrows)
+    pdata = load_pickups(args.no_cache)
+    pickups = fit_pickups(pdata)
     ref = pro_reference_from(teamrows, prows, data)
+    ref["pickups_per_round"] = pickups["pickups_per_round"]
 
     out = {
         "version": 1, "kind": "cs2bot-economy",
         "source": "cs2bot/stats/build_economy.py (40 annotated 1k matches; models fitted on train, evaluated on val/test)",
         "rules": rules, "classes": classes, "team_buy": team_model, "baskets": baskets, "drops": drops, "saves": saves,
-        "reference": ref,
+        "pickups": pickups, "reference": ref,
         "meta": {"matches": {s: sum(1 for d in data if d["split"] == s) for s in ("train", "val", "test")},
                  "team_rounds": {s: sum(1 for t in teamrows if t["split"] == s) for s in ("train", "val", "test")},
                  "player_buys": {s: sum(1 for p in prows if p["split"] == s) for s in ("train", "val", "test")}},
@@ -470,6 +497,7 @@ def main():
     summary["baskets_eval"] = baskets["eval"]
     summary["drops_eval"] = {k: drops[k] for k in ("eval", "rate", "donor")}
     summary["saves_eval"] = saves["eval"]
+    summary["pickups"] = {k: pickups[k] for k in ("eval", "train_share_by_category", "pickups_per_round", "opportunities_per_round")}
     print(json.dumps(summary, indent=1)[:6000])
 
 
@@ -851,6 +879,56 @@ def fit_saves(data, teamrows):
                     "team's money / $5000, the loss bonus level his team gets if it loses, own team's buy class this round (eco, force)."}
 
 
+# ---------------------------------------------------------------- pickups
+PICK_FEATURES = ["own_1", "own_2", "own_3", "ground_2", "ground_3", "dprice", "side_T", "own_side_gun", "own_alive",
+                 "enemy_alive", "t", "planted"]
+
+
+def pick_features(o, sides):
+    own, g = held_cat(o["own"]), held_cat(o["gid"])
+    return [float(own == 1), float(own == 2), float(own == 3), float(g == 2), float(g == 3),
+            (price(o["gid"]) - price(o["own"] or 0)) / 1000.0, float(o["side"] == "T"),
+            float(o["side"] in sides.get(str(o["gid"]), [o["side"]])), float(o["own_alive"]), float(o["enemy_alive"]),
+            float(o["t"]) / 115.0, float(bool(o["planted"]))]
+
+
+def fit_pickups(pdata):
+    sides = buy_sides()
+    rows = [(d["split"], pick_features(o, sides), int(o["y"]), o) for d in pdata for o in d["opps"]]
+    X = {s: np.array([r[1] for r in rows if r[0] == s]) for s in ("train", "val", "test")}
+    y = {s: np.array([r[2] for r in rows if r[0] == s]) for s in ("train", "val", "test")}
+    mu, sd, (Xtr, Xva, Xte) = standardize(X["train"], X["val"], X["test"])
+    lam, Wm = fit_with_val(Xtr, y["train"], Xva, y["val"], 2)
+    base = y["train"].mean()
+    ev = {}
+    for s, Xs in (("val", Xva), ("test", Xte)):
+        P = mlr_proba(Wm, Xs)
+        ev[s] = {"n": int(len(Xs)), "pickups": int(y[s].sum()), "predicted": r3(P[:, 1].sum()), "logloss": r3(logloss(P, y[s])),
+                 "logloss_base_rate": r3(logloss(np.tile([1 - base, base], (len(Xs), 1)), y[s])), "auc": r3(auc(P[:, 1], y[s]))}
+    wlog = Wm[1] - Wm[0]
+    # the measured share by (own category, ground category), train: shows what the model learned
+    tab = defaultdict(lambda: [0, 0])
+    for r in rows:
+        if r[0] != "train":
+            continue
+        k = f"own{held_cat(r[3]['own'])}_ground{held_cat(r[3]['gid'])}"
+        tab[k][0] += r[2]
+        tab[k][1] += 1
+    nr = sum(d["rounds"] for d in pdata)
+    return {"features": PICK_FEATURES, "mean": [r3(v) for v in mu], "std": [r3(v) for v in sd],
+            "logit_weights": [round(float(v), 4) for v in wlog[:-1]], "logit_bias": round(float(wlog[-1]), 4), "l2": lam,
+            "radius_u": EP.RADIUS_U, "dz_u": EP.DZ_U, "sample_hz": EP.TPS // EP.STEP, "window_s": EP.WINDOW_S, "n_train": int(len(Xtr)),
+            "train_share_by_category": {k: {"n": v[1], "picked": v[0], "share": r3(v[0] / max(1, v[1]))} for k, v in sorted(tab.items())},
+            "pickups_per_round": r3(sum(d["pickups"] for d in pdata) / max(1, nr)),
+            "opportunities_per_round": r3(sum(len(d["opps"]) for d in pdata) / max(1, nr)), "rounds": nr, "eval": ev,
+            "note": "an opportunity = a living player enters the 2-D radius radius_u (|dz| < dz_u) of a primary on the ground "
+                    "(a dead player's best gun at his death position, or a primary a living player lost), sampled at sample_hz; "
+                    "outcome = he picks that gun up within window_s (cs2bot/stats/econ_pickups.py). P = sigmoid(logit_weights . z + "
+                    "logit_bias), z standardised with mean/std; categories 0 none, 1 SMG/shotgun/MG/SSG 08, 2 rifle, 3 AWP/auto "
+                    "(own_0 and ground_1 are the base); dprice = ground price - own primary price ($1000); own_side_gun = his side "
+                    "can buy that gun; t = round time / 115 s; all rounds of the 40 matches, fitted on train."}
+
+
 # ---------------------------------------------------------------- pro reference (scorecard, figures)
 ROUND_BUCKETS = [("pistol", lambda n: n in (0, 12)), ("second", lambda n: n in (1, 13)), ("third", lambda n: n in (2, 14)),
                  ("later", lambda n: 3 <= n <= 11 or 15 <= n <= 23), ("overtime", lambda n: n >= 24)]
@@ -873,7 +951,15 @@ def pro_reference_from(teamrows, prows, data):
             ts = [t for t in T if t["side"] == side and f(t["n"])]
             c = Counter(t["cls"] for t in ts)
             mix[side][b] = {"n": len(ts), **{k: r3(c[k] / max(1, len(ts))) for k in ["pistol"] + CLASSES}}
-    # win rate by matchup (own class vs enemy class), both sides pooled and T only
+    # the same by round of the half (1-12, regulation only): the figure docs/img/sim_economy.png
+    by_round = {}
+    for side in SIDES:
+        by_round[side] = []
+        for k in range(12):
+            ts = [t for t in T if t["side"] == side and t["n"] < 24 and t["n"] % 12 == k]
+            c = Counter(t["cls"] for t in ts)
+            by_round[side].append({"round": k + 1, "n": len(ts), **{q: r3(c[q] / max(1, len(ts))) for q in ["pistol"] + CLASSES}})
+    # win rate by matchup (own class vs enemy class), both sides pooled
     mu = defaultdict(lambda: [0, 0])
     for t in T:
         if t["ecls"] is None or t["pistol"]:
@@ -937,7 +1023,7 @@ def pro_reference_from(teamrows, prows, data):
     val = {c: C.quantiles([t["value"] for t in T if t["cls"] == c], nd=0) for c in ["pistol"] + CLASSES}
     return {
         "rounds": len(T) // 2, "team_rounds": len(T),
-        "class_mix": mix, "matchup": matchup,
+        "class_mix": mix, "class_mix_by_round_of_half": by_round, "matchup": matchup,
         "pistol_conversion": {"share": r3(conv[0] / max(1, conv[1])), "n": conv[1]},
         "pistol_t_win": {"share": r3(pist_t[0] / max(1, pist_t[1])), "n": pist_t[1]},
         "eco_vs_full_win": eco_win, "force_vs_full_win": force_win,

@@ -12,6 +12,7 @@
 // what pros chose in the same situation; nothing here is a hand-set weight or threshold.
 
 import { makeRng } from './rng.js';
+import { DEPLOY_S } from './world.js';
 
 export const RULES = {
   startMoney: 800,                 // mp_startmoney
@@ -39,7 +40,10 @@ export const CLASSES = ['pistol', 'eco', 'force', 'full'];
 const PRIMARY = new Set(['rifle', 'smg', 'sniper', 'shotgun', 'mg']);
 const NADE_KINDS = ['smoke', 'flash', 'he', 'molotov', 'decoy'];
 const NADE_ID = { T: { smoke: 45, flash: 43, he: 44, molotov: 46, decoy: 47 }, CT: { smoke: 45, flash: 43, he: 44, molotov: 48, decoy: 47 } };
-export const PICKUP_RADIUS = 64;   // u (2-D), |dz| < 64: walking over a weapon; proxy (no game-file value), docs/SIM.md
+// pickup opportunity: entering this 2-D radius (|dz| < PICKUP_DZ) of a gun on the ground, checked at 8 Hz. The radius is a
+// proxy (no game-file value; dropped guns fly ~95 u from where the player died in the pro data), the same one the pro
+// pickup measurement uses (economy.json pickups.radius_u, cs2bot/stats/econ_pickups.py), so the measured P(pickup) holds.
+export const PICKUP_RADIUS = 128, PICKUP_DZ = 64;
 
 const sigmoid = (x) => 1 / (1 + Math.exp(-x));
 
@@ -345,7 +349,7 @@ export function attachRoundEconomy(w, ctx, info = null) {
   const money = new Map();
   for (const p of w.players) money.set(p.pid, info && info.money && info.money[p.pid] != null ? info.money[p.pid] : defaults.money);
   const ctl = {
-    saves: [], pickups: [], ground: [], decisions: 0, pending: false,
+    saves: [], pickups: [], ground: [], decisions: 0, pick_decisions: 0, pending: false,
     saving: (pid) => !!(w.byPid.get(pid) || {}).econSave,
     money: (pid) => money.get(pid),
   };
@@ -398,38 +402,61 @@ export function attachRoundEconomy(w, ctx, info = null) {
       }
     }
   }
-  // pickups: a living player who is not in a fight takes a better primary lying within PICKUP_RADIUS (his own is left there)
+  // pickups (economy.json pickups): a living player who enters the reach of a primary on the ground picks it up with the
+  // measured P(pickup | what he holds, the gun, side, players alive, round time, bomb as his team knows it); one draw per
+  // entry, at 8 Hz like the measurement. A swap leaves his own primary where he stands.
+  const PK = E.model && E.model.pickups;
+  const R2 = ((PK && PK.radius_u) || PICKUP_RADIUS) ** 2, DZ = (PK && PK.dz_u) || PICKUP_DZ;
+  const inside = new Set();
+  let gseq = 0;
+  for (const g of ctl.ground) g.k = gseq++;
+  const pickProb = (p, g) => {
+    const team = p.team, own = E.isPrimary(p.primary_id) ? p.primary_id : 0;
+    const oc = E.heldCat(own), gc = E.heldCat(g.id);
+    const f = { own_1: +(oc === 1), own_2: +(oc === 2), own_3: +(oc === 3), ground_2: +(gc === 2), ground_3: +(gc === 3),
+      dprice: (E.price(g.id) - E.price(own)) / 1000, side_T: team === 'T' ? 1 : 0, own_side_gun: E.canBuy(team, g.id) ? 1 : 0,
+      own_alive: w.players.filter((q) => q.team === team && q.alive).length, enemy_alive: w.memory[team].enemiesAlive,
+      t: w.t / 115, planted: w.bombView(team).state === 'planted' ? 1 : 0 };
+    const z = PK.features.map((k, i) => ((f[k] ?? 0) - PK.mean[i]) / (PK.std[i] || 1));
+    return sigmoid(PK.logit_weights.reduce((a, wi, i) => a + wi * z[i], 0) + PK.logit_bias);
+  };
   function pickups() {
-    if (!ctl.ground.length) return;
+    const now = new Set();
     for (const p of w.players) {
-      if (!p.alive) continue;
-      const body = w.bodies.get(p.pid);
-      if (body && body.target != null) continue;
-      const cur = E.isPrimary(p.primary_id) ? E.price(p.primary_id) : 0;
+      if (!p.alive || p.driver) continue;          // a recorded pro (Pros vs bots) keeps his recorded weapon
       for (let i = 0; i < ctl.ground.length; i++) {
         const g = ctl.ground[i];
-        if (!E.isPrimary(g.id) || E.price(g.id) <= cur || g.t === w.t) continue;
-        if ((g.x - p.x) ** 2 + (g.y - p.y) ** 2 > PICKUP_RADIUS ** 2 || Math.abs(g.z - p.z) > 64) continue;
+        if (g.k == null) g.k = gseq++;
+        if (!E.isPrimary(g.id) || g.t >= w.t) continue;
+        if ((g.x - p.x) ** 2 + (g.y - p.y) ** 2 > R2 || Math.abs(g.z - p.z) >= DZ) continue;
+        const key = p.pid * 1e6 + g.k;
+        now.add(key);
+        if (inside.has(key) || !PK) continue;
+        const pr = pickProb(p, g);
+        ctl.pick_decisions++;
+        if (!(rng() < pr)) continue;
         ctl.ground.splice(i, 1);
         const old = E.isPrimary(p.primary_id) ? p.primary_id : null;
         if (old) {
           const a = p.ammo[old] || {};
-          ctl.ground.push({ id: old, x: p.x, y: p.y, z: p.z, clip: a.clip ?? 0, reserve: a.reserve ?? 0, t: w.t, from: p.pid });
+          ctl.ground.push({ id: old, x: p.x, y: p.y, z: p.z, clip: a.clip ?? 0, reserve: a.reserve ?? 0, t: w.t, from: p.pid, k: gseq++ });
           delete p.ammo[old];
         } else if (p.secondary_id == null && E.cat(p.primary_id) === 'pistol') p.secondary_id = p.primary_id;
-        const holding = p.weapon_id === old;
+        const holding = p.weapon_id === old || (!old && p.weapon_id === p.primary_id);
         p.primary_id = g.id;
         p.ammo[g.id] = { clip: g.clip, reserve: g.reserve };
-        if (holding) { p.weapon_id = g.id; p.reloading = false; p.next_fire = Math.max(p.next_fire, w.t + 0.5); p.scoped = false; }
-        ctl.pickups.push({ pid: p.pid, id: g.id, from: g.from, t: Math.round(w.t * 100) / 100 });
+        if (holding) { p.weapon_id = g.id; p.reloading = false; p.next_fire = Math.max(p.next_fire, w.t + DEPLOY_S); p.scoped = false; }
+        ctl.pickups.push({ pid: p.pid, id: g.id, from: g.from, own: old, t: Math.round(w.t * 100) / 100, p: Math.round(pr * 1000) / 1000 });
         break;
       }
     }
+    inside.clear();
+    for (const k of now) inside.add(k);
   }
   w.hooks.push(() => {
     if (w.over) return;
     if (ctl.pending) { ctl.pending = false; decideSaves(); }
-    if ((w.tick & 3) === 0) pickups();
+    if ((w.tick & 7) === 0) pickups();     // 8 Hz, as measured
   });
   return ctl;
 }
