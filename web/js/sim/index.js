@@ -76,7 +76,7 @@ export async function loadContext(opts = {}) {
   let utility = opts.utility ?? null;
   if (!utility) { try { const r = await f(base + FILES.utility); if (r.ok) utility = await r.json(); } catch { utility = null; } }
   // [economy hook] optional: measured pro buys, drops and saves (cs2bot/stats/build_economy.py); without it the
-  // rule brain keeps its old save rules and matches buy full every round
+  // rule brain keeps its old save rules and a match buys nothing beyond the kept weapons
   let economy = opts.economy ?? null;
   if (!economy) { try { const r = await f(base + FILES.economy); if (r.ok) economy = await r.json(); } catch { economy = null; } }
   let los = opts.los;
