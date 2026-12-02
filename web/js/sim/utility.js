@@ -24,6 +24,7 @@ const KINDS = ['molotov', 'he', 'flash', 'smoke'];
 const FROM_R = 700, DIRECT_R = 1300;
 const REACT_P = 0.08;          // chance per 8 Hz check that a player in range throws at a known enemy (calibration)
 const REACT_TEAM_COOL = 4;     // s between two reactive throws of a team
+const REACT_SCALE = { T: { he: 0.15, molotov: 0.5 }, CT: { he: 0.5, molotov: 1 } };
 
 export class UtilityPlanner {
   constructor(brain) {
@@ -47,6 +48,7 @@ export class UtilityPlanner {
       const early = (L.phase['0_20'] || 0) + (L.phase['20_45'] || 0);
       if (early < 0.6 || !(L.t && L.t.p50 != null)) continue;
       if (this.team === 'T' && this._nearSite(L) && (L.phase['0_20'] || 0) < 0.5) continue;   // execute utility
+      if (this.team === 'CT' && L.kind === 'flash') continue;   // CT flashes go with the info plays, peeks and retakes
       const p = Math.min(0.95, (L.per_round_full_buy ?? L.per_round) * early);
       if (rng() >= p) continue;
       const q = L.t;
@@ -179,6 +181,10 @@ export class UtilityPlanner {
     return out;
   }
 
+  // chance per check of a reactive throw, scaled per side and kind so that the grenades thrown per round come close
+  // to the measured full-buy usage (utility.json usage.full_buy; docs/SIM.md "calibration")
+  _reactP(kind) { return REACT_P * ((REACT_SCALE[this.team] || {})[kind] ?? 1); }
+
   // molotov / HE on known enemies: measured lineups landing near them, or a direct throw
   _reactive() {
     const w = this.w;
@@ -193,7 +199,7 @@ export class UtilityPlanner {
           if (L.kind !== kind || (L.phase.post || 0) > 0.5) continue;
           if (Math.hypot(L.x - e.x, L.y - e.y) > 500 || w.t - (this.cool.get(L.id) ?? -1e9) < 10) continue;
           const p = this._thrower(kind, L);
-          if (p && this.rng() < REACT_P * (kind === 'he' ? 0.5 : 1) && this._throw(p, kind, L, 'reactive')) { done = true; break; }
+          if (p && this.rng() < this._reactP(kind) && this._throw(p, kind, L, 'reactive')) { done = true; break; }
         }
         if (!done) {
           // direct throw at the known position by a free player 300-1300 u away with a line of sight to it
@@ -201,7 +207,7 @@ export class UtilityPlanner {
             if (!(p.utility[kind] > 0) || !this._free(p)) continue;
             const d = Math.hypot(e.x - p.x, e.y - p.y);
             if (d < 300 || !this._direct(p, e.x, e.y, e.z)) continue;
-            if (this.rng() < REACT_P * (kind === 'he' ? 0.5 : 1) && this._throw(p, kind, { x: e.x, y: e.y, z: kind === 'he' ? e.z + 20 : e.z, id: null }, 'reactive')) { done = true; break; }
+            if (this.rng() < this._reactP(kind) && this._throw(p, kind, { x: e.x, y: e.y, z: kind === 'he' ? e.z + 20 : e.z, id: null }, 'reactive')) { done = true; break; }
           }
         }
         if (done) { this.cool.set('enemy' + e.pid, w.t); this.cool.set('react', w.t); return; }
@@ -254,6 +260,27 @@ export class UtilityPlanner {
       }
       if (L ? this._throw(p, 'flash', L, 'retake') : this._popFlashFor(p, bomb)) this.planned.splice(i--, 1);
     }
+  }
+
+  // CT info play: a measured CT flash lineup thrown from near here that lands within 1300 u of the forward spot,
+  // else a pop flash 250 u past the spot (180 u up). Returns the time of the pop, or null.
+  infoFlash(p, spot) {
+    const w = this.w;
+    if (!this._free(p) || !(p.utility.flash > 0)) return null;
+    let best = null;
+    for (const L of this.lineups) {
+      if (L.kind !== 'flash' || !L.from || Math.hypot(p.x - L.from.x, p.y - L.from.y) > FROM_R) continue;
+      if (Math.hypot(L.x - spot.x, L.y - spot.y) > 1300) continue;
+      if (!best || (L.per_round_full_buy ?? L.per_round) > (best.per_round_full_buy ?? best.per_round)) best = L;
+    }
+    let ok;
+    if (best) ok = this._throw(p, 'flash', best, 'info');
+    else {
+      const d = Math.hypot(spot.x - p.x, spot.y - p.y) || 1;
+      ok = this._throw(p, 'flash', { x: spot.x + (spot.x - p.x) / d * 250, y: spot.y + (spot.y - p.y) / d * 250, z: spot.z + 180, id: null }, 'info');
+    }
+    if (!ok) return null;
+    return w.t + 0.5 + w.nades.R.flash.fuse;
   }
 
   _popFlashFor(p, toward) {

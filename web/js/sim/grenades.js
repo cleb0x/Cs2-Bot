@@ -29,7 +29,9 @@ const EYE = 64, EYE_DUCK = 46;
 const D2R = Math.PI / 180;
 export const THROW_PREP = 0.5;        // s with the grenade out before the release (proxy, docs/SIM.md)
 export const BLIND_SEE = 0.3;         // can see again when the remaining blind time < 30% of the total (flash amount < 0.7)
-export const WARN_S = 0.45;           // s before the pop when players can turn away from a flash (Body.onFlashIncoming)
+export const BLIND_MIN_S = 1.2;       // a flash shorter than this never blinds fully (proxy)
+export const WARN_S = 0.45;           // s before the pop when the thrower's team turns away (call; Body.onFlashIncoming)
+export const WARN_ENEMY_S = 0.9;      // s before the pop when enemies who see the grenade / heard the throw react (proxy)
 export const DODGE_S = 0.8;           // s before a molotov / HE lands when players in reach can step away (proxy)
 
 export function grenadeRules(weapons, utility) {
@@ -104,7 +106,7 @@ export class Grenades {
     const w = this.w, th = p.throwing, R = this.R;
     const d = Math.hypot(th.target.x - p.x, th.target.y - p.y);
     const flight = th.kind === 'molotov' ? R.fire.flight(d) : th.kind === 'flash' ? R.flash.fuse : R.he.fuse;
-    this.pending.push({ kind: th.kind, id: th.id, x: th.target.x, y: th.target.y, z: th.target.z, t_det: w.t + flight, by: p.pid, team: p.team, why: th.why });
+    this.pending.push({ kind: th.kind, id: th.id, x: th.target.x, y: th.target.y, z: th.target.z, t_det: w.t + flight, by: p.pid, team: p.team, why: th.why, rx: p.x, ry: p.y, rz: p.z });
     this.log.thrown.push({ kind: th.kind, team: p.team, t: w.t, by: p.pid, why: th.why });
     this._restoreWeapon(p, th);
   }
@@ -121,7 +123,8 @@ export class Grenades {
     }
     for (let i = 0; i < this.pending.length; i++) {
       const g = this.pending[i];
-      if (g.kind === 'flash' && !g.warned && w.t >= g.t_det - WARN_S - 1e-9) { g.warned = true; this._warnFlash(g); }
+      if (g.kind === 'flash' && !g.warnedE && w.t >= g.t_det - WARN_ENEMY_S - 1e-9) { g.warnedE = true; this._warnFlash(g, false); }
+      if (g.kind === 'flash' && !g.warned && w.t >= g.t_det - WARN_S - 1e-9) { g.warned = true; this._warnFlash(g, true); }
       if (g.kind !== 'flash' && !g.warned && w.t >= g.t_det - DODGE_S - 1e-9) { g.warned = true; this._warnLanding(g); }
       if (w.t < g.t_det - 1e-9) continue;
       this.pending.splice(i--, 1);
@@ -134,13 +137,14 @@ export class Grenades {
     if (this.fires.length && w.tick % 4 === 0) this._knowledge();
   }
 
-  // WARN_S before a flash pops, players who could turn away get the chance: the thrower and his teammates
-  // ('flash out' call) when the flash point is in front of them, enemies only when they can see the grenade
-  // (line of sight to it and in their field of view). The body decides with the measured-calibrated chance.
-  _warnFlash(g) {
+  // Before a flash pops, players who could avoid it get the chance when the flash point is in front of them: the
+  // thrower and his teammates ('flash out' call) WARN_S before, enemies who see the grenade (line of sight) or heard
+  // the throw (within 1100 u) WARN_ENEMY_S before (they turn away and step back). The body decides with the
+  // calibrated chance (Body FLASH_AVOID).
+  _warnFlash(g, ownTeam) {
     const w = this.w;
     for (const p of w.players) {
-      if (!p.alive) continue;
+      if (!p.alive || (p.team === g.team) !== ownTeam) continue;
       const b = w.bodies.get(p.pid);
       if (!b || !b.onFlashIncoming) continue;
       const ez = p.z + (p.ducking ? EYE_DUCK : EYE);
@@ -150,7 +154,8 @@ export class Grenades {
       const off = Math.abs(((yawTo - p.yaw + 540) % 360) - 180);
       if (off > 80) continue;
       const own = p.team === g.team;
-      if (!own && !w.los(p.x, p.y, ez, g.x, g.y, g.z)) continue;
+      // an enemy perceives it by seeing the grenade or by hearing the throw (within the step radius)
+      if (!own && !w.los(p.x, p.y, ez, g.x, g.y, g.z) && !(Math.hypot(p.x - g.rx, p.y - g.ry, p.z - g.rz) <= this.R.hearFire)) continue;
       b.onFlashIncoming(g, yawTo, own);
     }
   }
@@ -172,7 +177,9 @@ export class Grenades {
     }
   }
 
-  isBlind(p) { return p.flash > 0 && p.flash > BLIND_SEE * (p.flashTotal || p.flash); }
+  // blind = cannot see: the flash amount is >= 0.7 (remaining > 30% of the total) and the flash was a full one
+  // (total >= BLIND_MIN_S; shorter flashes, typically from behind, never reach full white)
+  isBlind(p) { return p.flash > 0 && (p.flashTotal || 0) >= BLIND_MIN_S && p.flash > BLIND_SEE * p.flashTotal; }
 
   // ------------------------------------------------------------------ flash
   _flash(g) {

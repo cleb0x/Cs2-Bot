@@ -18,7 +18,7 @@ const AIMED_DEG = 5;              // 'already aimed' / time-to-aim threshold (co
 // Calibrated so that blinded teammates / enemies per flash come close to utility.json (docs/SIM.md).
 // crosshair-placement spring (rad/s, critically damped): a 30 deg change of angle is within 5 deg after ~0.22 s
 export const PLACE_OMEGA = 15;
-export const FLASH_AVOID = { team: 0.85, enemy: 0.5, dodge: 0.75, dodgeFight: 0.3 };
+export const FLASH_AVOID = { team: 0.85, enemy: 0.7, dodge: 0.75, dodgeFight: 0.3 };
 
 // Human timing model from combat.json (reaction_ms, time_to_aim_ms). Quantile knots are linear between the
 // measured p10..p90; the tails go to 0.6 x p10 and to the 99th percentile of the measured samples.
@@ -107,6 +107,8 @@ export class Body {
     if (this.rng() >= (own ? FLASH_AVOID.team : FLASH_AVOID.enemy)) return;
     const side = wrap(this.p.yaw - yawTo) >= 0 ? 1 : -1;
     this.avoidFlash = { yaw: wrap(yawTo + side * 110), until: g.t_det + 0.2 };
+    // an enemy who sees it coming also steps back, away from the flash point (out of its line of sight if he can)
+    if (!own && !this.p.planting && !this.p.defusing && !this.cmd.urgent) this.dodge = { x: g.x, y: g.y, until: g.t_det };
   }
 
   // a molotov / HE is about to land next to this player: step away from the landing point (not while planting or
