@@ -202,3 +202,25 @@ Written by `node tools/scorecard.mjs` (method and thresholds in `docs/SCORECARD.
 ```
 - `share` values are 0-1 (`diff` in points); `quantiles` are `{p10..p90}`; `vector` rows add `labels[]` with `bot[]`/`pro[]` (distributions are normalised); `heatmap` rows have `key`, `pearson`, `intersection` (`diff` = r) and refer to `heatmaps.maps[key]` of the run's file and of `data/stats/heatmaps.json`. `sev` = difference / "off" threshold (1.0 = border of far).
 - Simulated replays for the blind test: `web/data/sim_replays/` (replay format v1 plus `seed` in `index.json`), written by `tools/export_sim_replays.mjs`.
+
+## Pros vs bots: `web/js/sim/recorded.js`, `web/data/pvb/`
+Owned by the Pros vs bots part; method and numbers in `docs/PROS_VS_BOTS.md`.
+
+**Recording extras.** Optional fields on replay format v1 (a v1 reader ignores them), written by `python -m cs2bot.data.export_pvb --rounds` for the val+test rounds to `/home/user/cs2-data/processed/pvb/` (not in git; `index.json` rows: `id, match_id, round_idx, split, winner, reason, duration, plant_t, armor_share, file`):
+- top level: `id`, `split`, `round_end_f` (frame of `round_end`), `plant_f` (first plant, or null);
+- `fire` events: `yaw`, `pitch` (exact 64 Hz view at the fire tick), `spd` (2-D speed), `duck` (duck_amount 0-1), `sc` (scoped at the fire tick or the tick before), `air` (not grounded);
+- `hurt` events: `hg` (hitgroup: `head, chest, stomach, left_arm, ..., generic`);
+- tracks: `kit` = inventory change points `[[frame, helmet 0/1, [item ids]], ...]`.
+
+`web/data/pvb/extras.json` (`--shipped`) holds the same for the 24 shipped replays: `{ version, source, rounds: { <replay id>: { round_end_f, plant_f, fire: [[yaw, pitch, spd, duck, sc, air] | null, ...] (one per fire event, in file order), kits: { <pid>: kit } } } }`.
+
+**`web/data/pvb/shot_model.json`** (`python -m cs2bot.data.pvb_shots`, train split):
+`{ version, source, accuracy: { <weapon id>: { name, spread, stand, crouch, move, fire, jump (each [unscoped, scoped], radians), rec_stand, rec_crouch, rec_stand_final, rec_crouch_final, rec_start, rec_end, bullets } }, lag_ticks, lag_scan, hitbox_z: { stand|crouch: { head|chest|stomach|arm|leg: { z, n } } }, recoil: { bins, by_weapon|by_category: { <key>: { k1_bias, rows: [[k_bin, n_hits, d_pitch, d_yaw, pitch_iqr]] } } }, reference_train: { <category>: { shots, hits, hits_per_shot, head_share_of_hits } }, notes }`. Degrees, units, 64 Hz ticks; a recoil row is null where fewer than 25 hits were measured.
+
+**`web/data/pvb/summary.json`** (`node tools/pros_vs_bots.mjs`):
+- `{ version, kind: 'cs2bot-pvb-summary', created, command, method, modes, seed, shot_model: { lag_ticks, source }, horizons_s, window_horizon_s, main, shipped, wall_s }`; `main` (val+test rounds) and `shipped` (the 24 replays) have the same layout.
+- A set: `{ set, rounds, splits, windows: { rules|still|other_pro: { all, by_side: { T, CT }, by_start: { start, t20, t45, plant } } }, full_rounds: { rules|still: { all, by_side } }, shot_validation: { <category>: { shots, real_hits_per_shot, sim_hits_per_shot, sim_hit_given_real_hit, real_hit_given_sim_hit, same_victim_given_both, head_share_real, head_share_sim } }, timing }`.
+- Window aggregate: `{ windows, bot_windows, mean_duration_s, dist_to_real: { 2|5|10|15: { p25, p50, p75, mean, n, under_300 } }, same_callout, same_callout_n, view_diff_deg: { p25, p50, p75, within_30, n }, intent: { agreement, n, bot, real (label shares), confusion_real_by_bot }, first_kill: { windows_with_sim_kill, windows_with_real_kill, same_pair_given_both, same_players_given_both, n_both, bot_side_won_sim, replaced_side_won_real, same_winner_given_both, sim_first_kill_t_p50, real_first_kill_t_p50 }, survival: { bot, real, n }, damage_per_player: { bot_dealt, bot_taken, real_dealt, real_taken }, ended }`. For `other_pro` the "bot" fields describe the other round's real player.
+- Round aggregate: `{ rounds, outcome: { bots|pros|undecided: n }, by_reason, kills: { bots, pros, other }, kd_bots_vs_pros, dropouts_per_round, decided, bot_win_share_of_decided, real_side_win_share, bot_dmg_per_round, pro_dmg_per_round, death_places: { bots, real: [[place, n]] }, deaths_per_round, death_t_p50, alive_at_end }`.
+
+**Simulator additions** (all optional; unset = normal play): `p.driver = { move(p), act(p) }`, `world.endRule(w)`, `world.damageFilter(victim, attacker, weaponId)` (world.js) and `Sim.onBuild(world, sim)` (index.js). In a Pros vs bots round the event log adds `dropout { pid, team, hp, x, y, z, why: 'killed_in_reality' | 'round_over' }`, `round_end` may be `{ winner: null, reason: 'dropout' }`, and events copied from the real round before the hand-over carry `rec: true`. `PvbRound.state()` is `sim.state()` plus `players[].dropped | bot | recorded` and `pvb: { botSide, proSide, start, t0, brain, ghosts: [{ pid, team, x, y, z, yaw, alive, hp, place, trail: [[x, y], ...] }], dropouts, result }`.
