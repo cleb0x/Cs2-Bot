@@ -236,7 +236,7 @@ The recorded side uses no outcome table: shots, grenades and the bomb follow mec
 - **Bot shots** (`combat.js` `hit_prob`, a measured P(hit) table, and an assumed body hitgroup split). Replace with the ray trace of `shotmodel.js` (recoil, CS inaccuracy, measured hitboxes, map trace), driven by a measured aim error: the angle between a pro's view and the victim's body at each fire tick, by time since first sight and target speed (train split). The trace already gives 89% of the real rifle hit rate from real views.
 - **Flash avoidance** (`body.js` `FLASH_AVOID`: team 0.85, enemy 0.7, dodge 0.75 / 0.3 while fighting; `grenades.js` `DODGE_S` 0.8 s). Replace with the measured turn: from real players' recorded yaw around flashes they could see or hear, the reaction delay and turn speed distributions. The check above shows that real views alone give 79% of the real enemy blinds.
 - **Flash blind thresholds** (`grenades.js`: body-only sight × 0.15, full blind from 1.2 s, can see below 0.7): fit to the `player_blind` durations of the 6 matches that log them, split by eye / body line of sight.
-- **Strafing in duels** (`body.js`: P 0.02 per tick beyond 600 u). Replace with counter-strafe timing measured from pro velocity during duels.
+- **Strafing in duels** (`body.js`: P 0.02 per tick beyond 600 u). Replaced since by the measured strafe rate and key-hold time between pulls and the measured stop-to-shot time (docs/SIM.md "Body", trigger pass).
 - **Plans and positions** (`rulebrain.js`: T plan and CT setup weights tuned to the plant split, mid-round reposition P 0.35, second-best angle P 0.3). Replace with frequencies measured from pro positions in the same situation. The mid-round numbers above show the bots relocate where pros hold.
 
 ## Files

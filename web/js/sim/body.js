@@ -754,8 +754,9 @@ export class Body {
 
   // The trigger hazard of this tick (aim.json trigger): the crosshair error is the minimum over the tick of the error
   // moving linearly from the previous tick's to this tick's (units at the target), as measured on the pros' 64 Hz
-  // record; v = the view speed over the tick, s = own speed / max speed, d = horizontal distance. Returns the chance
-  // to pull on this tick, 1 - exp(-lambda dt), and the moment of the closest approach within the tick.
+  // record; v = the view speed over the tick, d = horizontal distance, tau = time since the last shot (re-pulls; the
+  // own speed is passed but is no term of the fitted hazard: a moving player stops first). Returns the chance to
+  // pull on this tick, 1 - exp(-lambda dt), and the moment of the closest approach within the tick.
   _pullHazard(cat, d, tau) {
     const w = this.w, p = this.p, e1 = this.errNow, e0 = this.errPrev || e1;
     const dh = e1.h - e0.h, dv = e1.v - e0.v, L2 = dh * dh + dv * dv;
