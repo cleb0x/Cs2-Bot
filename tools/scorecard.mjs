@@ -274,7 +274,7 @@ function cell(m, which) {
   if (v == null) return '-';
   if (m.kind === 'share') return (v * 100).toFixed(1) + '%';
   if (m.kind === 'value') return f2(v);
-  if (m.kind === 'quantiles') { const d = m.unit === 's' ? 2 : 0; return `${f2(v.p10, d)} / ${f2(v.p50, d)} / ${f2(v.p90, d)}`; }
+  if (m.kind === 'quantiles') { const d = m.unit === 's' ? 2 : m.unit === 'deg' ? 1 : 0; return `${f2(v.p10, d)} / ${f2(v.p50, d)} / ${f2(v.p90, d)}`; }
   if (m.kind === 'vector') return m.labels.length <= 7 ? v.map((x) => (m.measure === 'pts' || m.measure === 'tv' ? (x * 100).toFixed(0) + '%' : f2(x, 1))).join(' / ') : `${m.labels.length} bins`;
   return '-';
 }
