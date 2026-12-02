@@ -171,8 +171,9 @@ export class Grenades {
     }
   }
 
-  // the blind time a flash popping at g would give player p with his current view (the formula of _flash)
-  flashDuration(p, g) {
+  // the blind time a flash popping at g would give player p with his current view, or with the view (yaw, pitch)
+  // (the formula of _flash)
+  flashDuration(p, g, yawDeg = p.yaw, pitchDeg = p.pitch) {
     const w = this.w, F = this.R.flash;
     const ez = p.z + (p.ducking ? EYE_DUCK : EYE);
     const dx = g.x - p.x, dy = g.y - p.y, dz = g.z - ez;
@@ -180,7 +181,7 @@ export class Grenades {
     if (d >= F.R) return 0;
     const vis = w.los(g.x, g.y, g.z, p.x, p.y, ez) ? 1 : w.los(g.x, g.y, g.z, p.x, p.y, p.z + 40) ? F.partial : 0;
     if (!vis) return 0;
-    const yaw = p.yaw * D2R, pit = p.pitch * D2R;
+    const yaw = yawDeg * D2R, pit = pitchDeg * D2R;
     const dot = (Math.cos(pit) * Math.cos(yaw) * dx + Math.cos(pit) * Math.sin(yaw) * dy - Math.sin(pit) * dz) / Math.max(d, 1e-6);
     let k = F.factor.length - 1;
     for (let b = 0; b < F.bandLo.length; b++) if (dot >= F.bandLo[b]) { k = b; break; }
