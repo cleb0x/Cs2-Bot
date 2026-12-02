@@ -25,7 +25,7 @@ when both are inside each other's 106 degree FOV, `visible()` is true between ey
 segment (2D distance). At most 25 pair checks per update, throttled to ~16/s.
 
 ## Keyboard
-Space play/pause; Left/Right +-5 s (Shift: 1 s); Up/Down speed; `,` `.` one frame; `S` sight lines; `0`-`9` select player; Esc deselect.
+Space play/pause (restarts the round when it has ended; a focused checkbox, button or link keeps Space for itself); Left/Right +-5 s (Shift: 1 s); Up/Down speed; `,` `.` one frame; `S` sight lines; `0`-`9` select player; Esc deselect.
 
 ## Renderer API (`web/js/render.js`) for the simulator
 ```js
