@@ -9,6 +9,7 @@ import { createSim, loadContext, makeFileFetch } from '../web/js/sim/index.js';
 import { makeRng } from '../web/js/sim/rng.js';
 import * as BL from '../web/js/sim/ballistics.js';
 import { makeAimModel, AimController, MJ_END, MJ_ON } from '../web/js/sim/aim.js';
+import { makeCombat } from '../web/js/sim/combat.js';
 
 const root = path.join(path.dirname(fileURLToPath(import.meta.url)), '..');
 const ctx = await loadContext({ base: root + '/web/', fetch: makeFileFetch((p) => fs.readFile(p)) });
@@ -180,6 +181,31 @@ await test('pro shots: the ballistic replay of recorded pro shots reproduces the
 });
 
 // ------------------------------------------------------------------ the aim controller
+// ------------------------------------------------------------------ the trigger and the pull
+await test('trigger and pull: the hazard, continuation, release and stop follow aim.json (no outcome probability)', () => {
+  const m = makeAimModel(AIM);
+  const T = AIM.trigger, k = T.knots, c = T.coef, ri = T.categories.indexOf('rifle');
+  // the hazard at the knots equals exp(b + terms) of aim.json; it falls with the crosshair error
+  const lam = m.triggerRate('rifle', k.e[2], k.v[1], 0, k.d[2]);
+  assert.ok(Math.abs(lam - Math.exp(c.b[ri] + c.e[2] + c.v[1] + c.d[2])) < 1e-9, `hazard ${lam}`);
+  assert.ok(m.triggerRate('rifle', 4, 10, 0, 800) > 3 * m.triggerRate('rifle', 128, 10, 0, 800), 'on target the trigger is pulled far sooner');
+  // readiness: the lognormal medians of aim.json
+  const rng = makeRng(5), med = (a) => a.slice().sort((x, y) => x - y)[a.length >> 1];
+  const ra = med(Array.from({ length: 4000 }, () => m.readiness(true, rng, 'rifle')));
+  assert.ok(Math.abs(ra / T.readiness_lognormal.aimed.median_s - 1) < 0.08, `readiness median ${ra}`);
+  // continuation: a probability of the bullet's state, higher close than far
+  const pc = m.continueProb('rifle', 8, 8, 300, 3), pf = m.continueProb('rifle', 8, 8, 2400, 3);
+  assert.ok(pc > 0 && pc < 1 && pf > 0 && pf < 1 && pc > pf, `continuation ${pc} close, ${pf} far`);
+  // release after a kill and the stop before a moving shot: the measured quantiles and share
+  const P = AIM.pulls;
+  assert.ok(Math.abs(m.releaseDelay('rifle', 'kill', 0.5) - P.release_after_kill_s.rifle.train.p50) < 1e-9, 'release median');
+  const plans = Array.from({ length: 4000 }, () => m.stopPlan('rifle', rng));
+  const ns = plans.filter((x) => !x.stop).length / plans.length;
+  assert.ok(Math.abs(ns - P.stop_to_shot.by_category.rifle.train.share_no_stop) < 0.03, `no-stop share ${ns}`);
+  // no hand-set pull table is left in combat.js
+  assert.ok(!makeCombat(W, ctx.combat || { hit_prob: {}, hs_rate: {} }).samplePull, 'samplePull is gone');
+});
+
 // ------------------------------------------------------------------ the tracking noise
 await test('tracking noise: smooth second-order process with the measured sd, speed autocorrelation and reversal rate', () => {
   const m = makeAimModel(AIM);

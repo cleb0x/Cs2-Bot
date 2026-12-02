@@ -616,12 +616,13 @@ export class Body {
     return b.state === 'planted' && (p.x - b.x) ** 2 + (p.y - b.y) ** 2 < 50 * 50;
   }
 
-  // Strafes between pulls (holders and peekers): a strafe starts at the measured rate per second of between-pull time
-  // after the first pull at this target (aim.json pulls.strafes_between_pulls) and lasts the measured key-hold time;
-  // across the line of fire, the other way when the previous strafe ended less than 0.5 s ago (A-D-A-D)
+  // Strafes between pulls: a strafe starts at the measured rate per second of between-pull time after the first pull
+  // at this target (aim.json pulls.strafes_between_pulls, all pro engagements) and lasts the measured key-hold time;
+  // across the line of fire, the other way when the previous strafe ended less than 0.5 s ago (A-D-A-D); not while
+  // planting, defusing or on an urgent move
   _wantsStrafe() {
     const w = this.w, p = this.p;
-    if (this.cmd.intent !== 'hold' && this.cmd.intent !== 'peek') return false;
+    if (this.cmd.action || this.cmd.urgent || p.planting || p.defusing) return false;
     if (this.strafe && w.t < this.strafe.until) return true;
     if (this.strafe) { this.strafe = null; this.strafeEnd = w.t; }
     const r = this.react.get(this.target), wpn = w.weapon(p);

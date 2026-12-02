@@ -40,3 +40,27 @@ def test_yaw_reversals_counts_sign_changes_above_threshold():
     assert 6 <= n <= 8 and abs(T - 1) < 1e-9
     n, _ = AE.yaw_reversals([0.1 * x])          # 5 deg/s: below the 20 deg/s threshold
     assert n == 0
+
+
+def test_subtick_min_finds_the_closest_approach():
+    # the error crosses from (-10, 2) to (10, 2): closest at the middle of the tick, 2 units
+    e, s = AE.subtick_min(np.array([-10.0]), np.array([2.0]), np.array([10.0]), np.array([2.0]))
+    assert abs(e[0] - 2) < 1e-9 and abs(s[0] - 0.5) < 1e-9
+    # moving away: the start is the closest
+    e, s = AE.subtick_min(np.array([1.0]), np.array([0.0]), np.array([5.0]), np.array([0.0]))
+    assert abs(e[0] - 1) < 1e-9 and s[0] == 0
+
+
+def test_knot_index_interpolates_and_clamps():
+    k = [0, 10, 30]
+    i, f = AE.knot_index(np.array([-5.0, 5.0, 20.0, 99.0]), k)
+    assert list(i) == [0, 0, 1, 1]
+    assert np.allclose(f, [0.0, 0.5, 0.5, 1.0])
+
+
+def test_wish_along_velocity_signs():
+    yaw = np.array([0.0, 0.0, 90.0])
+    # forward key at yaw 0 moving +x: pushing; back key: counter-strafe; right key at yaw 90 (points +x) moving +x
+    keys = np.array([1, 2, 8], dtype=np.uint8)
+    a = AE.wish_along_velocity(keys, yaw, np.array([200.0, 200.0, 200.0]), np.array([0.0, 0.0, 0.0]))
+    assert a[0] > 0.99 and a[1] < -0.99 and a[2] > 0.99
