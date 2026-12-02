@@ -25,6 +25,9 @@ log-loss:
   hazard's team prediction is the product of its per-player probabilities (the simulator draws each player
   independently, so the team gives up only if all of them do).
 
+Also: the hazard's save starts outside the overlap that the team decisions cover later (double counting), and the pro
+team saves per round with build_retake.py's labels (the reference for the simulator's team saves per round).
+
 Output: JSON with the scores per context and label (default: web/data/stats/save_models.json) and a printed table.
 The heavy part (dense round arrays) runs per match in --jobs processes; nothing here is fitted.
 """
@@ -122,7 +125,17 @@ def round_geometry(mid: str, wanted: dict) -> dict:
 def _geom_job(args):
     mid, wanted = args
     paths.set_awpy_env()
-    return mid, round_geometry(mid, wanted)
+    return mid, round_geometry(mid, wanted), team_save_rounds(mid)
+
+
+def team_save_rounds(mid: str) -> dict:
+    """Rounds of the match and those in which a team saved at some decision point of build_retake.py (its labels)."""
+    n = ct = t = 0
+    for rd in R.load_match(mid):
+        n += 1
+        ct += int(any(q["save"] for q in BR.round_points(rd)))
+        t += int(any(q["save"] for q in BR.t_round_points(rd)))
+    return dict(rounds=n, ct_save_rounds=ct, t_save_rounds=t)
 
 
 def ll(p, y):
@@ -154,10 +167,12 @@ def main(argv=None) -> int:
         k = r[5]
         wanted[k["match"]][k["round_idx"]].add(k["tick"])
     jobs = [(m, {ri: sorted(ts) for ri, ts in d.items()}) for m, d in wanted.items()]
-    geom = {}
+    geom, per_round = {}, dict(rounds=0, ct_save_rounds=0, t_save_rounds=0)
     with ProcessPoolExecutor(max_workers=args.jobs) as ex:
-        for mid, g in ex.map(_geom_job, jobs):
+        for mid, g, sr in ex.map(_geom_job, jobs):
             geom[mid] = g
+            for k in per_round:
+                per_round[k] += sr[k]
     print(f"geometry of {len(geom)} matches in {time.time() - t0:.0f} s")
 
     # per-player points with both models' P(start saving)
@@ -249,6 +264,11 @@ def main(argv=None) -> int:
         dc[ctx if ctx == "CT_pre" else "T_pre_before_window"] = dict(economy_save_starts=n0, later_team_point_and_did_not_go=covered,
                                                                      later_team_point_and_went=went, no_later_team_point=no_later)
     res["double_counting"] = dc
+    # how often a pro team saves per round (all rounds of the 40 matches, build_retake.py labels): the reference for the
+    # simulator's team saves per round (tools/simulate_match.mjs economy.save.team_saves_per_round)
+    res["team_saves_per_round"] = dict(per_round, ct=round(per_round["ct_save_rounds"] / max(1, per_round["rounds"]), 4),
+                                       t=round(per_round["t_save_rounds"] / max(1, per_round["rounds"]), 4),
+                                       both=round((per_round["ct_save_rounds"] + per_round["t_save_rounds"]) / max(1, per_round["rounds"]), 4))
     doc = dict(version=1, source="cs2bot/stats/compare_saves.py", definitions=__doc__.strip().split("\n\n", 1)[1],
                dropped_alive_mismatch=mism, points=len(pts), result=res, seconds=round(time.time() - t0, 1))
     doc.update(ATTRIBUTION)

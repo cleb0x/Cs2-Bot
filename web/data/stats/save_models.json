@@ -1,7 +1,7 @@
 {
  "version": 1,
  "source": "cs2bot/stats/compare_saves.py",
- "definitions": "    /home/user/cs2-venv/bin/python -m cs2bot.stats.compare_saves [--jobs 2] [--out PATH]\n\nTwo measured save models were built on separate branches and both decide, in the simulator, whether a player gives up\nthe objective and keeps his weapon:\n\n- retake.json (cs2bot/stats/build_retake.py): the CT team after the plant (save or retake) and the T team before the\n  plant from 40 s left on (save or go for a site), one draw per team at each change of the alive counts (and, for CTs,\n  at the plant and when the slack changes sign); label = the team's behaviour (no living player went for the bomb /\n  a site, and no plant followed);\n- economy.json saves (cs2bot/stats/build_economy.py): a per-player hazard at every kill and at the plant, in all four\n  side x bomb contexts; label = an outcome (his team lost the round, he survived it and dealt no more damage).\n\nThey overlap on the CT after the plant and on the T before the plant with <= 40 s left. This script puts both on the\nsame decision points of the held-out matches (val + test; both models were fitted on train) and scores them by\nlog-loss:\n\n- per player, at the economy hazard's points (every kill and the plant, each living player): with the economy label\n  (A) and with the behaviour label of build_retake.py applied to that player (B: from this point on he never came\n  within 800 u of the bomb (CT) / a bombsite centre (T) or 600 u closer to it, and for a T no plant followed). A\n  player's points end at his first save point of the label (a hazard: once saving, he keeps it). The team model's\n  P(save) is the player's P(start saving) (the whole team saves together);\n- per team, at the same events: the team behaviour label of build_retake.py (C: no living player went); the economy\n  hazard's team prediction is the product of its per-player probabilities (the simulator draws each player\n  independently, so the team gives up only if all of them do).\n\nOutput: JSON with the scores per context and label (default: web/data/stats/save_models.json) and a printed table.\nThe heavy part (dense round arrays) runs per match in --jobs processes; nothing here is fitted.",
+ "definitions": "    /home/user/cs2-venv/bin/python -m cs2bot.stats.compare_saves [--jobs 2] [--out PATH]\n\nTwo measured save models were built on separate branches and both decide, in the simulator, whether a player gives up\nthe objective and keeps his weapon:\n\n- retake.json (cs2bot/stats/build_retake.py): the CT team after the plant (save or retake) and the T team before the\n  plant from 40 s left on (save or go for a site), one draw per team at each change of the alive counts (and, for CTs,\n  at the plant and when the slack changes sign); label = the team's behaviour (no living player went for the bomb /\n  a site, and no plant followed);\n- economy.json saves (cs2bot/stats/build_economy.py): a per-player hazard at every kill and at the plant, in all four\n  side x bomb contexts; label = an outcome (his team lost the round, he survived it and dealt no more damage).\n\nThey overlap on the CT after the plant and on the T before the plant with <= 40 s left. This script puts both on the\nsame decision points of the held-out matches (val + test; both models were fitted on train) and scores them by\nlog-loss:\n\n- per player, at the economy hazard's points (every kill and the plant, each living player): with the economy label\n  (A) and with the behaviour label of build_retake.py applied to that player (B: from this point on he never came\n  within 800 u of the bomb (CT) / a bombsite centre (T) or 600 u closer to it, and for a T no plant followed). A\n  player's points end at his first save point of the label (a hazard: once saving, he keeps it). The team model's\n  P(save) is the player's P(start saving) (the whole team saves together);\n- per team, at the same events: the team behaviour label of build_retake.py (C: no living player went); the economy\n  hazard's team prediction is the product of its per-player probabilities (the simulator draws each player\n  independently, so the team gives up only if all of them do).\n\nAlso: the hazard's save starts outside the overlap that the team decisions cover later (double counting), and the pro\nteam saves per round with build_retake.py's labels (the reference for the simulator's team saves per round).\n\nOutput: JSON with the scores per context and label (default: web/data/stats/save_models.json) and a printed table.\nThe heavy part (dense round arrays) runs per match in --jobs processes; nothing here is fitted.",
  "dropped_alive_mismatch": 0,
  "points": 32427,
  "result": {
@@ -156,9 +156,17 @@
     "later_team_point_and_went": 5,
     "no_later_team_point": 10
    }
+  },
+  "team_saves_per_round": {
+   "rounds": 803,
+   "ct_save_rounds": 185,
+   "t_save_rounds": 64,
+   "ct": 0.2304,
+   "t": 0.0797,
+   "both": 0.3101
   }
  },
- "seconds": 47.8,
+ "seconds": 78.6,
  "license": "CC BY-NC 4.0 (non-commercial); derived from third-party data, see NOTICE",
  "attribution": "Pro match data: CounterStrike-Dataset by Anirudhh Ramesh (CC BY-NC 4.0), https://huggingface.co/datasets/ArnieRamesh/CounterStrike-Dataset; map data: awpy-data; Counter-Strike 2 and Dust2 are Valve's."
 }
