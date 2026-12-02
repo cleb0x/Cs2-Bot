@@ -1,7 +1,7 @@
 {
  "version": 1,
  "name": "full_round_rifles",
- "description": "5v5 full buy from the spawns: Ts with AK-47 (Glock), CTs with M4A1-S / M4A4 (USP-S), kevlar + helmet, four CT defuse kits. Grenades follow the measured pro full-buy loadouts (utility.json): T 5 smokes, 7 flashes, 4 molotovs, 2 HE; CT 5 smokes, 5 flashes, 4 incendiaries, 4 HE. The bomb goes to a random T.",
+ "description": "5v5 full buy from the spawns with the measured pro full-buy weapons and grenades: Ts with four AK-47s and an AWP (Glock), CTs with two M4A1-S, an M4A4, an AK-47 and an AWP (USP-S) (pro full buys: T AK 71% / AWP 14% of players, CT M4A1-S 44% / M4A4 18% / AWP 17% / AK 13%); kevlar + helmet, four CT defuse kits. Grenades follow the measured full-buy loadouts (utility.json): T 5 smokes, 7 flashes, 4 molotovs, 2 HE; CT 5 smokes, 5 flashes, 4 incendiaries, 4 HE. The bomb goes to a random T.",
  "t": 0,
  "bomb": {
   "state": "carried"
@@ -77,7 +77,7 @@
    "team": "T",
    "name": "T5",
    "spawn": "random",
-   "weapon_id": 7,
+   "weapon_id": 9,
    "secondary_id": 4,
    "hp": 100,
    "armor": 100,
@@ -147,7 +147,7 @@
    "team": "CT",
    "name": "CT4",
    "spawn": "random",
-   "weapon_id": 16,
+   "weapon_id": 7,
    "secondary_id": 61,
    "hp": 100,
    "armor": 100,
@@ -164,7 +164,7 @@
    "team": "CT",
    "name": "CT5",
    "spawn": "random",
-   "weapon_id": 60,
+   "weapon_id": 9,
    "secondary_id": 61,
    "hp": 100,
    "armor": 100,

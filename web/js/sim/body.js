@@ -16,9 +16,15 @@ const wrap = wrap180;
 const AIMED_DEG = 5;              // 'already aimed' / time-to-aim threshold (combat.json time_to_aim_ms)
 // chance to turn away from a flash in front: thrower and teammates (called), enemies who see it coming.
 // Calibrated so that blinded teammates / enemies per flash come close to utility.json (docs/SIM.md).
+// bursts and sprays: keep firing while the error is <= max(errMult x the fire threshold, minDeg); after a kill or loss
+// of sight `tail` more bullets (+1 with chance tailP: ~0.2-0.3 s to react to it at 600 rpm), never beyond the planned
+// pull length (calibrated toward the measured rifle pull lengths, combat.json burst)
+export const SPRAY_HOLD = { errMult: 2.5, minDeg: 6, tail: 2, tailP: 0.5 };
 // crosshair-placement spring (rad/s, critically damped): a 30 deg change of angle is within 5 deg after ~0.22 s
 export const PLACE_OMEGA = 15;
 export const FLASH_AVOID = { team: 0.85, enemy: 0.7, dodge: 0.75, dodgeFight: 0.3 };
+
+export const RT_MECH_S = 0.04;   // s, mean simulated mechanical delay (calibration: the realized reaction given aimed / flick matches combat.json)
 
 // Human timing model from combat.json (reaction_ms, time_to_aim_ms). Quantile knots are linear between the
 // measured p10..p90; the tails go to 0.6 x p10 and to the 99th percentile of the measured samples.
@@ -30,8 +36,13 @@ export function makeHumanModel(combat) {
   const rtAimed = quantileFn(knots(rm.quantiles_given_aimed_at_appearance || rm.quantiles, tail));
   const rtFlick = quantileFn(knots(rm.quantiles_given_flick_needed || rm.quantiles, tail));
   const tAim = quantileFn(knots(ta.quantiles_when_not_already_aimed, 1500));
+  // The measured reaction includes the mechanical delays the body simulates on top of the drawn time (2-tick
+  // perception, the last aim correction, the counter-strafe stop): the drawn decision time is the measured
+  // distribution shifted by RT_MECH_S, floored at 0.6 x p10, so the realized reaction comes out like the measured one.
+  const shift = (v, q) => Math.max(0.6 * q.p10, v - RT_MECH_S * 1000);
+  const qa = rm.quantiles_given_aimed_at_appearance || rm.quantiles, qf = rm.quantiles_given_flick_needed || rm.quantiles;
   return {
-    rtAimed: (u) => rtAimed(u) / 1000, rtFlick: (u) => rtFlick(u) / 1000, timeToAim: (u) => tAim(u) / 1000,
+    rtAimed: (u) => shift(rtAimed(u), qa) / 1000, rtFlick: (u) => shift(rtFlick(u), qf) / 1000, timeToAim: (u) => tAim(u) / 1000,
     shareAimed: ta.share_already_aimed_at_appearance,
   };
 }
@@ -150,11 +161,12 @@ export class Body {
       const tg = w.byPid.get(this.target);
       if (tg && tg.alive) this.lost = { pid: this.target, x: tg.x, y: tg.y, z: tg.z, t: w.t };
       else this.lost = null;
+      this._sprayTail();
       this.target = null; this.pull = null; this.flick = null;
     }
     if (this.target != null) {
       const tg = w.byPid.get(this.target);
-      if (!tg || !tg.alive) { this.target = null; this.pull = null; this.flick = null; this.lost = null; }
+      if (!tg || !tg.alive) { this._sprayTail(); this.target = null; this.pull = null; this.flick = null; this.lost = null; }
     }
     if (this.target == null && vis.size) {
       let best = null, bs = Infinity;
@@ -479,6 +491,12 @@ export class Body {
   _trigger() {
     const w = this.w, p = this.p, out = this.out;
     if (p.throwing) return;
+    if (this.target == null && this.tail && !this.cmd.holdFire && !p.planting && !p.defusing) {
+      // the last bullets of a spray after the target died or went out of sight (reaction to the kill / loss)
+      if (w.t > this.tail.until || this.tail.n <= 0) this.tail = null;
+      else if (w.t + 1e-9 >= p.next_fire && w.cb.isGun(p.weapon_id) && !p.reloading && (p.ammo[p.weapon_id]?.clip ?? 0) > 0) { out.fire = -1; this.tail.n--; }
+      return;
+    }
     if (this.target == null || this.cmd.holdFire || p.planting || p.defusing) { if (this.target == null) this.pull = null; return; }
     const r = this.react.get(this.target);
     if (!r || w.t < r.notice) return;
@@ -512,7 +530,10 @@ export class Body {
     }
     if (this.pull) {
       const sp = w.speed(p);
-      const ready = w.t >= r.fire && err <= fireThr && (this.pull.cs === Infinity || sp <= Math.max(this.pull.cs, 2));
+      // a burst or spray in progress keeps going while the crosshair stays near the target (the hit chance falls
+      // with the error); a new pull needs the crosshair on the target
+      const thr = this.pull.fired > 0 ? Math.max(fireThr * SPRAY_HOLD.errMult, SPRAY_HOLD.minDeg) : fireThr;
+      const ready = w.t >= r.fire && err <= thr && (this.pull.cs === Infinity || sp <= Math.max(this.pull.cs, 2));
       if (ready && w.t + 1e-9 >= p.next_fire) out.fire = this.target;
       if (this.pull.fired >= this.pull.shots) {
         const rec = w.cb.recoveryTime(p.weapon_id);
@@ -521,6 +542,12 @@ export class Body {
         this.pull = null;
       } else if (w.t - this.pull.t0 > 2.0 && this.pull.fired === 0) this.pull = null;   // never got a clean shot
     }
+  }
+
+  // a burst or spray cut by the target's death or loss of sight goes on for 2-3 more bullets (the shooter's reaction)
+  _sprayTail() {
+    const pl = this.pull;
+    if (pl && pl.kind !== 'tap' && pl.fired >= 1 && pl.fired < pl.shots) this.tail = { n: Math.min(pl.shots - pl.fired, SPRAY_HOLD.tail + (this.rng() < SPRAY_HOLD.tailP ? 1 : 0)), until: this.w.t + 0.35 };
   }
 
   _weaponHousekeeping() {

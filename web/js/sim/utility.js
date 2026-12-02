@@ -24,7 +24,7 @@ const KINDS = ['molotov', 'he', 'flash', 'smoke'];
 const FROM_R = 700, DIRECT_R = 1300;
 const REACT_P = 0.08;          // chance per 8 Hz check that a player in range throws at a known enemy (calibration)
 const REACT_TEAM_COOL = 4;     // s between two reactive throws of a team
-const REACT_SCALE = { T: { he: 0.15, molotov: 0.5 }, CT: { he: 0.5, molotov: 1 } };
+const REACT_SCALE = { T: { he: 0.05, molotov: 0.5 }, CT: { he: 0.5, molotov: 1 } };
 
 export class UtilityPlanner {
   constructor(brain) {
@@ -48,7 +48,7 @@ export class UtilityPlanner {
       const early = (L.phase['0_20'] || 0) + (L.phase['20_45'] || 0);
       if (early < 0.6 || !(L.t && L.t.p50 != null)) continue;
       if (this.team === 'T' && this._nearSite(L) && (L.phase['0_20'] || 0) < 0.5) continue;   // execute utility
-      if (this.team === 'CT' && L.kind === 'flash') continue;   // CT flashes go with the info plays, peeks and retakes
+      if (this.team === 'CT' && L.kind === 'flash') continue;   // CT flashes go with the info plays and retakes
       const p = Math.min(0.95, (L.per_round_full_buy ?? L.per_round) * early);
       if (rng() >= p) continue;
       const q = L.t;
