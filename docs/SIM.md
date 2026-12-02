@@ -4,7 +4,7 @@ A deterministic 64 Hz top-down Dust2 simulator in which bots play full rounds wi
 
 ```
 node tools/simulate.mjs --scenario full_round_rifles --rounds 100 --seed 1 --out web/data/sim/sim_rules.json   # 45 s
-node tests/sim_engine.mjs                                                         # 11 tests, about 25 s
+node tests/sim_engine.mjs                                                         # 11 tests, about 13 s
 NODE_PATH=/opt/node22/lib/node_modules node tests/sim_browser.mjs                # the core in headless Chromium
 NODE_PATH=/opt/node22/lib/node_modules node tools/sim_stills.mjs --scenario full_round_rifles --seed 6 \
     --times 18,56,67,98.8 --trail 12 --out docs/img/sim_round.png                # radar stills
