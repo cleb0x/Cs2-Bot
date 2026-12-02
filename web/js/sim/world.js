@@ -17,6 +17,7 @@ export const DT = 1 / TICK_HZ;
 export const DEFUSE_RANGE = 62;       // units (2-D) from the bomb; z within 64 (assumption, see docs/SIM.md)
 export const PICKUP_RANGE = 48;       // units (2-D) to pick up a dropped bomb
 export const SMOKE_DURATION = 22.06;  // s, smokegrenade_detonate -> expired in the dataset (docs/BRAIN.md)
+export const DEPLOY_S = 0.5;          // s from a weapon switch to the first shot (no game-file source; proxy)
 export const APPEAR_GAP_TICKS = 32;   // an enemy 'appears' after >= 0.5 s unseen (same as the pro reaction stat)
 const EYE = 64, EYE_DUCK = 46;
 
@@ -100,6 +101,7 @@ export class World {
         x: q.x, y: q.y, z: q.z, ai: q.ai, vx: 0, vy: 0, vz: 0, yaw, pitch: 0,
         hp: s.hp ?? 100, armor: s.armor ?? 0, helmet: !!s.helmet, alive: (s.hp ?? 100) > 0 && s.alive !== false,
         weapon_id: s.weapon_id, primary_id: s.weapon_id, secondary_id: s.secondary_id ?? null, ammo,
+        knife_id: s.knife_id ?? (s.team === 'T' ? 59 : 42),
         has_bomb: !!s.has_bomb, has_defuser: !!s.has_defuser,
         flash: 0, ducking: false, walking: false, scoped: false, grounded: true,
         reloading: false, reload_end: 0, next_fire: 0, firing: false,
@@ -324,8 +326,9 @@ export class World {
       if (a && w) { const need = w.clip - a.clip, take = Math.min(need, a.reserve); a.clip += take; a.reserve -= take; }
     }
     if (o && o.reload && !p.reloading) this.startReload(p);
-    if (o && o.switchTo != null && o.switchTo !== p.weapon_id && p.ammo[o.switchTo]) {
-      p.weapon_id = o.switchTo; p.reloading = false; p.next_fire = Math.max(p.next_fire, this.t + 0.4); p.scoped = false;
+    if (o && o.switchTo != null && o.switchTo !== p.weapon_id && (p.ammo[o.switchTo] || o.switchTo === p.knife_id)) {
+      // weapon switch; a gun needs DEPLOY_S before its first shot (unverified proxy, docs/SIM.md)
+      p.weapon_id = o.switchTo; p.reloading = false; p.next_fire = Math.max(p.next_fire, this.t + DEPLOY_S); p.scoped = false;
     }
     if (o) {
       const w = this.weapon(p);

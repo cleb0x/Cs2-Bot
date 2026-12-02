@@ -263,6 +263,27 @@ export class NavMesh {
       for (const bi of A.conn) for (const ci of this.areas[bi].conn) if (ci !== ai) consider(bi, ci);
     }
     if (best >= 0 && bs < 1000) return { ai: best, x: x1, y: y1, z: this.heightAt(best, x1, y1), blocked: false };
+    // vertex fans (many thin areas meeting in one point, e.g. door frames): any planned area on the same
+    // level that contains the target, else a bounded same-level search up to 4 hops
+    if (best < 0) {
+      if (allow) {
+        for (const ci of this.cellAreas(x1, y1)) {
+          if (allow.has(ci) && this.contains(ci, x1, y1) && Math.abs(this.heightAt(ci, x1, y1) - z) <= STEP_UP) return { ai: ci, x: x1, y: y1, z: this.heightAt(ci, x1, y1), blocked: false };
+        }
+      }
+      const seen = new Set([ai]); let frontier = [ai];
+      for (let hop = 0; hop < 4 && frontier.length && seen.size < 64; hop++) {
+        const next = [];
+        for (const u of frontier) for (const v of this.areas[u].conn) {
+          if (seen.has(v)) continue; seen.add(v);
+          const B = this.areas[v];
+          if (B.zmin - z > STEP_UP || z - B.zmax > STEP_UP) continue;
+          if (this.contains(v, x1, y1) && Math.abs(this.heightAt(v, x1, y1) - z) <= STEP_UP) return { ai: v, x: x1, y: y1, z: this.heightAt(v, x1, y1), blocked: false };
+          if (B.x0 - 40 <= x1 && x1 <= B.x1 + 40 && B.y0 - 40 <= y1 && y1 <= B.y1 + 40) next.push(v);
+        }
+        frontier = next;
+      }
+    }
     // an off-path area is entered only on the same level (no unplanned drops while following a path)
     const offPath = best >= 0 && bs - 1000 <= STEP_UP ? best : -1;
     // planned hop: a jump/drop connection (no shared edge) of the current area on the mover's path, taken when

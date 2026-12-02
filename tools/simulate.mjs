@@ -70,6 +70,7 @@ console.log(`time to aim p50 ${summary.time_to_aim_ms.quantiles_when_not_already
 console.log(`shots/kill ${summary.shots_per_kill}; hs rifle ${summary.hs_rate.rifle ? pct(summary.hs_rate.rifle.rate) : '-'} (pro ${pct(summary.reference.hs_rate.rifle)}); kill dist p50 ${summary.engagement_dist.kills.p50}`);
 if (summary.burst.rifle) console.log(`rifle pulls tap/burst/spray ${pct(summary.burst.rifle.overall.tap)} ${pct(summary.burst.rifle.overall.burst)} ${pct(summary.burst.rifle.overall.spray)} (pro ${pct(summary.reference.burst_rifle_overall.tap)} ${pct(summary.reference.burst_rifle_overall.burst)} ${pct(summary.reference.burst_rifle_overall.spray)})`);
 console.log(`duels still vs moving ${summary.duels.by_motion.me_still__opp_moving.p_win} (pro ${summary.reference.duels_by_motion.me_still__opp_moving.p_win}), n ${summary.duels.n_engagements}`);
+console.log(`stuck episodes ${summary.stuck.episodes} (${summary.stuck.seconds} s) ${JSON.stringify(summary.stuck.where.slice(0, 8))}`);
 console.log('intents labelled', JSON.stringify(summary.intents.labelled));
 console.log('intents declared', JSON.stringify(summary.intents.declared));
 console.log('pro labelled    ', JSON.stringify(summary.reference.intents_labelled));

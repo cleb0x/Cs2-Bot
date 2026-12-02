@@ -40,8 +40,22 @@ export function attachRecorder(world, opts = {}) {
     lastFire.delete(pid);
   };
 
+  const stuck = new Map();            // pid -> ticks pressing a direction without moving
+  rec.stuck = { episodes: 0, seconds: 0, where: [] };
   const hook = (wd) => {
     const t = wd.t;
+    // movement robustness: alive, wish input held, speed < 20 u/s for more than 3 s counts as stuck
+    for (const p of wd.players) {
+      if (!p.alive) { stuck.delete(p.pid); continue; }
+      const o = wd.bodies.get(p.pid)?.out;
+      const pressing = o && (o.wx || o.wy) && !p.planting && !p.defusing;
+      if (pressing && Math.hypot(p.vx, p.vy) < 20) {
+        const n = (stuck.get(p.pid) || 0) + 1;
+        stuck.set(p.pid, n);
+        if (n === 192) { rec.stuck.episodes++; rec.stuck.where.push([Math.round(p.x), Math.round(p.y), Math.round(t)]); }
+        if (n > 192) rec.stuck.seconds += 1 / 64;
+      } else stuck.delete(p.pid);
+    }
     // positions every 0.5 s
     if (wd.tick % 32 === 0) {
       const ph = phase();
@@ -169,7 +183,7 @@ export function attachRecorder(world, opts = {}) {
         kills: rec.kills, shots: rec.shots, pulls: rec.pulls,
         reactions: pendingApp.map((a) => ({ team: a.team, aimed: a.aimed, prefire: a.prefire, shot: a.shot, tAim: a.tAim, dist: Math.round(a.dist), moving: a.oMoving })),
         pos: { T: mapToObj(rec.pos.T), CT: mapToObj(rec.pos.CT) },
-        firstArrival: rec.firstArrival, declared: rec.declared, duels: rec.duels,
+        firstArrival: rec.firstArrival, declared: rec.declared, duels: rec.duels, stuck: rec.stuck,
         labels: opts.labels !== false ? labelIntents(rec.frames, w.events) : null,
       };
       return out;
@@ -304,6 +318,9 @@ export class Aggregator {
       maps.push({ key: `${side}_kills`, group: 'Kills', label: `sim ${side} kills`, ...this._heat(kd) });
     }
     out.heatmaps = { grid: { nx: S.NX, ny: S.NY, cell_px: S.CP }, maps };
+    // movement robustness
+    out.stuck = { episodes: R.reduce((a, r) => a + (r.stuck ? r.stuck.episodes : 0), 0), seconds: r3(R.reduce((a, r) => a + (r.stuck ? r.stuck.seconds : 0), 0)),
+      where: R.flatMap((r, i) => (r.stuck ? r.stuck.where.map((q) => [i, ...q]) : [])).slice(0, 50), note: 'alive, direction pressed, < 20 u/s for > 3 s' };
     // raw kill list (positions for the scorecard)
     out.kills = R.flatMap((r, i) => r.kills.map((k) => [i, r3(k.t), k.vteam, k.vx, k.vy, k.ax, k.ay, k.weapon, k.hs ? 1 : 0, k.dist]));
     out.kills_columns = ['round', 't', 'victim_team', 'vx', 'vy', 'ax', 'ay', 'weapon', 'hs', 'dist'];

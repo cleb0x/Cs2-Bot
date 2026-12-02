@@ -58,6 +58,7 @@ export const SITE_APPROACH = {
 
 const SPEED = 225;           // planning speed (u/s) for travel-time estimates
 const PLAN_BONUS = 3.0;      // score of the plan's intent (other intents start at 0)
+const PEEK_INFO = 2.0;       // peek score for checking a recent (1-6 s), close (< 1200 u) enemy position
 const EXPOSURE_K = 1.5;      // T default hold spots: weight exp(-1.5 x exposure to strong CT holds)
 const DECIDE_EVERY = 8;      // ticks (8 Hz)
 
@@ -180,17 +181,24 @@ export class RuleBrain {
         const m = this.mind(p.pid);
         const zone = (fixed && fixed.zones && fixed.zones[i]) || setup.zones[i % setup.zones.length];
         m.role = zone;
-        const spot = this._ctSpot(zone, taken);
-        m.setup = { zone, spot };
-        if (spot) taken.push(spot);
-        m.reposition = w.t + 25 + rng() * 30;
+        // two-phase setup: an early spot weighted by where CTs are at 0-20 s (aggressive info positions), then
+        // the main spot weighted by the 20-45 s positions, moved to at 12-30 s (pros give up early aggression)
+        const early = this._ctSpot(zone, taken, 'CT_pos_0_20');
+        const main = this._ctSpot(zone, taken, 'CT_pos_20_45');
+        m.setup = { zone, spot: early || main };
+        m.mainSpot = main; m.switchAt = w.t + 12 + rng() * 18;
+        if (early) taken.push(early);
+        m.reposition = w.t + 35 + rng() * 25;
       });
     }
   }
 
-  _ctSpot(zone, taken) {
+  // CT hold spot in a zone: measured hold heatmap x (optionally) the CT position heatmap of a phase
+  _ctSpot(zone, taken, phaseKey = null) {
     const places = CT_ZONES[zone];
-    return this.S.sample(this.rng, 'CT_hold_pre', (s) => places.includes(s.place), { sharpen: 1.6, avoid: taken, minDist: 300 });
+    const S = this.S;
+    return S.sample(this.rng, 'CT_hold_pre', (s) => places.includes(s.place),
+      { sharpen: 1.6, avoid: taken, minDist: 300, weight: phaseKey ? (s) => Math.pow(S.value(phaseKey, s.x, s.y) + 0.02, 1.5) : null });
   }
 
   _buildRoute(p, role, site) {
@@ -477,6 +485,10 @@ export class RuleBrain {
       } else {
         S.hold += (defending ? 1.2 : 0.4) + 1.2 * logit(pHold) + (myAwp ? 0.8 : 0);
         S.peek += 0.3 + 1.5 * logit(pPeek) - (info.enCat === 'sniper' ? 0.8 : 0) - (myAwp ? 0.6 : 0) + (th.age < 1.5 ? 0.4 : 0);
+        // information value: an enemy known close by (< 1200 u) whose position is 1-6 s old is worth checking;
+        // Ts fighting for map control in the default value it more. Cooldown of 4 s after a peek.
+        if (th.age >= 1 && th.age < 6 && th.d < 1200) S.peek += PEEK_INFO + (this.team === 'T' && this.plan.phase === 'default' ? 0.8 : 0);
+        if (m.lastPeek != null && w.t - m.lastPeek < 4) S.peek -= 2.5;
         S.push += 0.4 * adv + (info.enHp < 50 ? 1.0 : 0) - (defending ? 1.0 : 0) - 1.5 * low + 0.8 * logit(pPeek);
         S.fall_back += 1.2 * low + Math.max(0, -adv) * 0.4 - 0.5;
         S.rotate -= th.d < 900 ? 1.5 : 0.3;
@@ -706,6 +718,8 @@ export class RuleBrain {
       m.setup = { zone: m.rotate.site === 'A' ? 'A_site' : 'B', spot: m.rotate.spot };
       m.rotate = null;
     }
+    // early aggressive spot -> main spot (unless in a fight)
+    if (m.mainSpot && w.t > m.switchAt && !info.contact) { m.setup.spot = m.mainSpot; m.mainSpot = null; }
     // mid-round reposition inside the zone (pros move after giving info)
     if (m.setup && m.reposition && w.t > m.reposition && !info.contact && !(info.threat && info.threat.age < 3)) {
       m.reposition = null;
@@ -752,7 +766,7 @@ export class RuleBrain {
           if (pk) {
             cmd.peek = { spot: pk.spot, cover: kind === 'wide' ? null : pk.cover, kind, threat: { x: tgt.x, y: tgt.y, z: tgt.z }, hold: 0.8 + this.rng() * 0.8 };
             cmd.look = { at: { x: tgt.x, y: tgt.y, z: tgt.z } };
-            m.peekN++;
+            m.peekN++; m.lastPeek = w.t;
             break;
           }
           // no peek spot within reach: walk toward the threat instead

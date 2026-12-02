@@ -389,7 +389,7 @@ export class Body {
     const half = Math.atan2(14, dist) * R2D;
     const fireThr = Math.max(2.2, half + 1.5);
     const wpn = w.weapon(p);
-    if (!wpn) return;
+    if (!wpn || !w.cb.isGun(p.weapon_id)) return;
     const cat = wpn.category;
     const a = p.ammo[p.weapon_id];
     if (!a || a.clip <= 0 || p.reloading) return;
@@ -422,6 +422,15 @@ export class Body {
 
   _weaponHousekeeping() {
     const w = this.w, p = this.p, out = this.out;
+    out.switchTo = null;
+    // knife out while running a long way with no known enemy close (pros run with the knife: 250 u/s,
+    // combat.json speeds.by_category.run.knife); the gun comes back on any sign of danger
+    const wantKnife = this._wantKnife();
+    if (p.weapon_id === p.knife_id) {
+      if (!wantKnife) out.switchTo = this._gunToUse();
+      return;
+    }
+    if (wantKnife && !p.reloading) { out.switchTo = p.knife_id; return; }
     const a = p.ammo[p.weapon_id];
     if (!a || p.reloading) return;
     const wpn = w.weapon(p);
@@ -433,7 +442,6 @@ export class Body {
       else if (p.secondary_id != null && p.ammo[p.secondary_id]) out.switchTo = p.secondary_id;
       return;
     }
-    out.switchTo = null;
     // back to the primary after a pistol switch, once safe
     if (p.weapon_id !== p.primary_id && p.ammo[p.primary_id] && this.target == null && (!this.lost || w.t - this.lost.t > 1.5)) {
       if (p.ammo[p.primary_id].clip > 0 || p.ammo[p.primary_id].reserve > 0) out.switchTo = p.primary_id;
@@ -441,6 +449,28 @@ export class Body {
     // tactical reload when nothing is visible for 2.5 s and the clip is below 40%
     if (this.target == null && a.clip < 0.4 * wpn.clip && a.reserve > 0 && (!this.lost || w.t - this.lost.t > 2.5) &&
         !(w.sees.get(p.pid) || new Set()).size && !this.cmd.noReload) out.reload = true;
+  }
+
+  _gunToUse() {
+    const p = this.p;
+    const ok = (id) => id != null && p.ammo[id] && (p.ammo[id].clip > 0 || p.ammo[id].reserve > 0);
+    return ok(p.primary_id) ? p.primary_id : ok(p.secondary_id) ? p.secondary_id : p.primary_id;
+  }
+
+  _wantKnife() {
+    const w = this.w, p = this.p, cmd = this.cmd;
+    if (p.knife_id == null || this.cmd.noKnife) return false;
+    if (this.target != null || (this.lost && w.t - this.lost.t < 3) || (this.hurtBy && w.t - this.hurtBy.t < 3)) return false;
+    if ((w.sees.get(p.pid) || new Set()).size) return false;
+    if (cmd.mode !== 'run' || cmd.action || cmd.peek || cmd.dir) return false;
+    if (cmd.intent !== 'rotate' && cmd.intent !== 'fall_back') return false;
+    if (!this.path || this.remainingPath() < 500) return false;
+    // no enemy known within 1600 u in the last 6 s (team memory), and not inside the enemy's half of the map early
+    for (const e of w.memory[p.team].enemies.values()) {
+      if (e.dead || e.source === 'none') continue;
+      if (w.t - e.t < 6 && Math.hypot(e.x - p.x, e.y - p.y) < 1600) return false;
+    }
+    return true;
   }
 
   debug() {
