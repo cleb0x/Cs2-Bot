@@ -143,6 +143,13 @@ const value = Object.fromEntries(CLS.map((c) => [c, Q(teamRounds.filter((t) => t
 const nonPistol = players.filter((p) => p.n !== 0 && p.n !== 12);
 const allRounds = results.reduce((s, r) => s + r.history.length, 0);
 const saves = results.reduce((s, r) => s + r.history.reduce((a, h) => a + h.saves.length, 0), 0);
+const savesBy = (side) => results.reduce((s, r) => s + r.history.reduce((a, h) => a + h.saves.filter((q) => q.team === side).length, 0), 0);
+// survivors of the losing team by how the round ended (T: time ran out / defused; CT: exploded)
+const survBy = {};
+for (const t of lost) {
+  const k = `${t.side}_${t.reason}`;
+  (survBy[k] ||= { rounds: 0, survivors: 0 }); survBy[k].rounds++; survBy[k].survivors += t.survivors;
+}
 const pickups = results.reduce((s, r) => s + r.history.reduce((a, h) => a + h.pickups.length, 0), 0);
 const intentAgree = teamRounds.filter((t) => t.cls !== 'pistol');
 const economy = {
@@ -152,7 +159,9 @@ const economy = {
   money_start: Q(nonPistol.map((p) => p.money_start)), money_freeze_end: Q(nonPistol.map((p) => p.money_freeze_end)),
   save: { survivors_per_lost_round: r3(mean(lost.map((t) => t.survivors))), share_of_players: r3(mean(lost.map((t) => t.survivors)) / 5),
     by_side: { T: r3(mean(lost.filter((t) => t.side === 'T').map((t) => t.survivors))), CT: r3(mean(lost.filter((t) => t.side === 'CT').map((t) => t.survivors))) },
-    n: lost.length, team_saves_per_round: r3(saves / allRounds) },
+    n: lost.length, team_saves_per_round: r3(saves / allRounds),
+    team_saves_per_round_by_side: { T: r3(savesBy('T') / allRounds), CT: r3(savesBy('CT') / allRounds) },
+    survivors_by_side_and_reason: Object.fromEntries(Object.entries(survBy).sort().map(([k, v]) => [k, { rounds: v.rounds, survivors_per_lost_round: r3(v.survivors / v.rounds) }])) },
   drops_per_team_round: r3(mean(fr.map((t) => t.drops))), pickups_per_round: r3(pickups / allRounds),
   rounds_per_match: { ...Q(rpm, 1), mean: r3(mean(rpm)), n: rpm.length, overtime_share: r3(mean(rpm.map((n) => +(n > 24)))) },
   t_win_by_half: halves, kill_awards_per_team_round: { ...Q(ka), mean: r3(mean(ka)) }, equipment_value: value,
@@ -195,5 +204,5 @@ console.log(`pistol conversion ${pct(economy.pistol_conversion.share)}   ${pct(R
 console.log(`money at buy start p50 ${economy.money_start && economy.money_start.p50} (pro ${R.money_start && R.money_start.p50}); left at freeze end p50 ${economy.money_freeze_end && economy.money_freeze_end.p50} (pro ${R.money_freeze_end && R.money_freeze_end.p50})`);
 console.log(`survivors per lost round T ${economy.save.by_side.T} CT ${economy.save.by_side.CT} (pro ${R.save && R.save.by_side.T} / ${R.save && R.save.by_side.CT}); drops per force/full team-round ${economy.drops_per_team_round} (pro ${R.drops_per_team_round})`);
 console.log(`rounds per match mean ${economy.rounds_per_match.mean} (pro ${R.rounds_per_match && R.rounds_per_match.mean}); T win 1st half ${pct(halves.first.t_win)} 2nd ${pct(halves.second.t_win)} (pro ${pct(R.t_win_by_half && R.t_win_by_half.first.t_win)} ${pct(R.t_win_by_half && R.t_win_by_half.second.t_win)})`);
-console.log(`kill awards per team-round mean ${economy.kill_awards_per_team_round.mean} (pro ${R.kill_awards_per_team_round && R.kill_awards_per_team_round.mean}); pickups/round ${economy.pickups_per_round}; team saves/round ${economy.save.team_saves_per_round}`);
+console.log(`kill awards per team-round mean ${economy.kill_awards_per_team_round.mean} (pro ${R.kill_awards_per_team_round && R.kill_awards_per_team_round.mean}); pickups/round ${economy.pickups_per_round}; team saves/round ${economy.save.team_saves_per_round} (T ${economy.save.team_saves_per_round_by_side.T}, CT ${economy.save.team_saves_per_round_by_side.CT})`);
 if (summary.outcomes) console.log(`full-buy rounds: T win ${pct(summary.outcomes.t_win)} plant ${pct(summary.outcomes.plant_rate)} (pro ${pct(summary.reference.outcomes.t_win)} ${pct(summary.reference.outcomes.plant_rate)})`);
