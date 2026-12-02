@@ -136,6 +136,9 @@ export class TeamMemory {
     this.dmgPending = [];       // damage not yet called { t, obs, pid, dmg }
     this.enemiesAlive = 0;
     this.t = null;
+    // the last time any teammate saw an enemy (seen_by holds only who sees him NOW): the team contact age of the
+    // gait (web/js/sim/gait.js; build_movement.team_step_features computes the same per step). Not in the snapshot.
+    this.lastSeenT = -Infinity;
   }
 
   _entry(p, t) {
@@ -176,6 +179,7 @@ export class TeamMemory {
       const obs = { x: pt.x, y: pt.y, z: pt.z, t, source: 'seen' };
       this._setDirect(o, tg, { ...obs });
       teamObs.set(tg, obs);
+      this.lastSeenT = t;
     }
     const listeners = world.players.filter((p) => p.team === this.side && p.alive);
     for (const s of sounds) {

@@ -25,6 +25,7 @@ import { LearnedBrain } from './learnedbrain.js';
 import { makeDuel, arrivalSampler } from './tactics.js';
 import { makeBelief } from './belief.js';
 import { K as KNOWLEDGE } from '../brain/knowledge.js';
+import { makeGait } from './gait.js';
 
 export { DT, TICK_HZ };
 export const BRAINS = ['rules', 'learned'];
@@ -36,6 +37,7 @@ const FILES = {
   model: 'data/brain/model.json', scenarios: 'data/scenarios/', proRef: 'data/sim/pro_reference.json',
   utility: 'data/stats/utility.json', aim: 'data/stats/aim.json',
   decisions: 'data/brain/decisions.json', retake: 'data/stats/retake.json',
+  movement: 'data/stats/movement.json',
 };
 
 // Build a fetch-like function from an injected file reader (Node): readFile(path) -> Promise<Buffer|Uint8Array>.
@@ -81,6 +83,9 @@ export async function loadContext(opts = {}) {
   // [team-decisions] optional: the measured CT save-or-retake choice (cs2bot/stats/build_retake.py)
   let retake = opts.retake ?? null;
   if (!retake) { try { const r = await f(base + FILES.retake); if (r.ok) retake = await r.json(); } catch { retake = null; } }
+  // optional: measured pro movement (cs2bot/stats/build_movement.py); without it the bodies keep the brain's modes
+  let movement = opts.movement ?? null;
+  if (!movement && opts.movement !== false) { try { const r = await f(base + FILES.movement); if (r.ok) movement = await r.json(); } catch { movement = null; } }
   let los = opts.los;
   if (!los) {
     const r = await f(base + FILES.geometry);
@@ -95,6 +100,7 @@ export async function loadContext(opts = {}) {
     duel: makeDuel(combat), arrival: arrivalSampler(combat.times), human: makeHumanModel(combat),
     aim, aimModel: makeAimModel(aim),
     knowledge: KNOWLEDGE, brainModel: opts.brainModel || null, proRef, utility, decisions, retake,
+    movement: movement || null, gait: makeGait(movement),
   };
   ctx.spots = buildSpots({ nav, map, heatmaps });
   ctx.belief = makeBelief(ctx.spots, nav);
