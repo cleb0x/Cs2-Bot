@@ -288,7 +288,8 @@ def player_buys(r, p):
         m0=m0, inv0=inv0, a0=a0, h0=h0, k0=k0, prim0=prim0, prim1=prim1, held=held_cat(prim0), received=received,
         prim_buy=bought_prim, sec_buy=sec[0] if sec else 0, armor=at, kit=int(k1 and not k0), nades=nades,
         spend=spend, cost=cost, resid=resid + (price(received) if received else 0), lost_prim=[i for i in lost if cat(i) in PRIM_CATS],
-        value_fe=equip_value(inv1, a1, h1, k1), money_fe=p["money_fe"],
+        value_fe=equip_value(inv1, a1, h1, k1), money_fe=p["money_fe"], nades_fe=nades_of(inv1),
+        armor_fe=0 if a1 <= 0 else (2 if h1 else 1), kit_fe=int(bool(k1)),
     )
 
 
@@ -640,14 +641,29 @@ def fit_team_model(teamrows):
 
 # ---------------------------------------------------------------- player buys
 BASKET_COLS = ["cls", "money", "held", "awper", "prim", "sec", "armor", "kit", "smoke", "flash", "he", "molotov", "decoy",
-               "armor0", "helmet0", "kit0", "prim0"]
+               "armor0", "helmet0", "kit0", "prim0", "smoke_fe", "flash_fe", "he_fe", "molotov_fe", "decoy_fe", "armor_fe", "kit_fe"]
+NFE = BASKET_COLS.index("smoke_fe")
 
 
 def basket_row(p):
     cls = ["pistol"] + CLASSES
     return [cls.index(p["team"]["cls"]), int(p["m0"]), int(p["held"] if not p["received"] else held_cat(p["received"])), int(p["awper"]),
             int(p["prim_buy"]), int(p["sec_buy"]), int(p["armor"]), int(p["kit"])] + [int(p["nades"].get(k, 0)) for k in NADE_KINDS] + [
-            int(p["a0"]), int(p["h0"]), int(p["k0"]), int(p["prim0"] or p["received"])]
+            int(p["a0"]), int(p["h0"]), int(p["k0"]), int(p["prim0"] or p["received"])] + [
+            int(p["nades_fe"].get(k, 0)) for k in NADE_KINDS] + [int(p["armor_fe"]), int(p["kit_fe"])]
+
+
+def armor_goal(row, armor, helmet):
+    """Armor to buy for a row's loadout: what the pro bought, else the armor he held at freeze end if the player has none
+    (or the helmet he held). The simulator uses the same rule (economy.js armorGoal)."""
+    if row[6]:
+        return row[6]
+    held = row[NFE + 5]
+    if held and armor <= 0:
+        return held
+    if held == 2 and not helmet:
+        return 2
+    return 0
 
 
 def basket_cost(row, money, armor, helmet, kit, prim, sec, nades, side="T"):
@@ -657,13 +673,13 @@ def basket_cost(row, money, armor, helmet, kit, prim, sec, nades, side="T"):
         c += price(row[4])
     if row[5] and row[5] != sec:
         c += price(row[5])
-    c += armor_cost(row[6], armor, helmet)
-    if row[7] and not kit:
+    c += armor_cost(armor_goal(row, armor, helmet), armor, helmet)
+    if side == "CT" and (row[7] or row[NFE + 6]) and not kit:
         c += KIT
     total = sum(nades.values())
-    for k, cnt in zip(NADE_KINDS, row[8:13]):
+    for k, cnt in zip(NADE_KINDS, row[NFE:NFE + 5]):
         lim = 2 if k == "flash" else 1
-        add = max(0, min(cnt, lim - nades.get(k, 0), 4 - total))
+        add = max(0, min(cnt - nades.get(k, 0), lim - nades.get(k, 0), 4 - total))
         total += add
         c += add * price({"smoke": 45, "flash": 43, "he": 44, "molotov": 46 if side == "T" else 48, "decoy": 47}[k])
     return c
@@ -749,7 +765,9 @@ def fit_baskets(prows):
             "note": "rows = every train player's own buy: cls index into classes.names, money at the buy start, kept primary "
                     "category (0 none, 1 SMG/shotgun/MG/SSG 08, 2 rifle, 3 AWP/auto; a received drop counts as kept), AWPer "
                     "(the player who held the AWP most often in that half), primary bought (item id, 0 none), pistol bought, "
-                    "armor (0 none, 1 kevlar, 2 kevlar+helmet), kit, grenades bought; then the holdings before the buy. "
+                    "armor (0 none, 1 kevlar, 2 kevlar+helmet), kit, grenades bought; then the holdings before the buy; then the grenades "
+                    "the armor (0 / 1 / 2) and the kit he held at freeze end. The grenades, armor and kit of a row are a loadout: the simulator "
+                    "buys what the player lacks of it (a survivor who kept grenades buys fewer). "
                     "The simulator draws one row with weight exp(-0.5 ((money_row - money) / bandwidth)^2) among the rows of the "
                     "same (side, class, kept, AWPer) that the player can afford (backing off to (class, kept), class, all when "
                     "fewer than min_n rows match). eval: log-loss / accuracy of the bought primary category x armor on val/test."}

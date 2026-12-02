@@ -189,9 +189,18 @@ await test('in-round saves read only own team, scoreboard, the bomb as the team 
   assert.deepEqual(a.ct, b.ct);
   const keys = Object.keys(a.all[0]).sort();
   assert.deepEqual(keys, [...ctx.economy.saves.features].sort());
-  // without a kill or the plant there is no draw
+  // a mid-round scenario draws once at its start (right after its last kill or plant), then only at kills and the plant
   sim.loadScenario(JSON.parse(JSON.stringify(sc)), { seed: 3 });
+  const alive0 = sim.world.players.filter((p) => p.alive && p.brain === 'rules').length;
   sim.step(2);
+  if (!sim.world.events.some((e) => e.type === 'kill' || e.type === 'plant')) assert.equal(sim.world.econ.decisions, alive0);
+  sim.step(60);
+  const d1 = sim.world.econ.decisions;
+  if (!sim.world.events.some((e) => e.type === 'kill' || e.type === 'plant')) assert.equal(d1, alive0);
+  // a round from t = 0: no draw before the first kill
+  const full = JSON.parse(await fs.readFile(path.join(root, 'web/data/scenarios/full_round_rifles.json'), 'utf8'));
+  sim.loadScenario(full, { seed: 3 });
+  sim.step(64 * 5);
   if (!sim.world.events.some((e) => e.type === 'kill' || e.type === 'plant')) assert.equal(sim.world.econ.decisions, 0);
 });
 

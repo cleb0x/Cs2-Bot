@@ -189,21 +189,34 @@ export function makeEconomy(ctx) {
   // ------------------------------------------------------------ player buys (kernel-weighted pro baskets, economy.json baskets)
   const B = model ? model.baskets : null;
   const COL = B ? Object.fromEntries(B.columns.map((c, i) => [c, i])) : {};
+  // a row's grenades, armor and kit are a loadout (what the pro held at freeze end): the player buys what he lacks of it.
+  // Armor: what the pro bought, else the armor he held if the player has none, or the helmet he held (build_economy armor_goal).
+  const FE = B && COL.smoke_fe != null;
+  const nadeGoal = (r, k) => (FE ? r[COL[k + '_fe']] : r[COL[k]]);
+  function armorGoal(r, inv) {
+    if (r[COL.armor] || !FE) return r[COL.armor];
+    const held = r[COL.armor_fe];
+    if (held && inv.armor <= 0) return held;
+    if (held === 2 && !inv.helmet) return 2;
+    return 0;
+  }
   function basketCost(r, side, inv) {
     let c = 0;
     if (r[COL.prim] && r[COL.prim] !== inv.primary) c += price(r[COL.prim]);
     if (r[COL.sec] && r[COL.sec] !== inv.secondary) c += price(r[COL.sec]);
-    c += armorCost(r[COL.armor], inv.armor, inv.helmet);
-    if (r[COL.kit] && !inv.kit) c += KIT;
+    c += armorCost(armorGoal(r, inv), inv.armor, inv.helmet);
+    if (side === 'CT' && (r[COL.kit] || (FE && r[COL.kit_fe])) && !inv.kit) c += KIT;
     let total = NADE_KINDS.reduce((s, k) => s + (inv.nades[k] || 0), 0);
     for (const k of NADE_KINDS) {
-      const add = Math.max(0, Math.min(r[COL[k]], RULES.nadeLimits[k] - (inv.nades[k] || 0), RULES.nadeLimits.total - total));
+      const have = inv.nades[k] || 0;
+      const add = Math.max(0, Math.min(FE ? nadeGoal(r, k) - have : r[COL[k]], RULES.nadeLimits[k] - have, RULES.nadeLimits.total - total));
       total += add;
       c += add * nadePrice(side, k);
     }
     return c;
   }
-  function candidates(side, cls, held, awper, money, inv) {
+  // money: what he can spend now; kmoney: his money at the buy start (a drop giver's pro row also counts the drop he paid)
+  function candidates(side, cls, held, awper, money, inv, kmoney = money) {
     const rows = B.rows[side];
     const ci = CLASSES.indexOf(cls);
     const tries = [(r) => r[0] === ci && r[2] === held && r[3] === awper, (r) => r[0] === ci && r[2] === held, (r) => r[0] === ci, () => true];
@@ -215,10 +228,10 @@ export function makeEconomy(ctx) {
       if ((r[COL.prim] !== inv.primary && !canBuy(side, r[COL.prim])) || (r[COL.sec] !== inv.secondary && !canBuy(side, r[COL.sec]))) continue;
       const cost = basketCost(r, side, inv);
       if (cost > money) continue;
-      out.push({ r, cost, w: Math.exp(-0.5 * ((r[1] - money) / h) ** 2) });
+      out.push({ r, cost, w: Math.exp(-0.5 * ((r[1] - kmoney) / h) ** 2) });
     }
     // a money level far from every pro row of the situation: fall back to the nearest affordable rows
-    if (out.length && out.every((o) => o.w < 1e-12)) for (const o of out) o.w = Math.exp(-Math.abs(o.r[1] - money) / h);
+    if (out.length && out.every((o) => o.w < 1e-12)) for (const o of out) o.w = Math.exp(-Math.abs(o.r[1] - kmoney) / h);
     return out;
   }
   function applyBasket(r, side, inv) {
@@ -226,12 +239,14 @@ export function makeEconomy(ctx) {
     const o = { ...inv, nades: { ...inv.nades } };
     if (r[COL.prim] && r[COL.prim] !== o.primary) { o.primary = r[COL.prim]; bought.push(r[COL.prim]); }
     if (r[COL.sec] && r[COL.sec] !== o.secondary) { o.secondary = r[COL.sec]; bought.push(r[COL.sec]); }
-    const ac = armorCost(r[COL.armor], o.armor, o.helmet);
-    if (ac > 0) { bought.push(r[COL.armor] === 2 ? (o.armor >= 100 ? 'helmet' : 'vesthelm') : 'kevlar'); o.armor = 100; if (r[COL.armor] === 2) o.helmet = true; }
-    if (r[COL.kit] && !o.kit) { o.kit = true; bought.push('kit'); }
+    const ag = armorGoal(r, o);
+    const ac = armorCost(ag, o.armor, o.helmet);
+    if (ac > 0) { bought.push(ag === 2 ? (o.armor >= 100 ? 'helmet' : (o.helmet ? 'kevlar' : 'vesthelm')) : 'kevlar'); o.armor = 100; if (ag === 2) o.helmet = true; }
+    if (side === 'CT' && (r[COL.kit] || (FE && r[COL.kit_fe])) && !o.kit) { o.kit = true; bought.push('kit'); }
     let total = NADE_KINDS.reduce((s, k) => s + (o.nades[k] || 0), 0);
     for (const k of NADE_KINDS) {
-      const add = Math.max(0, Math.min(r[COL[k]], RULES.nadeLimits[k] - (o.nades[k] || 0), RULES.nadeLimits.total - total));
+      const have = o.nades[k] || 0;
+      const add = Math.max(0, Math.min(FE ? nadeGoal(r, k) - have : r[COL[k]], RULES.nadeLimits[k] - have, RULES.nadeLimits.total - total));
       for (let i = 0; i < add; i++) bought.push(NADE_ID[side][k]);
       o.nades[k] = (o.nades[k] || 0) + add; total += add;
     }
@@ -285,7 +300,10 @@ export function makeEconomy(ctx) {
         // giver: by the measured money rank of givers among the teammates who can pay for it
         const ranked = others.slice().sort((a, b) => money.get(b.pid) - money.get(a.pid) || a.pid - b.pid);
         const rw = ranked.map((_, i) => (D.donor[`rank_${i + 1}`] || { share: 0 }).share);
-        const ok = ranked.map((q, i) => (money.get(q.pid) >= price(gid) ? rw[i] : 0));
+        // a giver keeps a primary for himself: he kept one, or can still buy the side's rifle (450 of 463 pro givers hold a
+        // primary at freeze end, 408 of them a kept one)
+        const canGive = (q) => money.get(q.pid) >= price(gid) && (isPrimary(inv.get(q.pid).primary) || money.get(q.pid) - price(gid) >= price(MAIN_RIFLE[side]));
+        const ok = ranked.map((q, i) => (canGive(q) ? rw[i] : 0));
         if (!ok.some((x) => x > 0)) continue;
         const g = ranked[rng.weighted(ok)];
         money.set(g.pid, money.get(g.pid) - price(gid));
@@ -304,7 +322,7 @@ export function makeEconomy(ctx) {
       const m = money.get(p.pid);
       const pi = inv.get(p.pid);
       const held = heldCat(pi.primary);
-      const cand = candidates(side, res.cls, held, p.awper ? 1 : 0, m, pi);
+      const cand = candidates(side, res.cls, held, p.awper ? 1 : 0, m, pi, p.money);
       const rec = res.players[p.pid];
       if (cand.length) {
         const pick = cand[rng.weighted(cand.map((c) => c.w))];
