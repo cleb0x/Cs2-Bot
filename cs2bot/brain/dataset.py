@@ -5,7 +5,7 @@
   python -m cs2bot.brain.dataset --matches b622e9b30d 2762714ec0
   python -m cs2bot.brain.dataset --include-extra       # also the 200 'extra' matches (split 'extra', train-only)
 
-Writes /home/user/cs2-data/processed/brain/features/<match_id>.npz (one per match) and manifest.json.
+Writes $CS2_BRAIN_DIR (default $CS2BOT_DATA/processed/brain)/features/<match_id>.npz (one per match) and manifest.json.
 Matches already built with the current FEATURE_VERSION are skipped unless --force.
 
 npz arrays (N samples): own [N,5,F_OWN] f32, enemy [N,5,F_EN] f32, glob [N,F_G] f32, own_mask/enemy_mask
@@ -23,6 +23,7 @@ from pathlib import Path
 
 import numpy as np
 
+from cs2bot import paths
 from cs2bot.data import load as L
 
 from . import constants as C
@@ -31,7 +32,7 @@ from . import knowledge as K
 from . import labels as LB
 from . import rounddata as R
 
-OUT = Path(os.environ.get("CS2_BRAIN_DIR", "/home/user/cs2-data/processed/brain"))
+OUT = paths.BRAIN_DIR
 
 
 def side_samples(rd, kn: dict, lb: dict, side: str) -> dict:

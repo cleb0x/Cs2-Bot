@@ -4,7 +4,9 @@ Read `docs/DESIGN.md` first. The file formats shared between parts are in `docs/
 
 ## How bots are modelled
 
-The owner's rule: "skip the most probability tables that isnt needed and can be done with mesure ments instead of probability."
+The owner's rule: "skip the most probability tables that isnt needed and can be done with mesure ments instead of probability", and "do everything that way."
+
+The rule applies to every part of the bot, not only flashes and aim: perception, reactions, aim, movement, peeks, callouts and team knowledge, decisions, utility, economy and buys, and saves.
 
 - Model the mechanism a real player goes through: perception (field of view, line of sight, smoke, hearing), reaction delay, turn and move speed, aim and spread against hitboxes.
 - Measure its parameters from the pro data, and let outcomes emerge.
@@ -27,6 +29,7 @@ The owner's rule: "skip the most probability tables that isnt needed and can be 
 
 ## Workflow
 
+- Setup, prerequisites (Python venv, Node 22, Playwright) and where data lives: `docs/SETUP.md`. Local data paths come from `cs2bot/paths.py` (`CS2BOT_DATA`), never hard-coded.
 - Each piece of work lands as its own branch and pull request.
 - Run the relevant tests before opening one:
   - Python: `pytest tests/`

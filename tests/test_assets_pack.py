@@ -1,8 +1,10 @@
 import glob
 import json
+import os
 import shutil
 import struct
 import subprocess
+import sys
 from pathlib import Path
 
 import pytest
@@ -32,7 +34,8 @@ def test_weapons_json():
 
 
 def test_sample_weapon_ids_all_mapped():
-    files = glob.glob("/home/user/cs2-data/hf-sample/labels/*/*/states.parquet")
+    from cs2bot import paths
+    files = glob.glob(str(paths.HF_SAMPLE_DIR / "labels/*/*/states.parquet"))
     if not files:
         pytest.skip("no hf sample")
     import pandas as pd
@@ -80,6 +83,25 @@ def test_spawns_and_sites_are_where_expected():
 
 
 @pytest.mark.skipif(shutil.which("node") is None, reason="node not available")
-def test_los_node_tests():
-    r = subprocess.run(["node", str(ROOT / "tests" / "los_parity.mjs")], capture_output=True, text=True)
+def test_los_node_tests(tmp_path):
+    """Geometry/BVH checks plus parity with awpy on 20,000 cases.
+
+    If the cases file is missing, it is generated into tmp_path (needs awpy and awpy-data). If that is
+    impossible the parity part is reported as SKIPPED with a reason, never as a silent pass.
+    """
+    from cs2bot import paths
+    env = dict(os.environ)
+    cases = Path(env.get("LOS_CASES") or paths.LOS_CASES)
+    if not cases.exists():
+        cases = tmp_path / "los_cases.json"
+        g = subprocess.run([sys.executable, "-m", "cs2bot.assets.make_los_cases", "20000", str(cases)],
+                           capture_output=True, text=True, cwd=ROOT, timeout=900)
+        if g.returncode != 0 or not cases.exists():
+            env["LOS_SKIP_OK"] = "1"
+            r = subprocess.run(["node", str(ROOT / "tests" / "los_parity.mjs")], capture_output=True, text=True, env=env)
+            assert r.returncode == 0, r.stdout + r.stderr  # the non-parity checks still must pass
+            pytest.skip("LOS parity NOT run: could not generate cases (needs awpy + awpy-data): " + (g.stderr or g.stdout)[-300:])
+    env["LOS_CASES"] = str(cases)
+    r = subprocess.run(["node", str(ROOT / "tests" / "los_parity.mjs")], capture_output=True, text=True, env=env)
     assert r.returncode == 0, r.stdout + r.stderr
+    assert "parity:" in r.stdout, "parity check did not run:\n" + r.stdout

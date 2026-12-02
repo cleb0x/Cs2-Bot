@@ -9,6 +9,8 @@ Scope for now: one map (**de_dust2**) in a top-down simulator. Integration with 
   - A flash that pops 0.2 s after it comes into view gets no reaction. A flash a player watches in the air for a second does.
   - Do not use hand-set or tabulated outcome probabilities such as "chance to look away from a flash" or "chance to hit at this distance".
   - Randomness is allowed only where it is genuinely unmeasurable per event. A reaction-delay distribution is an example. Even then it must be a distribution fitted to data, not a guess.
+- **Everything is measured.** This covers perception, reactions, aim, movement and peeks, callouts and shared team knowledge, decisions, utility, and economy (buys, saves, drops). Game rules come from the game files.
+  - Where a player makes a choice (what to buy, whether to push), the bot samples from what pros chose in the same full situation. The model is fitted to the data and looks at everything the player knows together: own HP, teammates, what the team has seen and called, numbers, time, bomb and money.
 - **Only what the player could know.** No information reaches a bot or a training example that the player could not have had at that moment.
 - **Every number has a source.** Use game files, measured pro data, or a proxy that is listed as a proxy in the docs.
 

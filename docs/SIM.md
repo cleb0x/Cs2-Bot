@@ -8,17 +8,18 @@ node tools/simulate.mjs --scenario full_round_rifles --rounds 4 --seed 1 --brain
     --out web/data/sim/sim_learned.json                                          # 95 s
 node tools/simulate.mjs --scenario full_round_rifles --rounds 4 --seed 1 --brainT learned --brainCT rules \
     --out web/data/sim/sim_learnedT_vs_rulesCT.json                              # 55 s
-node tests/sim_engine.mjs                                                         # 15 tests, about 14 s
+node tests/sim_engine.mjs                                                         # 21 tests, about 20 s
 NODE_PATH=/opt/node22/lib/node_modules node tests/sim_browser.mjs                # the core in headless Chromium
-NODE_PATH=/opt/node22/lib/node_modules node tools/sim_stills.mjs --scenario full_round_rifles --seed 7 \
-    --times 12.9,31.1,70.5,109.6 --trail 12 --out docs/img/sim_round.png          # radar stills
-NODE_PATH=/opt/node22/lib/node_modules node tools/sim_stills.mjs --scenario full_round_rifles --seed 8 \
-    --times 12.6,30.7,35.6,66.8 --trail 12 --out docs/img/sim_round_b.png
+NODE_PATH=/opt/node22/lib/node_modules node tools/sim_stills.mjs --scenario full_round_rifles --seed 4 \
+    --times 12,36.3,50.8,68.2 --trail 12 --out docs/img/sim_round.png             # radar stills
+NODE_PATH=/opt/node22/lib/node_modules node tools/sim_stills.mjs --scenario full_round_rifles --seed 24 \
+    --times 12,31.1,66.4,75.5 --trail 12 --out docs/img/sim_round_b.png
 NODE_PATH=/opt/node22/lib/node_modules node tools/sim_stills.mjs --scenario ten_hp_corner --seed 2 \
     --times 85.1,87,92 --belief CT --thoughts 5 --zoom 650,2330,2.6 --trail 6 --out docs/img/sim_ten_hp.png \
     --title "10 HP in a corner (ten_hp_corner, seed 2): the CT's intent probabilities (thoughts) and the CT team's enemy belief from memory only"
 /home/user/cs2-venv/bin/python tools/sim_pro_reference.py                        # web/data/sim/pro_reference.json (3 min)
 /home/user/cs2-venv/bin/python -m cs2bot.stats.build_utility                     # web/data/stats/utility.json (30 s)
+/home/user/cs2-venv/bin/python -m cs2bot.stats.build_behaviour --jobs 4          # web/data/stats/behaviour.json (12 min; 4 s cached)
 /home/user/cs2-venv/bin/python -m cs2bot.stats.build_comms --jobs 2               # web/data/stats/comms.json: callout delay (5 min; 30 s cached)
 /home/user/cs2-venv/bin/python -m cs2bot.brain.decisions build --jobs 2           # decision samples of the 40 matches (6 min)
 /home/user/cs2-venv/bin/python -m cs2bot.brain.decisions dump && node tools/eval_legacy_decisions.mjs   # former hand-set scores on val/test
@@ -33,16 +34,16 @@ node tools/sim_timeline.mjs web/data/sim/sim_rules.json                         
 
 ![A simulated round with an A execute](img/sim_round.png)
 
-The figure shows a full round between two rule brains (`full_round_rifles`, seed 7, plan "A short"). Lines are each player's last 12 s, dashes are the planned nav paths, x marks deaths, the labels are the current intents; fires are orange discs, smokes grey discs, a flash pop a white glow, and a white ring marks a flashed player:
+The figure shows a full round between two rule brains (`full_round_rifles`, seed 4, plan "A split (long + short)"). Lines are each player's last 12 s, dashes are the planned nav paths, x marks deaths, the labels are the current intents; fires are orange discs, smokes grey discs, a flash pop a white glow, a white ring marks a flashed player, and a dashed white line with a dot is a grenade in flight on its arc:
 
-- 12.9 s: default utility from the measured lineups: the CT incendiary in upper tunnel (10.8 s), the T molotov on catwalk (11.3 s) and the CT flash over Long (12.8 s) for the Long CT's info play.
-- 31.1 s: the A short execute: smokes on CT spawn and under A, two T molotovs on ExtendedA, a CT incendiary on short stairs, and a T flash that has just blinded the CT under A for 3.3 s (white ring; the CT next to him, facing away, gets a 1 s back-flash).
-- 70.5 s: the plant on A after a long fight (3 v 1).
-- 109.6 s: just before the explosion.
+- 12 s: default utility from the measured lineups: T molotovs and smokes, CT incendiaries and an HE on the T approaches (10.4-11.6 s), T flashes over Long doors and in tunnels (9.4-12.1 s; the 12.1 s one blinds its thrower for 0.9 s and a teammate for 1.8 s).
+- 36.3 s: the A split: a T flash from short has just blinded the CT on ExtendedA for 3.0 s (white ring; the thrower got 1 s); he dies 1.2 s later. Ts push from short and Long.
+- 50.8 s: the plant on A (48.8 s), 3 v 3.
+- 68.2 s: the retake: the last CT's flash (68.0 s) blinds the last T for 4.3 s (white ring, top right); the CT kills him at 72.1 s and defuses at 79.4 s.
 
 ![A simulated round with a B execute](img/sim_round_b.png)
 
-The second round (seed 8, "B rush") starts with CT utility on the T approaches (incendiaries in upper and lower tunnel, HE on Long doors and upper tunnel), then a B rush with T molotovs on the B site and smokes on B doors (30.7 s), a T flash that blinds the B anchor for 3 s (35.6 s), the plant at 48 s and a CT retake that ends with the defuse (66.8 s).
+The second round (seed 24, "B rush") starts with CT HE grenades on the T approaches and a T flash over Long doors that blinds the Long CT for 3.7 s (10.0 s), then the B execute through upper tunnel: smokes and molotovs on the site (25-27 s) and a T flash that blinds the B anchor for 3.5 s and a second CT for 1.8 s (30.9 s; at 31.1 s two more T flashes are in the air). The Ts plant at 64.4 s (2 v 1); the last CT's retake flash (75.3 s) blinds both Ts for 5.0 and 2.0 s (white rings), he kills both and defuses at 85.7 s.
 
 ## Architecture
 
@@ -67,12 +68,13 @@ The second round (seed 8, "B rush") starts with CT utility on the T approaches (
 | `tools/sim_stills.mjs` | Radar stills (Node simulation, drawn by `render.js` in headless Chromium) |
 | `tools/sim_pro_reference.py` | Pro round outcomes per buy type, written to `web/data/sim/pro_reference.json` |
 | `cs2bot/stats/build_utility.py` | Pro grenade usage and grenade rules measured from the 40 annotated matches, written to `web/data/stats/utility.json` |
+| `cs2bot/stats/build_behaviour.py` | Pro view, movement and grenade reactions at 64 Hz (the grenade-reaction parameters and the "Movement and view" reference), written to `web/data/stats/behaviour.json` |
 | `tools/sim_compare.mjs`, `tools/sim_timeline.mjs` | Realism targets of runner summaries (outcomes, reach, reaction, pulls, heatmap correlations); deaths by phase and alive counts at the plant against pro numbers |
 
 **Tick order** (`World.step`, dt = 1/64 s):
 
 1. Smokes pop and expire; a smoke that pops on a fire starts putting it out.
-2. Grenades: releases of throws in progress, flash / HE / molotov detonations, fire damage and expiry, fire knowledge.
+2. Grenades: releases of throws in progress, perception of the grenades in flight, flash / HE / molotov detonations, fire damage and expiry, fire knowledge.
 3. Perception:
    - seen pairs every 2 ticks, using `brain.computeSeenPairs` (frustum, static LOS, smokes); a blinded observer sees nothing;
    - sounds: footsteps, the previous tick's shots, plant and defuse sounds;
@@ -112,7 +114,7 @@ Every number is from the game files (`weapons.json` = `weapons.vdata`, CS2 `conv
 |---|---|---|
 | Inventory | At most 4 grenades, 2 flashes, 1 of each other kind; `molotov` is the molotov (id 46) for T and the incendiary (48) for CT | `ammo_grenade_limit_total 4`, `ammo_grenade_limit_flashbang 2` (competitive cfg), `ammo_grenade_limit_default 1` |
 | Throw | The grenade is out for 0.5 s (no shooting, crosshair on the target), then released; the gun needs 0.5 s to come back. A throw is aborted (grenade kept) if an enemy is engaged before the release. The throw makes a sound (step radius, 1100 u). | **Proxy** (no file source for the throw animation) |
-| Flight | Flash and HE detonate 1.61 / 1.62 s after the release; a molotov lands after min(2, 0.7 + d / 1050) s; smokes unchanged | Measured: detonation − last tick holding the grenade, p50 1.61 / 1.62 / 1.67 s (n 5,048 / 2,335 / 3,327; molotov fitted at the median throw distance 1,015 u); `molotov_throw_detonate_time 2` |
+| Flight | Flash and HE detonate 1.61 / 1.62 s after the release; a molotov lands after min(2, 0.7 + d / 1050) s; smokes unchanged. In flight a flash, HE or molotov is a point on a ballistic arc from the thrower's eye at the release to the detonation point (gravity 320 u/s², the flight time above); players can see it (see Grenade reactions) | Measured: detonation − last tick holding the grenade, p50 1.61 / 1.62 / 1.67 s (n 5,048 / 2,335 / 3,327; molotov fitted at the median throw distance 1,015 u); `molotov_throw_detonate_time 2`. Gravity 0.4 × `sv_gravity` 800. The arc is the same reconstruction as the pro measurement; bounces are not simulated |
 | Landing | A lineup lands at its measured centre with the measured scatter (Rayleigh sigma = cluster spread / 1.18); a direct throw scatters 60 u + 6% of the distance | Spread: `utility.json` lineups; direct-throw scatter: **proxy** |
 | Flash blindness | dur = 5.355 × band × (1 − d / 3000) s, band 1 / 0.7 / 0.4 / 0.2 for cos(view, flash) ≥ 0.6 / 0.3 / 0 / below; d from the eye; needs LOS from the flash to the eye (static geometry and smokes), else × 0.15 if the chest is visible, else nothing. Everyone in range, teammates and the thrower included. | Median fit of 2,099 pro `player_blind` events (`utility.json` `flash.fit`): 60% of the events lie within 2% of the formula; 20% are at 0.1-0.25 × (partly hidden flashes, hence the × 0.15 proxy for chest-only visibility) |
 | Blind | The player sees nobody (seen pairs dropped) while the remaining time is > 30% of the total, i.e. flash amount ≥ 0.7, and only after a full flash (≥ 1.2 s); `flash` (remaining s) and flag 64 are set in the state | 0.7 = `sv_flashed_amount_for_blind_kill`; linear fade and the 1.2 s minimum are **proxies** |
@@ -120,7 +122,35 @@ Every number is from the game files (`weapons.json` = `weapons.vdata`, CS2 `conv
 | Fire | Lifetime 7 s (molotov) / 5.5 s (incendiary); one damage tick every 0.2 s while inside, ramping 1, 2, ... 8 HP per tick (40 HP/s), armor ignored; outside, the ramp falls back by 1 per tick; teammates × 0.85 | `inferno_flame_lifetime 7`, `inferno_flame_lifetime_incendiary 5.5`, `inferno_damage 40`, `inferno_damage_timer 0.2`. Measured: durations p50 7.02 / 5.50 s (n 1,577 / 1,745), 2,233 burn hurts every 13 ticks with 0 armor damage, first hit after ≥ 2 s outside is 1 HP in 308 of 544 cases, 8 HP steady |
 | Fire area | Radius 206 u (T) / 170 u (CT) around the landing point projected on the nav mesh, 80% of it at the start growing to 100% in 1.5 s; z within 90 u | Measured p90 distance of burn hurts from the origin (T 206, CT 170 u), p90 175 / 161 u in the first 0.5 s. Spread speed: **proxy** fitted to these numbers (`inferno_max_range 150` / `_ct 110` are the flame spread ranges) |
 | Extinguish | A smoke popping within 125 u (2-D) of a fire's origin puts it out after 0.28 s; a molotov that lands inside a smoke goes out at once | Measured: of smokes that popped on a burning fire, 79% put it out within 100 u, 50% at 100-150 u, 3% at 150-200 u; delay p50 0.28 s (n 266). In-smoke landing: CS rule |
-| Avoidance | Players perceive a molotov / HE about to land in reach 0.8 s before (line of sight to the landing point or within 600 u, or own team) and step away with P 0.75 (0.3 while fighting); enemies who see a flash in front of them coming or heard the throw turn 110° away and step back with P 0.7 at 0.9 s before the pop; the thrower's team (call) keeps or turns its view at least 110° away from it with P 0.85 at 0.45 s, wherever it faces | **Proxies**, chances calibrated so grenade damage and blinds per round come close to `utility.json` (see Results) |
+| Reactions | Turning away from a flash and stepping away from a molotov / HE are a perception → reaction-delay → turn mechanism with measured parameters, not chances (next section). The earlier hand-set chances (P 0.85 / 0.7 / 0.75 / 0.3) and warning times (0.45 / 0.9 / 0.8 s) are gone | `behaviour.json` (`cs2bot/stats/build_behaviour.py`) |
+
+### Grenade reactions (`grenades.js` perception, `body.js` reaction)
+
+The owner watched the Sandbox and saw bots "looking into the wall where enemies usually are flashing, but … without a flash being there". The cause was the old avoidance rule: the thrower's whole team turned 110° away with P 0.85 from every team flash popping within 2,400 u, whatever they faced and whether or not they could see the pop point; enemies who could see it coming did the same with P 0.7 and also stepped back. It is replaced by the mechanism a player goes through. Every parameter is measured from the 64 Hz pro data by `cs2bot/stats/build_behaviour.py` (`behaviour.json`; 40 matches, 4,810 reconstructed flash flights, 1,462 players in reach of a molotov / HE at its release).
+
+1. **Flight.** A thrown flash, HE or molotov is a point on its ballistic arc from the release to the detonation (see Flight above). The pro measurement reconstructs every pro grenade the same way, from the `grenade_thrown` release (thrower's eye) to the `*_detonate` / `inferno_startburn` point and tick.
+2. **Perception** (`Grenades._perceive`, every tick while in flight):
+   - **sight:** the projectile is inside the player's 106° frustum with a clear line of sight (static geometry and smokes) and he is not blind;
+   - **the call:** the thrower's teammates know about a team flash at the release. This is measured, not assumed: 85% of the teammates who never had the projectile in view (n 300) still turned away, against 7.5% in a placebo window 3 s earlier with the same pop point (n 903);
+   - **the thrower** knows his own flash from the start.
+   Nothing else triggers a reaction: no warning timer and no "flash expected here".
+3. **Reaction delay** (sight and call): lognormal, median 0.553 s, σ 1.49, fitted by maximum likelihood with the pop as censoring. A flash that pops before the delay is over gets no reaction. The turn starts at the later of the end of the delay and the measured lead before the pop (p50 0.52 s, p10-p90 0.28-1.03 s, from pros who perceived the flash at least 1.2 s before it popped): players who perceive it early keep their angle until shortly before the pop.
+4. **Decision:** he turns only if the blind time his view would give (the flash formula above) exceeds his tolerance, a logistic draw (a 3.22 s, s 0.62 s, fitted jointly with the delay). A pop without line of sight gives 0 s and never makes anyone turn. From the reaction until the pop he does not turn into the flash: if the brain's look target would give a blind above his tolerance, he turns away instead. A player who is fighting (has a target) keeps fighting.
+5. **The thrower** has no delay. He turns the thrower lead before the pop (p50 0.73 s) if the blind exceeds his own tolerance (logistic a 1.32 s, s 2.21 s, fitted on 846 throwers with LOS to their own pop; pros turn away 73.5% of the time).
+6. **The turn:** the view goes to `theta` off the pop point on the nearer side (`theta` drawn from the measured end angle, p50 126°, p10-p90 90-168°) with the fast tracking spring, and stays there until the pop plus the measured turn-back delay (p50 0.16 s, p90 0.64 s; 95% of pros turn back within 2 s). Then he returns to the view he had, unless the brain has a new look target.
+7. **Molotov / HE:** an enemy who sees the projectile reacts after a lognormal delay (median 1.43 s, σ 1.38, n 998) and steps straight away from the landing point if he is within reach (fire radius + 40 u, HE 250 u). He stops when out of reach, at the landing + 0.3 s, or on a target. There is no step-back for flashes any more.
+
+Fit quality (observed share of pros who turned away against the fitted mechanism; players not in a fight, pop point in LOS and in view when perceived):
+
+| Visible time before the pop (s), sight | 0-0.25 | 0.25-0.5 | 0.5-0.75 | 0.75-1 | 1-1.25 | 1.25-1.7 |
+|---|---|---|---|---|---|---|
+| n | 534 | 477 | 301 | 164 | 80 | 59 |
+| Observed | 0.03 | 0.13 | 0.22 | 0.36 | 0.50 | 0.59 |
+| Fitted | 0.03 | 0.19 | 0.29 | 0.36 | 0.43 | 0.47 |
+
+By channel: sight 0.174 observed / 0.196 fitted (n 1,615), call 0.552 / 0.504 (n 785). The thrower fit by predicted blind (bins 2.5-3.25 / 3.25-3.75 / 3.75-4.25 / 4.25-6 s): observed 0.68 / 0.69 / 0.80 / 0.82, fitted 0.67 / 0.73 / 0.76 / 0.82. The molotov / HE step: observed 0.01 / 0.08 / 0.19 / 0.31 / 0.47 / 0.48 against fitted 0.01 / 0.09 / 0.22 / 0.32 / 0.43 / 0.52 for 0-0.25 / 0.25-0.5 / 0.5-0.75 / 0.75-1 / 1-1.5 / 1.5-2.5 s visible. The fitted curve is too flat for flashes seen 1.25 s or more (0.47 against 0.59, n 59).
+
+`body.js` `DEFAULT_REACTIONS` holds the same numbers for a context without `behaviour.json` (the Sandbox); `tests/sim_engine.mjs` checks that they are equal. `behaviour.json` was built on the 768 valid rounds of the loader before PR #16, the same rounds as `combat.json`, `heatmaps.json` and `utility.json` on main. A `--no-cache` rebuild uses the fixed loader (more recovered rounds) and should be done together with the other stats files.
 
 ### Perception and knowledge (no wallhack)
 
@@ -251,7 +281,7 @@ Test cases:
 
 - A flick is a minimum-jerk curve toward the moving target, overshooting by N(4%, 5%) of the amplitude (clipped to −8% … 20%).
 - Then a critically damped tracking spring takes over (ω = 22 rad/s, up to 900°/s), with tremor (Ornstein-Uhlenbeck, sd 0.3°, τ 0.15 s). This produces the micro-corrections.
-- Without a target the crosshair moves with a softer spring (ω = 15 rad/s, up to 540°/s; was 9) toward the brain's look target; a 30° change is within 5° after about 0.22 s. Turning away from a flash uses the tracking spring.
+- Without a target the crosshair moves with a softer spring (ω = 15 rad/s, up to 540°/s; was 9) toward the brain's look target; a 30° change is within 5° after about 0.22 s. Turning away from a flash, and for 0.3 s the turn back, use the tracking spring (pros: 90% of the turn in p50 0.20 s, peak p50 883°/s).
 - For 1 s after losing a target, the player keeps aiming at its last seen position.
 - After a hit by an unseen attacker, the player turns to the attacker's position as the team knows it (shot sound).
 
@@ -382,8 +412,11 @@ The thoughts panel shows `intent_probs` (the masked distribution the bot sampled
 **Crosshair placement**, in order of preference:
 
 1. a fresh threat from memory (< 3 s, < 1800 u): the **appearance point**, where he would first become visible on his nav path toward the player (path walked in 32 u steps from him, first point in static LOS from the eye at head height), recomputed when he moved > 100 u or after 0.5 s; else his position;
-2. when holding with a measured yaw (`*_hold_*` yaw field), the appearance points of the remembered enemies (< 8 s) and of the 6 most likely enemy spots within 2500 u, inside ±60° of the yaw; points within 6° are merged and the most likely one is held (the second with P 0.3), re-chosen every 1.5-4 s; else the most likely visible spot, else the measured yaw ± 8°;
-3. when moving, the most likely visible enemy point within 110° of the path direction (12 LOS tests), kept for up to 1.6 s while it stays in front and farther than 250 u.
+2. when the threat's information is older than 3 s, his appearance point stays the crosshair target (up to 8 s) as long as the team learns nothing new about the enemies, instead of the view swinging back to the hold angle on a timer;
+3. when holding with a measured yaw (`*_hold_*` yaw field), the appearance points of the remembered enemies (< 8 s) and of the 6 most likely enemy spots within 2500 u, inside ±60° of the yaw; points within 6° are merged and the most likely one is held; else the most likely visible spot, else the measured yaw;
+4. when moving, the most likely visible enemy point within 110° of the path direction (12 LOS tests).
+
+The point is kept until there is a reason to change it (before this pass: re-drawn every 1.5-4 s with a 30% chance of taking the second point, and ± 8° random yaw offsets). The reasons are: the team learned something new about the enemies (a new sighting, sound or death in team memory; checked at most every 0.5 s), the point is no longer valid from where the player stands (out of the cone, behind him, closer than 250 u), or, when moving, 3 s since the last check. A new point replaces the current one only if it is at least 1.5× as likely (hysteresis). While waiting for his own info-play flash, a CT looks toward the spot he is about to take (the spot's measured yaw is meant for the spot and often faced a wall from where he waited).
 
 Candidates are the enemy side's measured spots: for T `CT_hold_pre`; for CT the T positions at 20-75 s; after the plant the other side's `*_pos_post`. Remembered enemies are added with weight 3·exp(−age / 6 s). Appearance points depend only on geometry, so they are cached per (enemy cell, player position on a 32 u grid) while no smoke is active (included in the rule-brain cost below).
 
@@ -515,9 +548,20 @@ Round i uses seed `seed + i`. The definitions mirror the pro measurements, so th
   intents: { declared: {...}, declared_n, labelled: {...}, labelled_n },
   stuck: { episodes, seconds, where, note },
   utility: { per_round: { T|CT: { smoke, flash, he, molotov } }, enemies_blinded_per_flash: { T, CT },
-             teammates_blinded_per_flash: { T, CT }, enemy_blind_s: {p10..p90, n}, team_blind_s: {...},
+             teammates_blinded_per_flash: { T, CT }, self_blinded_per_flash: { T, CT }, enemy_blind_s: {p10..p90, n}, team_blind_s: {...},
              he_enemy_damage_per_round: { T, CT }, fire_enemy_damage_per_round: { T, CT } },
-  reference: { group, outcomes, deaths_per_round, reaction_ms, ..., intents_labelled, utility (same layout, from utility.json) } }
+  behaviour: { motion: { alive_s, calm_s, still_share, yaw_speed_calm_dps: {p50..p99}, view_still_share_calm, yaw_reversals_per_s_calm,
+                         yaw_reversals_per_s_engaged, slow_path_over_net: {p10..p90, mean, n, share_over_2}, move_reversals_per_moving_s,
+                         move_reversals_per_moving_s_engaged, moving_s_calm, engaged_s, big_turns_per_min, unexplained_big_turns_per_min,
+                         big_turn_causes: { enemy_seen, enemy_heard, hurt, grenade, teammate_death, own_action, path_corner, round_start, none },
+                         big_turns_n, wall_150_share, wall_150_share_still, wall_samples },
+               flash: { records, with_los, turned_away_share: { team|enemy: {share, n} }, turn_curve: { team|enemy|all: [{bin, n, turned}] },
+                        turn_curve_not_engaged, turn_amount_deg, theta_after_turn_deg, turn_dur90_s, turn_peak_speed_dps, turn_back_after_pop_s,
+                        turn_back_share_within_2s, turned_without_seeing, blind_s: { turned, not_turned }, engaged_share,
+                        thrower: { n, turned_share, blind_s } },
+               dodge: { molotov|he: { n, out_share_by_vis: [{bin, n, turned}], stepped_after_seeing_by_vis } } },
+  reference: { group, outcomes, deaths_per_round, reaction_ms, ..., intents_labelled,
+               utility (same layout, from utility.json; blinded per flash from flash.per_flash[group]), behaviour (behaviour.json) } }
 ```
 
 Definitions:
@@ -529,6 +573,7 @@ Definitions:
 - **Moving:** speed > 34% of max speed.
 - **Duels:** first damage between two players followed by a kill within 4 s.
 - **Grenades:** detonations per round by the thrower's side (`smoke`, `flash`, `he`, `molotov` events, as `utility.json` counts detonations); blinds of at least 0.1 s; damage to enemies only (HE `hurt`s and fire ticks).
+- **Behaviour:** the 64 Hz definitions of `behaviour.json` applied to the simulated trajectories (`recorder.js` `behaviourTracker` / `behaviourMetrics`, mirroring `build_behaviour.py`; listed under "Movement, view and grenade reactions" below). `turned` in the curves is the share of players who turned ≥ 60° away (`out` for molotov / HE: out of reach at the landing). `attachRecorder(world, { behaviour: false })` turns the tracker off.
 - **Intents:**
   - `declared`: the brains' picks, at 8 Hz.
   - `labelled`: the pro label rules of docs/BRAIN.md, applied to the simulated trajectories at 2 Hz. It uses true positions and smoke-aware LOS for the peek rule, so it is the like-for-like comparison with the pro label distribution.
@@ -571,15 +616,99 @@ Built by `python -m cs2bot.stats.build_utility` (30 s; per-match samples cached 
 - **Usage, full buy, per round** (detonations): T 3.5 smokes, 5.3 flashes, 0.9 HE, 2.7 molotovs; CT 3.6 smokes, 3.3 flashes, 3.0 HE, 3.2 incendiaries. CTs throw most of theirs in the first 20 s (CT HE 1.6 and incendiaries 1.9 per round before 20 s).
 - **Lineups:** greedy density clusters of the detonation points (radius 160 u smokes, 260 u flashes, 220 u HE, 180 u molotovs; at least 8 detonations), 207 lineups covering 84-97% of the detonations of each kind and side; named after the nav place under the landing point. The most common: CT smoke on Long doors (82% of rounds), CT incendiary in upper tunnel (69%, at 9.5 s), T smoke on mid doors (72%, 13 s), CT HE on mid doors (66%, 4 s), T flash over Long doors (84%, 9 s).
 - **Loadouts** at 1 s after freeze end, full buy: T smoke 0.90, flash 1.38, molotov 0.77, HE 0.28 per player (most common set smoke + 2 flashes + molotov, 40%); CT smoke 0.95, flash 0.94, incendiary 0.80, HE 0.72 (smoke + flash + incendiary + HE, 57%).
-- **Damage to enemies per full-buy round:** HE T 5.4 / CT 21.6, fire T 8.0 / CT 6.8. Enemies blinded per flash T 0.18 / CT 0.16 (blind p50 2.65 / 3.03 s), teammates 0.16 / 0.18 (p50 0.97 s).
+- **Damage to enemies per full-buy round:** HE T 5.4 / CT 21.6, fire T 8.0 / CT 6.8. Enemies blinded per flash T 0.87 / CT 0.74 (blind p50 2.65 / 3.03 s), teammates 0.67 / 0.85 (p50 0.97 s). These rates come from the 6 matches that log `player_blind` (`utility.json` `flash.per_flash`).
+
+## Movement, view and grenade reactions (64 Hz)
+
+The owner watched the Sandbox and said the bots "are wiggling around a lot" and "look into the wall where enemies usually are flashing … without a flash being there". These metrics track that from now on (scorecard group "Movement and view"). The definitions are the docstring of `cs2bot/stats/build_behaviour.py` (pros, 64 Hz Parquet, 40 matches, 768 rounds, 140 h of alive time) and `recorder.js` `behaviourMetrics` (bots, the same code paths on the simulated 64 Hz trajectories):
+
+- **calm:** alive, not blind, no enemy seen within ± 1 s, no own shot within ± 1 s, not hurt in the last 1 s; **engaged:** alive, not blind, not calm;
+- **yaw reversals:** sign changes between yaw-speed samples of ≥ 20°/s at most 0.25 s apart, per second; **velocity reversals:** a heading change > 135° between 16 Hz velocity samples (≥ 40 u/s) at most 0.25 s apart, per second of moving time; **dithering:** 1 s calm windows with 32-130 u walked, path / net displacement;
+- **big turn:** the yaw changes by more than 60° within 0.5 s. It is attributed to the first cause found from 2 s before to 0.25 s after it: enemy seen, enemy heard (footsteps, shots), hurt, grenade (detonation within 2000 u, or a projectile in view), teammate death within 2000 u (3 s before), own action (shot, throw), path corner (heading change > 45° at ≥ 80 u/s), round start (first 3 s), else **none (unexplained)**. Team callouts are not a cause, for pros or bots;
+- **wall:** the horizontal view ray from the eye hits geometry within 150 u (8 Hz, alive, not blind);
+- **flash turned away:** players within 2000 u with LOS from the eye to the pop point whose angle between view and pop point rose by ≥ 60° in the last 1 s before the pop. The curve uses the whole flight, players whose pop point was in view when they perceived it, binned by how long the projectile had been visible before the pop;
+- **molotov / HE:** players in reach of the landing point at the release (fire radius + 40 u, HE 250 u), out of reach at the landing.
+
+![Flash reactions before / after](img/sim_behaviour_before_after.png)
+
+The figure shows the same seeds and times with the code before this pass (main `d97f53e`) and after it. Before, every teammate of the thrower turned toward a wall for flashes that could not blind them: 5 bots in seed 1 and 5 in seed 8, and the white labels mark them. After, nobody turns; the dashed lines are the flashes in flight on their arcs.
+
+Bots: 300 rounds per side (seeds 1-300, three runs of 100); pro: `behaviour.json`.
+
+| Measure | Pro | Before | After |
+|---|---|---|---|
+| Standing still (< 10 u/s), share of alive time | 19.6% | 64.5% | 65.2% |
+| View still on calm ticks (\|yaw speed\| < 1°/s) | 52.4% | 60.7% | 63.8% |
+| Yaw speed p90 on calm ticks | 50°/s | 41°/s | 32°/s |
+| Yaw reversals per calm / engaged second | 0.25 / 0.61 | 0.10 / 0.29 | 0.09 / 0.29 |
+| Slow 1 s windows with path > 2 × net | 22.8% | 2.5% | 1.6% |
+| Velocity reversals per calm / engaged moving second | 0.29 / 0.41 | 0.043 / 0.15 | 0.035 / 0.14 |
+| Big turns per minute | 10.9 | 8.0 | 6.6 |
+| **Unexplained big turns per minute** | 1.69 | 1.90 | **1.63** |
+| Facing a wall within 150 u (all / standing still) | 17.0 / 22.8% | 14.7 / 15.1% | 14.5 / 15.0% |
+| **Flash: teammates with LOS to the pop who turned away** | 34.2% (n 2,431) | 48.7% | **31.7%** |
+| **Flash: enemies with LOS to the pop who turned away** | 19.8% (n 3,472) | 41.2% | **18.2%** |
+| Flash: throwers with LOS to their own pop who turned away | 73.5% | 90.9% | 83.3% |
+| Flash: angle between view and pop after the turn, p50 | 126° | 110° | 132° |
+| Flash: 90% of the turn reached in / peak turn speed, p50 | 0.20 s / 883°/s | 0.23 s / 785°/s | 0.25 s / 869°/s |
+| Flash: turn back after the pop, p50 | 0.16 s | 0.14 s | 0.13 s |
+| Flash: blind p50, turned away / did not | 0.96 / 3.60 s | 0.80 / 3.75 s | 0.88 / 3.77 s |
+| HE: players in reach moving at the release | 55.6% | 30-34% | 25-31% |
+| HE: out of reach at the landing, moving / still at the release | 33 / 16% | 36-41 / 26-35% | 24-31 / 5-8% |
+| Molotov: out of reach at the landing, moving / still | 35 / 13% | 47-60 / 40-48% | 37-45 / 6-9% |
+
+(Ranges are the three 100-round runs.)
+
+Turned away from a flash by how long the projectile was visible before the pop (share, n in brackets; all relations, pooled):
+
+| Visible (s) | never | 0-0.25 | 0.25-0.5 | 0.5-0.75 | 0.75-1 | 1-1.25 | 1.25+ |
+|---|---|---|---|---|---|---|---|
+| Pro | 0.81 (567) | 0.03 (712) | 0.14 (684) | 0.24 (453) | 0.36 (294) | 0.39 (193) | 0.41 (381) |
+| Before | 0.94 (186) | 0.05 (44) | 0.11 (45) | 0.51 (45) | 0.58 (48) | 0.83 (36) | 0.76 (113) |
+| After | 0.74 (65) | 0.07 (54) | 0.19 (103) | 0.29 (77) | 0.34 (53) | 0.50 (44) | 0.60 (140) |
+
+Reading it:
+
+- **Wiggle.** At 64 Hz the bots do not jitter more than pros, before or after. They reverse their view and their steps less often than pros (0.09 against 0.25 yaw reversals per calm second; 0.035 against 0.29 velocity reversals), and they stand still 65% of the time against 20%. What the owner saw as wiggling were episodes: turns to a wall and back for every team flash, an enemy step back for flashes in front, and the holding crosshair re-drawn every 1.5-4 s between angles with a random ± 8°. All three are gone. The remaining unexplained big turns (1.63 per minute, pro 1.69) come mostly from the brain's look target: checking the most likely enemy point in front while rotating, the look-ahead at path corners, and threats the player knows only from team memory (callouts). The diagnostic was a one-off script that tagged the look branch at each turn.
+- **Flashes:** the share who turn away now matches pros for teammates (31.7% against 34.2%) and enemies (18.2% against 19.8%), the turn ends at the pro angle, and blinds have the pro durations: enemies blinded p50 2.83 s against 0.92 s before (pro 2.65 / 3.03 s). The curve rises with the visible time as the pro curve does. It is higher at 1.25 s and more (0.60 against 0.41): mostly teammates who watched their thrower throw, who turn away 66% of the time where pros turn 39%. The fitted call channel does not separate teammates who see the throw from those who do not (pros: 39% against 85%).
+- **Molotov / HE:** the old rule stepped still players out of reach 26-48% of the time, whether or not they had seen the grenade. Now only a perceived grenade makes a still player step away (5-9% get out, pros 13-16%). Bots in reach are moving far less often than pros (25-31% against 56%), and that is the main reason they get out less. Fewer escapes raise the HE damage (next section).
 
 ## Results: rule brain on `full_round_rifles`
 
-Two samples are reported. `sim_rules.json` is the committed 100-round run (seeds 1-100, intent labels on). A 100-round win rate has a standard error of about 5 points, so the before/after comparison also uses 1,200 rounds (seeds 20001-21200, `--no-labels`) of the code before this pass (main `5b5a62e`) and of the current code. On those 1,200 rounds the code before this pass gives a T win rate of 56.1 ± 1.4%; the 51% of the earlier `sim_rules.json` was a favourable draw of seeds 1-100. The comparison group is the pro **full-buy** rounds (both teams with at least 4 players with armor and a rifle or sniper); pro durations and plant times are live time, so they include tactical pauses (17% of full-buy rounds last more than 120 s).
+`sim_rules.json` is the committed 100-round run (seeds 1-100, intent labels on); on it the current code gives T 47%, plants 77%. A 100-round win rate has a standard error of about 5 points, so each before/after comparison uses more rounds: 300 rounds (seeds 1-300) for the behaviour pass, and 1,200 rounds (seeds 20001-21200, `--no-labels`) for the previous pass (main `5b5a62e` against its result; there the code before that pass gave a T win rate of 56.1 ± 1.4%, and the 51% of the earlier `sim_rules.json` was a favourable draw of seeds 1-100). The comparison group is the pro **full-buy** rounds (both teams with at least 4 players with armor and a rifle or sniper); pro durations and plant times are live time, so they include tactical pauses (17% of full-buy rounds last more than 120 s).
 
-### Before / after on the targets of this pass
+### Before / after: behaviour pass (grenade reactions, crosshair placement)
 
-"Before" = main `5b5a62e`, "after" = this branch. Values are 100 rounds (seeds 1-100) / 1,200 rounds (seeds 20001-21200).
+"Before" = main `d97f53e` (sim code unchanged since), "after" = this branch; 300 rounds each (seeds 1-300, three runs of 100, the same seeds on both sides), the same recorder on both sides. A 300-round win rate has a standard error of 2.9 points. Pro = full-buy rounds; blinded per flash from `utility.json` `flash.per_flash.full_buy` (the corrected 6-match rates); thrower self-blinds from `behaviour.json` (flash_duration states, all rounds).
+
+| Measure | Before | After | Pro |
+|---|---|---|---|
+| T win | 57.0 ± 2.9% | 50.7 ± 2.9% | 50.8% |
+| Plant rate | 77.0% | 78.7% | 56.9% |
+| `ct_killed` / `t_killed` | 18.0 / 13.3% | 18.0 / 15.7% | 31.0 / 32.4% |
+| `bomb_exploded` / `bomb_defused` / `time_ran_out` | 39.0 / 21.0 / 8.7% | 32.7 / 29.0 / 4.7% | 19.8 / 11.3 / 5.5% |
+| Deaths per round before the plant, T / CT | 2.29 / 2.33 | 2.26 / 2.24 | 3.02 / 2.42 |
+| Deaths per round after the plant, T / CT | 0.89 / 0.78 | 1.09 / 0.82 | 0.55 / 0.70 |
+| Reaction p10 / p50 / p90 (ms) | 125 / 302 / 729 | 134 / 307 / 745 | 141 / 297 / 641 |
+| Already aimed at appearance | 0.534 | 0.541 | 0.653 |
+| CT reach Long doors / Catwalk / Middle | 58 / 43 / 35% | 60 / 43 / 36% | 60 / 58 / 60% |
+| Heatmap r, mean of the 14 maps (lowest: CT post-plant) | 0.656 (0.37) | 0.656 (0.43) | |
+| Enemies blinded per flash, T / CT | 0.42 / 0.37 | 0.38 / 0.35 | 0.87 / 0.74 |
+| Teammates blinded per flash, T / CT | 0.40 / 0.31 | 0.42 / 0.35 | 0.67 / 0.85 |
+| Thrower blinded by his own flash, T / CT | 0.29 / 0.27 | 0.30 / 0.29 | 0.36 / 0.51 |
+| Enemy / teammate blind p50 (s) | 0.92 / 0.88 | **2.83** / 0.96 | 2.65-3.03 / 0.97 |
+| HE damage to enemies per round, T / CT | 4.0 / 22.8 | 7.5 / **39.1** | 5.4 / 21.6 |
+| Fire damage to enemies per round, T / CT | 6.1 / 5.4 | 6.8 / 5.6 | 8.0 / 6.8 |
+| Runner cost (ms per tick, incl. the recorder; machine shared) | 0.19 | 0.22 | |
+
+- Outcomes, reaction, aim, reach and heatmaps are unchanged within noise. The T win rate moved 6.3 points toward pro, which is 1.5 standard errors of the difference, so it is not a measured effect. Defuses rose (21 → 29%, pro 11%) and explosions fell (39 → 33%, pro 20%): retake flashes now blind for their full time.
+- Every heatmap moved by less than 0.02 except CT post-plant positions (+0.056).
+- Flashes blind for pro durations now (enemies p50 2.83 s), because players who see a flash late no longer turn away with a fixed chance. Bot flashes still reach fewer players than pro flashes (0.35-0.42 enemies per flash against 0.74-0.87), so the remaining gap is where and when flashes are thrown, not the reaction.
+- **Regression: HE damage.** CT HE damage rose from 22.8 to 39.1 per round (pro 21.6). The old rule moved 26-35% of the still players in reach out of the blast whether or not they had perceived the grenade. That matched the pro damage, but for the wrong reason. Now a still player escapes only if he sees the grenade in time (5-8%, pros 16%). Bots in reach are also moving less than half as often as pros (25-31% against 56%). The fix belongs to movement (bots stand still 65% of the time against 20%), not to a dodge chance.
+
+### Before / after on the targets of the previous pass
+
+"Before" = main `5b5a62e`, "after" = the code of that pass (before the behaviour pass). Values are 100 rounds (seeds 1-100) / 1,200 rounds (seeds 20001-21200).
 
 | Measure | Before | After | Pro | Target |
 |---|---|---|---|---|
@@ -613,14 +742,14 @@ Grenades, 1,200 rounds (per round, by the thrower's side; pro = full-buy rounds 
 | Measure | T sim | T pro | CT sim | CT pro |
 |---|---|---|---|---|
 | Smokes / flashes / HE / molotovs thrown | 2.3 / 3.0 / 0.75 / 2.9 | 3.5 / 5.3 / 0.87 / 2.7 | 2.7 / 1.9 / 2.8 / 3.6 | 3.6 / 3.3 / 3.0 / 3.2 |
-| Enemies blinded per flash | 0.41 | 0.18 | 0.36 | 0.16 |
-| Teammates blinded per flash | 0.41 | 0.16 | 0.35 | 0.18 |
+| Enemies blinded per flash | 0.41 | 0.87 | 0.36 | 0.74 |
+| Teammates blinded per flash | 0.41 | 0.67 | 0.35 | 0.85 |
 | Enemy blind duration p50 (s) | 0.92 (both sides) | 2.65 | | 3.03 |
 | HE damage to enemies | 4.0 | 5.4 | 20.9 | 21.6 |
 | Fire damage to enemies | 6.1 | 8.0 | 5.9 | 6.8 |
 
 - Grenade counts and HE / fire damage are close to pro. Smokes and flashes are thrown less (no flash-peeks, fewer mid-round smokes).
-- Flashes reach about twice as many players as pro flashes, mostly as short back-flashes (p50 0.9 s against 2.65 s); a flash shorter than 1.2 s does not blind (see Grenades). Pro players are rarely in view of a flash; the sim's players are in view more often and then turn away.
+- **Correction:** the pro blinded-per-flash numbers first used here (0.18 / 0.16) were about 5× too low. `player_blind` is logged in only 6 of the 40 matches, but the blinds were divided by the flashes of all 40 (fixed in `build_utility.py`; the pro values above are now the 6-match full-buy rates). Bot flashes reach about half as many enemies as pro flashes, not twice as many. They are mostly short back-flashes (p50 0.9 s against 2.65 s); a flash shorter than 1.2 s does not blind (see Grenades). The flash-avoidance chances in the Grenades table were calibrated toward the wrong number; they are now replaced by the measured reaction mechanism (see "Before / after: behaviour pass" below for the new rates). The flash-peek experiment was reverted for the same wrong reason and still needs redoing against the corrected rates.
 - Turning the planned utility off for one side on 1,200 rounds (measured before the last two fixes: retake flashes, flash calls): T utility off → T win 55.3 ± 1.4%, CT utility off → 59.4 ± 1.4%, against 57.2 ± 1.4% with all utility on the same seeds (that run had the throw sound off, which made no difference).
 
 Positions and timings:
@@ -703,7 +832,7 @@ Loading the context (assets, LOS BVH, nav, spots, `utility.json`) takes about 30
 
 ## Tests (`node tests/sim_engine.mjs [--quick]`)
 
-There are 15 tests, all passing:
+There are 21 tests, all passing:
 
 1. Movement: acceleration and stop times against the closed-form Source formulas, mode speeds, counter-strafe.
 2. Nav containment: 10k random steps stay on the mesh and never cross geometry at knee height.
@@ -718,8 +847,14 @@ There are 15 tests, all passing:
 11. Plant 200 ticks, explosion at +40 s, defuse 5 s / 10 s, and a defuse restart after moving.
 12. Determinism: the same seed gives the same event log and positions; another seed differs; the compared round contains smokes, flashes, HE and molotovs.
 13. No wallhack, grenades included (see Perception).
-14. Every scenario loads, runs 15 s and returns renderer-ready state (with `molotovs` and `flashes`), belief maps that sum to 1, and intent probabilities that sum to 1.
-15. Performance.
+14. Grenade reactions, parameters: `DEFAULT_REACTIONS` equals `behaviour.json` (flash, thrower and dodge fits); the lognormal draws have the fitted median within 10%; the sim's arc and the recorder's (pro) reconstruction are the same and end at the detonation point.
+15. No turn for a flash the player cannot perceive: an enemy flash thrown from behind him to points behind him or out of his view never enters his frustum, and a flash he sees in flight whose pop point is hidden behind a wall cannot blind him; in both cases his yaw stays within 1°.
+16. Seen in flight: with a 0.2 s delay he watches the flash until the lead time, is 120° off at the pop (blind 0.89 s) and back within 20° of his angle 0.28 s after the pop; with a delay longer than the flight he does not turn and is flashed for more than 4 s.
+17. The thrower: he turns from his own flash at the lead time even with a 5 s reaction delay (no perception delay); with a tolerance above the blind he keeps watching; with no LOS to the pop he never turns, even with a negative tolerance; when the brain's look target swings into the known flash 0.3 s before the pop he holds his view away and is not flashed.
+18. Molotov step: a CT facing an incoming molotov that lands 120 u from him steps more than 60 u away before it lands; facing away (cannot see it) he does not move.
+19. Stability: rule-brain CTs holding their spot (9 holders over 3 seeds, 10 s each with nothing in sight) make at most 3 yaw reversals, no back-and-forth steps and drift less than 40 u (pros: 0.25 yaw reversals per calm second).
+20. Every scenario loads, runs 15 s and returns renderer-ready state (with `molotovs` and `flashes`), belief maps that sum to 1, and intent probabilities that sum to 1.
+21. Performance.
 
 **Browser check** (`NODE_PATH=/opt/node22/lib/node_modules node tests/sim_browser.mjs`): the core runs in headless Chromium from a static server. It loads the assets over HTTP (270 ms), runs 40 s of a rule-brain round (0.14 ms per tick), draws the state with `render.js`, switches T to the learned brain mid-round (1.9 ms per tick) and checks the belief map and intents. It fails on any console or page error.
 
@@ -728,9 +863,16 @@ There are 15 tests, all passing:
 - **Outcomes:** the Ts plant too often (78-79% against 57%) and lose too few players before the plant (2.2-2.4 against 3.0), so elimination wins are too rare (`t_killed` 13% against 32%) and bomb outcomes too frequent. The first 20 s are too quiet (T deaths 0.16 against 0.49 per round), trades are rare, and the CTs' kill-to-death ratio before the plant is 0.98 against 1.25. On 1,200 rounds the T win rate is 56.3 ± 1.4% (56.1% before this pass), above the 45-55% band; the committed 100 rounds show 54%.
 - **Pistol round:** T-sided (75% against 49%); its loadout has no flashes, HE or molotovs (the pistol-round buys were not measured).
 - **Grenades:**
-  - Throws are not ballistic: a grenade lands at its measured lineup point (with the measured scatter) or flies straight to a point in line of sight; bounces and wall throws are not simulated. Lineups need the thrower near the measured release point.
-  - Proxies without a file or data source: the 0.5 s throw preparation, the direct-throw scatter, the fire spread speed, the linear flash fade with the 0.7 blind threshold and the 1.2 s minimum, the chest-only × 0.15 partial flash, the avoidance chances and timings, the throw sound radius (1100 u), the 125 u extinguish radius taken from the measured 50% point.
-  - Flashes reach about twice as many players as pro flashes (mostly short back-flashes); smokes and flashes are thrown less than by pros (no flash-peeks, few mid-round smokes). Decoys are not simulated. Fire does not block vision.
+  - A grenade flies on a ballistic arc to its landing point, but the landing point is still chosen, not thrown: the measured lineup point (with the measured scatter) or a point in line of sight. Bounces and wall throws are not simulated, so an arc can pass through geometry. Lineups need the thrower near the measured release point.
+  - Proxies without a file or data source: the 0.5 s throw preparation, the direct-throw scatter, the fire spread speed, the linear flash fade with the 0.7 blind threshold and the 1.2 s minimum, the chest-only × 0.15 partial flash, the throw sound radius (1100 u), the 125 u extinguish radius taken from the measured 50% point.
+  - Flashes reach about half as many enemies as pro flashes (0.35-0.42 against 0.74-0.87 per flash, see Results); their blind durations now match. Smokes and flashes are thrown less than by pros (no flash-peeks, few mid-round smokes). Decoys are not simulated. Fire does not block vision.
+  - Grenades in flight are in `w.nades.renderState().projectiles`, but `sim.state()` (`index.js`, being changed in parallel) does not pass them on yet, so the Sandbox does not draw them; the stills do.
+- **Grenade reactions:**
+  - Pro enemies who never had the reconstructed projectile in view still turned away 76% of the time (n 267, placebo 7%). This holds at every distance from the thrower (71-89% between 0 and 2,500 u), so the throw sound alone does not explain it. The likely cause is that real flashes bounce off walls into view where the no-bounce arc stays hidden. The bots have no such channel, so enemies turn only when they see the arc. The "never" bin of the curve is not like for like either: a player who turns away before the projectile comes into view never sees it.
+  - The call channel pools all teammates. Pro teammates who watched the throw turn away 39% of the time and those who did not see it 85%; the bots turn 66% and 82%.
+  - The reaction-delay distribution is wide (σ 1.49). The fit is too flat for flashes seen 1.25 s or more (0.47 fitted against 0.59 observed, n 59). The thrower fit predicts 73.5%, the bots turn 83% (n 396): the bots' view after the throw differs from the pros' view at the release, where the pro predicted blind was measured.
+  - The molotov / HE step is a straight line away from the landing point, without a path search, and there is no crouch or jump.
+- **Movement and view:** the bots are calmer than pros, not wigglier. They stand still 65% of the time against 20%, reverse their view 0.09 against 0.25 times per calm second, reverse their steps 0.035 against 0.29 times per moving second, and make 6.6 against 10.9 big turns per minute. The biggest missing cause is turns to heard enemies (about 1.9 against 4.7 per minute). As a result, bots in reach of an HE are moving 25-31% of the time against 56%, and CT HE damage is 39 against 22 per round.
   - The learned brain throws no grenades.
 - **No wallbangs:** penetration is ignored, and a shot needs LOS to the aim point or the head. HE needs LOS from the explosion to the body centre.
 - **Hit model:** it is the measured per-shot table, not ballistics. Spray patterns, first-shot inaccuracy, crouching and target movement only act through the table and the aim error. The body hitgroup split (chest, stomach, arms, legs) is an assumption. Aim punch and tagging are not modelled (both were tried and did not change the duel statistics).

@@ -77,14 +77,15 @@ def load_match(match_id: str, rounds_df=None, skip_missing: bool = True) -> list
     shot_ids = {int(k) for k, v in weapons.items() if v["category"] in C.SHOT_CATEGORIES}
     out = []
     for r in rdf.itertuples():
-        if skip_missing and r.n_missing_rows > 0:
+        if skip_missing and r.n_missing_live > 0:
             continue
         if r.end_tick <= r.start_tick:
             continue
         pids = np.array(sorted(r.teams.keys()))
         if len(pids) != 10:
             continue
-        sub = df.filter((pl.col("round_idx") == r.round_idx) & (pl.col("tick") >= r.start_tick))
+        sub = df.filter((pl.col("round_idx") == r.round_idx) & (pl.col("tick") >= r.start_tick)
+                        & pl.col("player_id").is_in([int(p) for p in pids]))
         n = r.last_tick - r.start_tick + 1
         if sub.height != n * 10 or sub["player_id"].n_unique() != 10:
             continue
@@ -101,7 +102,7 @@ def load_match(match_id: str, rounds_df=None, skip_missing: bool = True) -> list
         a["flash"] = _flash_remaining(a["flash_duration"])
         a["ducking"] = a["duck_amount"] >= C.DUCK_THRESHOLD
         rd = Round(match_id, int(r.round_idx), int(r.start_tick), int(r.end_tick), int(r.last_tick),
-                   r.winner if isinstance(r.winner, str) else None, pids,
+                   r.winner if r.winner in ("T", "CT") else None, pids,
                    np.array([r.teams[int(p)] for p in pids]), a)
         pid_index = {int(p): i for i, p in enumerate(pids)}
         e = ev[ev.round_idx == r.round_idx]

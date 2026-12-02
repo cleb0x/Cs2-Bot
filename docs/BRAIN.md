@@ -152,13 +152,24 @@ The first version used a 2000 u engagement radius and no direction share. Its "p
 
 Known quirk: a few `defuse` examples are a short `use` tap at the bomb followed by leaving (a fake or aborted defuse). They are kept, because the decision to start a defuse is what the label means.
 
-Label distribution, 10 matches (6 train, 2 val, 2 test), 919,931 player-decisions:
+Label distribution, all 40 matches (30 train, 5 val, 5 test), 4,212,245 player-decisions (rebuilt after the loader fixes, see "Data loading" below):
 
 | hold | peek | push | fall_back | rotate | plant | defuse |
 |---|---|---|---|---|---|---|
-| 68.8% | 4.7% | 4.6% | 3.3% | 18.2% | 0.33% | 0.12% |
+| 69.0% | 4.5% | 4.5% | 3.3% | 18.3% | 0.34% | 0.15% |
 
-Movement: stop 28.5%, run 45.6%, walk 22.2%, crouch 3.8%. Survive-5-s base rate: 94.8%.
+Per split, hold / peek / push / fall_back / rotate / plant / defuse: train 69.5 / 4.4 / 4.3 / 3.3 / 18.1 / 0.33 / 0.15; val 66.1 / 5.2 / 5.0 / 3.5 / 19.7 / 0.34 / 0.11; test 67.6 / 4.7 / 4.9 / 3.1 / 19.1 / 0.36 / 0.19 (%).
+
+Movement over all 40 matches: stop 28.7%, run 44.9%, walk 22.7%, crouch 3.8%. Survive-5-s base rate: 94.9% (train 95.1%, val 94.0%, test 94.2%). The earlier 10-match numbers (hold 68.8%, survive 94.8%) were measured on the smoke subset only.
+
+### Data loading
+
+`rounddata.load_match` loads a round when its 10 team players (`rounds().teams`) have no null rows from `round_freeze_end` on (`n_missing_live == 0`) and the round has a real `round_end` (winner T or CT, tick after freeze end). Two data quirks used to cost rounds, and are handled now:
+
+- a phantom 11th player entity (`player_id` 10) is ignored (its rows are dropped before the shape check, and it is not counted as missing);
+- null rows in freeze time only, and winner-less `round_end` events at `round_start`, no longer drop a round.
+
+Rounds used for training data (30 / 5 / 5 matches): train 626 rounds, 862,896 samples; val 90 rounds, 114,992 samples; test 87 rounds, 106,042 samples (all 5 test matches). Before the fix it was train 590 / 813,600, val 89 / 114,012, test 73 / 87,946 (4 of 5 test matches). The only rounds still skipped are train 226d3b421f round 19 (1,210 null rows of real players in the live window) and nothing in val/test. Test match 42c82cacb8 gives 14 rounds, 0312516b8d gives 19.
 
 ## Features (`brain-features-v2`)
 
@@ -188,9 +199,9 @@ The model standardises every feature with training-set mean and std (std floored
   - AdamW (betas 0.9 / 0.98, weight decay 0.05 on matrices only);
   - linear warmup, then cosine to 5% (over the epochs, or over `max_minutes` when that ends first);
   - grad clip 1;
-  - AMP (bf16, or fp16 with GradScaler) on CUDA;
+  - AMP on CUDA: bf16 on GPUs with native bf16 (compute capability 8.0+), fp16 with GradScaler below that (Pascal, Volta, Turing); the config key `amp_dtype` (`auto` default, `bf16`, `fp16`) forces one, and the choice is logged (`event: model`, `amp_dtype`);
   - deterministic seeds;
-  - val loss every `eval_every` steps; `checkpoint_best.pt` / `checkpoint_last.pt`; early stopping (`patience` evaluations);
+  - val loss every `eval_every` steps and once more after the last step when the epochs run out (so `checkpoint_last.pt` is always the last model and the last steps can be `checkpoint_best.pt`); `checkpoint_best.pt` / `checkpoint_last.pt`; early stopping (`patience` evaluations);
   - plain `log.jsonl` and `summary.json` (with the measured ms per batch).
 - **`evaluate.py`:** compares against baselines fitted on the training split:
   - class prior;
@@ -205,11 +216,11 @@ The smoke run is meant to prove that the pipeline learns, nothing more.
 ```bash
 python -m cs2bot.brain.dataset --matches 0312516b8d 21e79c0028 226d3b421f 22cf775ba9 273d7f8c27 2b2b1b87de 2762714ec0 41bcd2c602 16d22dd71d b2303576eb   # 36 s
 python -m cs2bot.brain.train --smoke --config cs2bot/brain/configs/smoke.json --threads 2
-python -m cs2bot.brain.evaluate --ckpt /home/user/cs2-data/processed/brain/runs/smoke/checkpoint_best.pt --split test --out .../eval_test.json   # and --split val
+python -m cs2bot.brain.evaluate --ckpt $CS2BOT_DATA/processed/brain/runs/smoke/checkpoint_best.pt --split test --out .../eval_test.json   # and --split val
 python -m cs2bot.brain.export --ckpt .../checkpoint_best.pt --eval .../eval_val.json .../eval_test.json
 ```
 
-- **Data.** Train: 6 train matches, 147,088 samples. Only 3 rounds of 0312516b8d are usable; its other rounds have missing rows. Val: 2 val matches, a 20,000-sample subset for early stopping, all 48,986 samples for metrics. Test: 2 test matches (16d22dd71d, b2303576eb; 42c82cacb8 is unusable), 42,246 samples, never seen in training or model selection.
+- **Data.** Measured with the loader before the phantom-player fix (see "Data loading"); the shipped smoke model was not retrained, so these numbers are what it was trained and tested on. Train: 6 train matches, 147,088 samples. Only 3 rounds of 0312516b8d were loaded (the loader then rejected the other 16 because of a phantom 11th player entity; they are loadable now, 19 rounds in total). Val: 2 val matches, a 20,000-sample subset for early stopping, all 48,986 samples for metrics. Test: 2 test matches (16d22dd71d, b2303576eb; 42c82cacb8 was dropped by the old loader and gives 14 rounds now), 42,246 samples, never seen in training or model selection.
 - **Training.** 1800 steps of batch 256 (about 3 epochs) in 4.2 min of training (CPU, 2 threads, 116 ms per batch, 2,199 samples/s); 254 s wall clock including data loading and the 10 evaluations.
 - **Loss.** Val loss went from 12.49 at initialisation to **5.86** at step 600 (about one epoch), and the training-batch loss from 8.3 at step 50 to 4.3 at step 650 and 3.3 at step 1800. After step 600 the model overfits the roughly 100 training rounds: val intent, win, survive and grid losses rise while move and look still improve. Early stopping ended the run at step 1800. The exported checkpoint is step 600.
 
@@ -348,20 +359,20 @@ Notes for the simulator:
 - **Labels, model and losses are unchanged.** The shipped smoke model was retrained with the same smoke command on v2 features (see "Smoke run").
 - The rule brain no longer needs this model for its decisions: it uses the small measured decision model of docs/SIM.md ("Rule brain: measured decisions", `web/data/brain/decisions.json`), which is trained on CPU in minutes from all 30 train matches.
 
-
-Everything below runs from the repository root with the project venv. Paths default to `/home/user/cs2-data/...`; set `CS2_HF_DIR` (raw data) and `CS2_BRAIN_DIR` (brain outputs) or pass `--data-dir`/`--out` if your layout differs.
+Everything below runs from the repository root with the project venv. Paths default to `$CS2BOT_DATA/...` (default `~/cs2-data`; see `cs2bot/paths.py`); set `CS2_HF_DIR` (raw data) and `CS2_BRAIN_DIR` (brain outputs) or pass `--data-dir`/`--out` if your layout differs.
 
 ```bash
-export AWPY_DATA_DIR=/home/user/cs2-data/awpy-data      # awpy map data, release 2000951
+export CS2BOT_DATA=~/cs2-data                    # default root of data outside git
+export AWPY_DATA_DIR=$CS2BOT_DATA/awpy-data      # awpy map data, release 2000951 (default)
 # 1. features for all 40 official 1k matches (train 30 / val 5 / test 5)
 python -m cs2bot.brain.dataset --threads 4
 # 2. train (auto-detects CUDA / MPS / CPU; AMP on CUDA)
 python -m cs2bot.brain.train --config cs2bot/brain/configs/full.json
 # 3. metrics on val and test, plus the scenario probes
-python -m cs2bot.brain.evaluate --ckpt /home/user/cs2-data/processed/brain/runs/full/checkpoint_best.pt --split val  --out /home/user/cs2-data/processed/brain/runs/full/eval_val.json
-python -m cs2bot.brain.evaluate --ckpt /home/user/cs2-data/processed/brain/runs/full/checkpoint_best.pt --split test --out /home/user/cs2-data/processed/brain/runs/full/eval_test.json
+python -m cs2bot.brain.evaluate --ckpt $CS2BOT_DATA/processed/brain/runs/full/checkpoint_best.pt --split val  --out $CS2BOT_DATA/processed/brain/runs/full/eval_val.json
+python -m cs2bot.brain.evaluate --ckpt $CS2BOT_DATA/processed/brain/runs/full/checkpoint_best.pt --split test --out $CS2BOT_DATA/processed/brain/runs/full/eval_test.json
 # 4. export into the web app (writes web/data/brain/model.json with "smoke": false), then re-check parity
-python -m cs2bot.brain.export --ckpt /home/user/cs2-data/processed/brain/runs/full/checkpoint_best.pt --eval /home/user/cs2-data/processed/brain/runs/full/eval_val.json
+python -m cs2bot.brain.export --ckpt $CS2BOT_DATA/processed/brain/runs/full/checkpoint_best.pt --eval $CS2BOT_DATA/processed/brain/runs/full/eval_val.json
 python -m cs2bot.brain.fixtures && node tests/brain_parity.mjs && node tests/brain_api.mjs
 ```
 
@@ -373,7 +384,7 @@ The browser loads `web/data/brain/model.json` (`loadBrain('data/brain/model.json
 
 | Step | Measured here | Full run (all 40 matches) |
 |---|---|---|
-| Feature build (`dataset.py`) | 3.7 s per match on average, 6.0 s for the largest (2 awpy LOS threads); peak 1.1 GB RAM; 1.84 KB per sample on disk | about 1.04 M samples (train 834,756 / val 114,012 / test 87,946, counted from `rounds()`), about 1.9 GB of `.npz`, about 2.5 min |
+| Feature build (`dataset.py`) | 3.7 s per match on average, 6.0 s for the largest (2 awpy LOS threads); peak 1.1 GB RAM; 1.84 KB per sample on disk | about 1.08 M samples (train 862,896 / val 114,992 / test 106,042; built with the fixed loader, 2.0 GB of `.npz`; 8.5 min wall clock on a shared 4-CPU machine with 2 LOS threads) |
 | Training on CPU | 4 threads: 86 ms per batch of 256 (2,970 samples/s), 382 ms per batch of 1024 (2,680 samples/s). 2 threads: 133 / 576 ms | about 5.2 min per epoch on 4 cores; 40 epochs about 3.5 h. Early stopping (patience 10 evaluations of 1,000 steps) may end it earlier. Extrapolated from the measured rate. |
 | Training on a CUDA GPU | no GPU here; the CUDA, AMP and MPS code paths are **not tested** | estimate only: 815 steps of batch 1024 per epoch. With a 1 M-parameter model a step should take a few ms to about 20 ms (Python and host-to-device copies dominate), so about 10-30 s per epoch and well under 30 min for 40 epochs. |
 | RAM for training | smoke run: 147 k samples, about 0.3 GB of arrays | about 1.6 GB of train arrays + 0.2 GB val; about 4 GB peak while loading (estimate) |
