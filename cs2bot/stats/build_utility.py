@@ -495,7 +495,8 @@ def summarize(data, places):
                 rel = [q for q in qs if "rx" in q]
                 lineups.append({
                     "kind": k, "side": s, "place": places.of(x, y, z, airborne=(k == "flash")), "x": round(x), "y": round(y), "z": round(z),
-                    "n": len(qs), "per_round": round(len(qs) / nr, 4), "spread": round(float(np.median([np.hypot(q["x"] - x, q["y"] - y) for q in qs])), 0),
+                    "n": len(qs), "per_round": round(len(qs) / nr, 4),
+                    "per_round_full_buy": round(sum(1 for q in qs if q["full_buy"]) / max(1, n_fb), 4), "spread": round(float(np.median([np.hypot(q["x"] - x, q["y"] - y) for q in qs])), 0),
                     "phase": {p: round(ph[p] / len(qs), 3) for p in ("0_20", "20_45", "45_75", "75_plus", "post")},
                     "t": qd([q["t"] for q in qs if not q["post"]], 1),
                     "from": {"x": round(float(np.median([q["rx"] for q in rel]))), "y": round(float(np.median([q["ry"] for q in rel]))),
