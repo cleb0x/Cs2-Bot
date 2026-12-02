@@ -271,15 +271,18 @@ export class TPlanner {
     }
     const done = m.stop >= steps.length;
     // the bomb carrier: plant when his route is done (the pro planted there) and he stands in the target site's plant
-    // zone, or when the clock leaves only the plant time and his way to the plant spot
+    // zone; or, in any plant zone, plant where he stands once the clock no longer leaves the plant time and his way to
+    // where he would plant (checked at every decision, 8 Hz)
     if (p.has_bomb && b.state === 'carried') {
       const zone = S.plantSite(p.x, p.y, p.z);
       const plantS = w.rules.plantTime ?? 3.125;
-      const goal = m.plantSpot && m.plantSite === P.site ? m.plantSpot : null;
-      const travel = goal ? Math.hypot(goal.x - p.x, goal.y - p.y) * 1.3 / 225 : 0;
+      const endSpot = R.planter && !done ? steps[steps.length - 1].spot : m.plantSpot && m.plantSite === P.site ? m.plantSpot : null;
+      const travel = endSpot ? Math.hypot(endSpot.x - p.x, endSpot.y - p.y) * 1.3 / 225 : 0;
+      const late = w.timeLeft() - 8 / 64 < plantS + travel;
       const routeDone = done || !R.planter;
-      if (zone && ((zone === P.site && routeDone && P.commitAt != null) || w.timeLeft() < plantS + travel)) {
-        if (!goal || m.plantSite !== zone) {
+      if (zone && late && !(m.plantSpot && m.plantSpot.here)) { m.plantSite = zone; m.plantSpot = { x: p.x, y: p.y, z: p.z, ai: p.ai, here: true }; }
+      if (zone && ((zone === P.site && routeDone && P.commitAt != null) || late)) {
+        if (!m.plantSpot || m.plantSite !== zone) {
           m.plantSite = zone;
           const lib = R.plant && S.plantSite(R.plant.x, R.plant.y, R.plant.z) === zone ? { ...R.plant } : null;
           m.plantSpot = lib && Math.hypot(lib.x - p.x, lib.y - p.y) < 500 ? lib
