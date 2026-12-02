@@ -1,0 +1,44 @@
+"""Movement measurement helpers (cs2bot/stats/build_movement.py) and the shipped movement.json."""
+import json
+from pathlib import Path
+
+import numpy as np
+
+from cs2bot.stats import build_movement as B
+
+ROOT = Path(__file__).resolve().parents[1]
+
+
+def test_audible_distance_is_memory_distance_minus_approach():
+    ed = np.array([[1000.0, 3000.0], [500.0, 400.0]])
+    ea = np.array([[2.0, 0.0], [10.0, 0.0]])
+    dead = np.array([[False, False], [False, True]])
+    d = B.audible_distance(ed, ea, dead, 150.0)
+    assert d.tolist() == [700.0, 0.0]          # 1000 - 300; 500 - 1500 floored at 0 (the dead enemy is ignored)
+
+
+def test_runs_do_not_cross_lives():
+    flag = np.array([1, 1, 0, 1, 1, 1, 1, 0], bool)
+    brk = np.array([1, 0, 0, 0, 0, 1, 0, 0], bool)       # a new life starts at index 5
+    st, ln = B.runs(flag, brk)
+    assert st.tolist() == [0, 3, 5] and ln.tolist() == [2, 2, 2]
+
+
+def test_life_shift():
+    a = np.arange(6.0)
+    brk = np.array([1, 0, 0, 1, 0, 0], bool)
+    assert B.life_shift(a, brk, 1, -1.0).tolist() == [1, 2, -1, 4, 5, -1]
+    assert B.life_shift(a, brk, -1, -1.0).tolist() == [-1, 0, 1, -1, 3, 4]
+
+
+def test_movement_json_shape():
+    M = json.loads((ROOT / "web/data/stats/movement.json").read_text())
+    assert M["version"] == B.VERSION
+    g = M["gait"]
+    assert len(g["weights"]) == len(g["features"]) == len(B.GAIT_FEATURES)
+    assert g["fit"]["loglik_val_test"]["model"] > g["fit"]["loglik_val_test"]["constant"]
+    s = M["modes"]["all"]
+    assert 0.8 < s["still"] + s["walk"] + s["run"] + s["crouch"] <= 1.0
+    lib = M["peeks"]["library"]
+    assert len(lib["rows"]) <= B.LIB_MAX and all(len(r) == len(lib["features"]) + len(lib["profile"]) for r in lib["rows"][:50])
+    assert len(M["path"]["corners"]["quantile_knots_by_turn"]) == 3
