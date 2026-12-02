@@ -177,6 +177,10 @@ The learned brain in `web/data/brain/model.json` is a smoke-test model, so these
 - **FAR**: Reaction and aim: Fired within 1.5 s of appearing: bot 84.0% vs pro 50.6% (33.4 pts)
 - **FAR**: Outcomes: Round end: T wiped out (t_killed, CT win): bot 0.0% vs pro 32.4% (32.4 pts)
 
+![scorecard](img/scorecard_desktop.png)
+![scorecard on a phone](img/scorecard_mobile.png)
+![blind test](img/blindtest.png)
+
 ## "Pro or bot?" blind test
 
 The **Pro or bot?** tab plays a 25-40 s clip, drawn with the same `render.js` view and the same overlays for both sources (dots, view cones, tracers, smokes, kill feed with weapons only; no weapon or hp labels, no round info), and asks the viewer to guess. After the guess it reveals the source (pro match id and round, or simulator seed) and keeps a running score.

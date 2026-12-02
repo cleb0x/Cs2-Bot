@@ -190,3 +190,15 @@ sim.state({ belief, sightLines, paths }); sim.summary(); sim.events(); sim.on('e
 - `{ version, source, definition, groups: { all | full_buy | other: { rounds, t_win, reasons, plant_rate, site_split, duration, plant_t, share_over_120s } } }`.
 - `duration` and `plant_t` are quantile dicts in seconds of live time (freeze end → event).
 - The rule brain reads `full_buy.plant_t` / `other.plant_t` to time T executes; if the file is missing it falls back to `combat.json` `times`.
+
+## Scorecard: `web/data/sim/scorecard.json`
+Written by `node tools/scorecard.mjs` (method and thresholds in `docs/SCORECARD.md`, which the same script generates). One entry per `web/data/sim/sim_*.json`.
+```json
+{ "version": 1, "kind": "cs2bot-scorecard", "created": "2025-01-01", "thresholds": { "pts|rel|tv|pearson|count": { "close": 5, "off": 12, "unit": "...", "what": "..." } },
+  "runs": [ { "id": "rules", "file": "data/sim/sim_rules.json", "label": "...", "scenario": "...", "brains": { "T": "rules", "CT": "rules" }, "rounds": 100, "seed": 1,
+              "smoke_model": null, "reference_group": "full_buy", "counts": { "close": 0, "off": 0, "far": 0, "total": 0 }, "groups": ["Outcomes", "..."],
+              "metrics": [ { "group": "", "name": "", "kind": "share|value|quantiles|vector|heatmap|info", "bot": 0, "pro": 0, "diff": 0,
+                             "measure": "pts|rel|tv|pearson|count", "status": "close|off|far|n/a", "sev": 0, "note": "" } ] } ] }
+```
+- `share` values are 0-1 (`diff` in points); `quantiles` are `{p10..p90}`; `vector` rows add `labels[]` with `bot[]`/`pro[]` (distributions are normalised); `heatmap` rows have `key`, `pearson`, `intersection` (`diff` = r) and refer to `heatmaps.maps[key]` of the run's file and of `data/stats/heatmaps.json`. `sev` = difference / "off" threshold (1.0 = border of far).
+- Simulated replays for the blind test: `web/data/sim_replays/` (replay format v1 plus `seed` in `index.json`), written by `tools/export_sim_replays.mjs`.

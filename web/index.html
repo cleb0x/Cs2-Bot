@@ -15,6 +15,8 @@
     <button role="tab" data-tab="replay" aria-selected="true">Replay</button>
     <button role="tab" data-tab="heatmaps" aria-selected="false">Heatmaps</button>
     <button role="tab" data-tab="sandbox" aria-selected="false">Sandbox</button>
+    <button role="tab" data-tab="scorecard" aria-selected="false">Scorecard</button>
+    <button role="tab" data-tab="blindtest" aria-selected="false">Pro or bot?</button>
   </nav>
 </header>
 <main>
@@ -24,8 +26,12 @@
   <section id="sandbox" class="tab" role="tabpanel" hidden>
     <div class="coming"><h2>Sandbox</h2><p>Loading...</p></div>
   </section>
+  <section id="scorecard" class="tab" role="tabpanel" hidden></section>
+  <section id="blindtest" class="tab" role="tabpanel" hidden></section>
 </main>
 <script type="module" src="js/app.js"></script>
 <script type="module" src="js/sandbox.js"></script>
+<script type="module" src="js/scorecard.js"></script>
+<script type="module" src="js/blindtest.js"></script>
 </body>
 </html>

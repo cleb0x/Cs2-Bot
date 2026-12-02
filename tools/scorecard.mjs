@@ -349,6 +349,7 @@ if (others.length) {
     md.push('');
   }
 }
+md.push('![scorecard](img/scorecard_desktop.png)', '![scorecard on a phone](img/scorecard_mobile.png)', '![blind test](img/blindtest.png)', '');
 md.push(blindTestSection(await tryJSON('web/data/sim_replays/index.json'), await tryJSON('web/data/replays/index.json')));
 md.push('## Regenerate', '', '```',
   'node tools/simulate.mjs --scenario full_round_rifles --rounds 100 --seed 1 --out web/data/sim/sim_rules.json --quiet   # and the learned runs, see docs/SIM.md',
