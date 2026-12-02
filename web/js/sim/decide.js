@@ -9,7 +9,9 @@
 // the intents that are possible right now (the plan supplies goals) and commits: pick, don't average.
 //
 //   const D = makeDecider(ctx.decisions, ctx)          // null when the model file is missing
-//   D.features(world, memory, team, player, recent)    // { x: Float32Array(NF), contact }
+//   D.features(world, memory, team, player, recent, plan)   // { x: Float32Array(NF), contact }; plan = the raw plan
+//                                                      // facts of his own team (PLAN_FIELDS: tplan.js planFacts,
+//                                                      // ctplan.js rotationFacts; null = no plan)
 //   D.probs(x)                                         // Float64Array(7) in INTENTS order
 //   const R = new RecentEvents(world)                  // kills, hurts and deaths a player saw (world events)
 //   R.of(player, team, world)                          // { md_age, md_dist, kill_age, hurt_age, hurt_dmg3, smokes_near, fires_near, nades_near }
@@ -24,6 +26,10 @@ const WGROUPS = ['pistol', 'smg', 'rifle', 'sniper', 'other'];
 const BOMB_STATES = ['none', 'carried', 'dropped', 'planted', 'defused', 'exploded'];
 const SOURCES = ['none', 'seen', 'heard'];
 const ROUND_S = 115, C4_S = 40;
+// raw plan facts of the player's own team (cs2bot/brain/planfacts.py FIELDS, decisions.py PLAN_FIELDS); missing = default
+export const PLAN_FIELDS = ['T_known', 'T_left', 'T_entered', 'T_to_entry', 'T_since_entry', 'T_dist', 'T_on_target',
+  'CT_rot', 'CT_rot_since', 'CT_rot_dist'];
+export function planDefaults() { const o = {}; for (const k of PLAN_FIELDS) o[k] = k === 'T_to_entry' ? Infinity : 0; return o; }
 
 function decodeB64(s) {
   if (typeof atob === 'function') {
@@ -44,23 +50,23 @@ function f32(w) {
 
 // ------------------------------------------------------------------ raw inputs
 // From the simulator: world (own players only + the player's utility), the team memory (his view), recent events.
-export function rawFromWorld(w, mem, team, p, recent) {
+export function rawFromWorld(w, mem, team, p, recent, plan = null) {
   const mates = w.players.filter((q) => q.team === team && q.pid !== p.pid).sort((a, b) => a.pid - b.pid).slice(0, 4);
   const view = mem.view(p.pid);
   const ens = [...view.keys()].sort((a, b) => a - b).slice(0, 5).map((k) => view.get(k));
-  return makeRaw(w.t, team, p, p.utility || {}, mates, ens, mem.enemiesAlive, w.bombView(team), recent);
+  return makeRaw(w.t, team, p, p.utility || {}, mates, ens, mem.enemiesAlive, w.bombView(team), recent, plan);
 }
 
 // From JSON (a CONTRACTS world + a TeamMemory snapshot), as cs2bot.brain.decisions.arrays_from_world does.
-export function rawFromSnapshot(world, snap, side, pid, recent) {
+export function rawFromSnapshot(world, snap, side, pid, recent, plan = null) {
   const me = world.players.find((q) => q.pid === pid);
   const mates = world.players.filter((q) => q.team === side && q.pid !== pid).sort((a, b) => a.pid - b.pid).slice(0, 4);
   const view = snapshotView(snap, pid);
   const ens = [...view.keys()].sort((a, b) => a - b).slice(0, 5).map((k) => view.get(k));
-  return makeRaw(world.t, side, me, me.utility || {}, mates, ens, snap.enemies_alive, world.bomb || {}, recent);
+  return makeRaw(world.t, side, me, me.utility || {}, mates, ens, snap.enemies_alive, world.bomb || {}, recent, plan);
 }
 
-function makeRaw(t, side, me, util, mates, ens, enemiesAlive, bomb, recent) {
+function makeRaw(t, side, me, util, mates, ens, enemiesAlive, bomb, recent, plan) {
   const num = (v) => (v == null ? 0 : Number(v));
   const r = {
     t: Number(t), side_T: side === 'T' ? 1 : 0, wid: num(me.weapon_id),
@@ -77,12 +83,14 @@ function makeRaw(t, side, me, util, mates, ens, enemiesAlive, bomb, recent) {
   };
   for (const k of ['md_age', 'md_dist', 'kill_age', 'hurt_age']) r[k] = recent && recent[k] != null ? Number(recent[k]) : Infinity;
   for (const k of ['hurt_dmg3', 'smokes_near', 'fires_near', 'nades_near']) r[k] = recent && recent[k] != null ? Number(recent[k]) : 0;
+  const pd = planDefaults();
+  for (const k of PLAN_FIELDS) { const v = plan ? plan[k] : undefined; r[k] = v === undefined ? pd[k] : v === null ? Infinity : Number(v); }
   return r;
 }
 
 // ------------------------------------------------------------------ features (decisions.py build)
 export function featuresFromRaw(r, M) {
-  const { names, bounds: b, fourier, wgroup, sites, contact: CG, recent: RC } = M;
+  const { names, bounds: b, fourier, wgroup, sites, contact: CG, recent: RC, planCaps: PC } = M;
   const x = new Float32Array(names.length);
   let i = 0;
   const put = (v) => { x[i++] = v; };
@@ -157,9 +165,17 @@ export function featuresFromRaw(r, M) {
   put(cap10(r.md_age)); put(Number.isFinite(r.md_dist) ? Math.min(r.md_dist, 1000) / 1000 : 1);
   put(cap10(r.kill_age)); put(cap10(r.hurt_age)); put(Math.min(r.hurt_dmg3, 100) / 100);
   put(Math.min(r.smokes_near, 3) / 3); put(Math.min(r.fires_near, 2) / 2); put(Math.min(r.nades_near, 3) / 3);
+  if (PC) {
+    // the plan facts of his own team (decisions.py build: raw seconds / units, capped and scaled)
+    put(r.T_known); put(r.T_left); put(r.T_entered);
+    put(Number.isFinite(r.T_to_entry) ? Math.min(Math.max(r.T_to_entry, 0), PC.to_entry_s) / PC.to_entry_s : 1);
+    put(clip(r.T_since_entry, 0, PC.since_entry_s) / PC.since_entry_s); put(clip(r.T_dist, 0, PC.dist_u) / PC.dist_u);
+    put(r.T_on_target); put(r.CT_rot); put(clip(r.CT_rot_since, 0, PC.rot_s) / PC.rot_s); put(clip(r.CT_rot_dist, 0, PC.dist_u) / PC.dist_u);
+  }
   if (i !== names.length) throw new Error(`decide: built ${i} features, model expects ${names.length}`);
-  const contact = seenN > 0 || (!!e1 && e1.age <= CG.age_s && d1 <= CG.dist) || r.hurt_age <= CG.hurt_s ||
-    (r.md_age <= CG.mate_death_s && r.md_dist <= CG.mate_death_dist);
+  // the gate (decisions.json `contact`, chosen by decisions_study.gate_study; null = no gate: the model decides always)
+  const contact = !CG ? true : (CG.seen !== false && seenN > 0) || (!!e1 && e1.age <= CG.age_s && d1 <= CG.dist) ||
+    (CG.hurt_s > 0 && r.hurt_age <= CG.hurt_s) || (CG.mate_death_s > 0 && r.md_age <= CG.mate_death_s && r.md_dist <= CG.mate_death_dist);
   return { x, contact, e1: e1 ? e1.e : null };
 }
 
@@ -169,7 +185,8 @@ export function makeDecider(doc, ctx = {}) {
   if (doc.format !== 'cs2bot-decisions') throw new Error('decide: not a decisions model');
   const wgroup = {};
   for (const [id, w] of Object.entries(ctx.weapons || doc.weapons || {})) wgroup[id] = WGROUPS.includes(w.category) ? WGROUPS.indexOf(w.category) : WGROUPS.indexOf('other');
-  const M = { names: doc.feature_names, bounds: doc.bounds, fourier: doc.fourier_freqs, wgroup, sites: doc.sites, contact: doc.contact, recent: doc.recent };
+  const M = { names: doc.feature_names, bounds: doc.bounds, fourier: doc.fourier_freqs, wgroup, sites: doc.sites, contact: doc.contact, recent: doc.recent,
+    planCaps: doc.plan_caps || null, commit: doc.commit || null };
   const mean = Float64Array.from(doc.norm.mean), std = Float64Array.from(doc.norm.std);
   const layers = doc.layers.map((L) => ({ W: f32(L.W), b: f32(L.b), nin: L.shape[1], nout: L.shape[0], act: L.act }));
   const nOut = layers[layers.length - 1].nout;
@@ -198,7 +215,7 @@ export function makeDecider(doc, ctx = {}) {
   }
   return {
     doc, M, intents: doc.intents, probs, logits: null,
-    features: (w, mem, team, p, recent) => featuresFromRaw(rawFromWorld(w, mem, team, p, recent), M),
+    features: (w, mem, team, p, recent, plan = null) => featuresFromRaw(rawFromWorld(w, mem, team, p, recent, plan), M),
   };
 }
 
@@ -295,6 +312,19 @@ export function tSaveProb(doc, nT, nCt, left, siteDist, bomb, hpMean) {
   return 1 / (1 + Math.exp(-z));
 }
 
+// [plan-decisions] The measured commitment (decisions.json `commit`, cs2bot/brain/decisions.py `commit`): pros keep
+// their in-contact intent from one 0.25 s step to the next with rho = sigmoid(w . [1, a new enemy in his sight, hit,
+// a teammate died near him, log(1 + tau), min(tau, 4)]), tau = s since his intent last changed, else they choose
+// afresh from the model (P(y_k | y_k-1) = rho 1[same] + (1 - rho) P(y_k | x_k), maximum likelihood on train). Over a
+// decision step of dt s: the no-event part scales with dt, the events of this step act once. Returns P(keep).
+export function keepProb(C, dt, tau, ev) {
+  const W = C.w, t = Number.isFinite(tau) ? Math.max(0, tau) : 60;
+  const z0 = W[0] + W[4] * Math.log1p(t) + W[5] * Math.min(t, 4);
+  const zE = z0 + (ev && ev.seen ? W[1] : 0) + (ev && ev.hurt ? W[2] : 0) + (ev && ev.md ? W[3] : 0);
+  const logSig = (z) => (z >= 0 ? -Math.log1p(Math.exp(-z)) : z - Math.log1p(Math.exp(z)));
+  return Math.exp(logSig(z0) * dt / C.step_s + (logSig(zE) - logSig(z0)));
+}
+
 // Sample one key of a probability object with the brain's seeded RNG.
 export function sampleIntent(probs, rng) {
   let u = rng(), last = null;
@@ -328,21 +358,25 @@ export function intentProbs(brain, p, m, plan, info) {
   const onehot = (k) => Object.fromEntries(INTENTS.map((q) => [q, q === k ? 1 : 0]));
   if (!D) return { probs: onehot(plan.intent), model: null, mode: 'plan', contact: false, event: false };
   const recent = brain.recent.of(p, brain.team, w);
-  const f = D.features(w, w.memory[brain.team], brain.team, p, recent);
+  // [plan-decisions] the plan facts of his own team (tplan.js facts / ctplan.js rotationFacts): the model knows whether
+  // his team is executing (left for the site, on it) or he is rotating, as pros know their plan
+  const facts = typeof brain.planFacts === 'function' ? brain.planFacts(p, m) : null;
+  const f = D.features(w, w.memory[brain.team], brain.team, p, recent, facts);
   const raw = D.probs(f.x);
   const model = Object.fromEntries(INTENTS.map((k, i) => [k, raw[i]]));
   // a meaningful change re-opens the choice at once: a new enemy in sight, a hit, a finished peek, a teammate's death
   const body = w.bodies.get(p.pid);
   const nSeen = info.vis.size, hurtT = body && body.hurtBy ? body.hurtBy.t : null;
   const mdT = recent.md_age != null ? Math.round((w.t - recent.md_age) * 64) : null;
-  const event = nSeen > (m.dNSeen ?? 0) || (hurtT != null && hurtT !== m.dHurt) || !!(body && body.cmd.peek && body.cmd.peek.done) ||
-    (mdT != null && mdT !== m.dMd);
+  const ev = { seen: nSeen > (m.dNSeen ?? 0), hurt: hurtT != null && hurtT !== m.dHurt, peek: !!(body && body.cmd.peek && body.cmd.peek.done),
+    md: mdT != null && mdT !== m.dMd };
+  const event = ev.seen || ev.hurt || ev.peek || ev.md;
   m.dNSeen = nSeen; m.dHurt = hurtT; m.dMd = mdT;
-  if (!f.contact) return { probs: onehot(plan.intent), model, mode: 'plan', contact: false, event };
+  if (!f.contact) return { probs: onehot(plan.intent), model, mode: 'plan', contact: false, event, ev, facts };
   const probs = {};
   let s = 0;
   for (const k of INTENTS) { probs[k] = avail[k] ? model[k] : 0; s += probs[k]; }
-  if (!(s > 0)) return { probs: onehot(plan.intent), model, mode: 'plan', contact: true, event };
+  if (!(s > 0)) return { probs: onehot(plan.intent), model, mode: 'plan', contact: true, event, ev, facts };
   for (const k of INTENTS) probs[k] /= s;
-  return { probs, model, mode: 'measured', contact: true, event };
+  return { probs, model, mode: 'measured', contact: true, event, ev, facts };
 }
