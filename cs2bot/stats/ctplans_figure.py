@@ -139,7 +139,7 @@ def main(argv=None):
         bla = float(np.mean([json.load(open(f))["utility"]["enemies_blinded_per_flash"][side] for f in fa]))
         blp = REF["enemies_blinded_per_flash"][side]
         ax.text(0.02, 0.97, f"HE damage / round: pro {hep:.1f}, before {heb:.1f}, after {hea:.1f}\n"
-                            f"enemies blinded / flash: pro {blp:.2f}, before {blb:.2f}, after {bla:.2f}",
+                            f"blinded / flash: pro {blp:.2f}, before {blb:.2f}, after {bla:.2f}",
                 transform=ax.transAxes, va="top", fontsize=7)
         ax.set_xticks(x, kinds); ax.set_ylim(0, max(max(pv), max(av), max(bv)) * 1.6)
         ax.set_title(f"{side} grenades per round", fontsize=9)
