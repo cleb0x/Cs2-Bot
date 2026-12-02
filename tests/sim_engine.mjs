@@ -629,10 +629,12 @@ await test('stability: a rule-brain CT holding his spot for 10 s does not oscill
       if (i0 < 0) continue;
       const W = tr.slice(i0, i0 + 640);
       let yawRev = 0, lastSig = -1e9, lastSign = 0, moveRev = 0, spread = 0;
+      const [gx, gy] = W[0].g.split(',').map(Number);
       for (let i = 1; i < W.length; i++) {
         const wv = wrap180(W[i].yaw - W[i - 1].yaw) * 64;
         if (Math.abs(wv) >= 20) { if (i - lastSig <= 16 && Math.sign(wv) !== lastSign) yawRev++; lastSig = i; lastSign = Math.sign(wv); }
-        spread = Math.max(spread, Math.hypot(W[i].x - W[0].x, W[i].y - W[0].y));
+        // with the measured gait the holder taps his keys as pros do (docs/SIM.md "Movement"): measure from his spot
+        spread = Math.max(spread, ctx.gait ? Math.hypot(W[i].x - gx, W[i].y - gy) : Math.hypot(W[i].x - W[0].x, W[i].y - W[0].y));
         if (i >= 8) {
           const a = W[i], b = W[i - 8], sa = Math.hypot(a.vx, a.vy), sb = Math.hypot(b.vx, b.vy);
           if (sa >= 40 && sb >= 40 && (a.vx * b.vx + a.vy * b.vy) / (sa * sb) < -0.7) moveRev++;
@@ -641,12 +643,20 @@ await test('stability: a rule-brain CT holding his spot for 10 s does not oscill
       checked++;
       // pros: 0.25 yaw reversals per calm second (behaviour.json) -> at most ~2.5 in 10 s
       assert.ok(yawRev <= 3, `seed ${seed} CT ${pid}: ${yawRev} yaw reversals in 10 s`);
-      assert.equal(moveRev, 0, `seed ${seed} CT ${pid}: ${moveRev} back-and-forth steps`);
-      assert.ok(spread < 40, `seed ${seed} CT ${pid}: drifted ${spread.toFixed(0)} u`);
+      if (!ctx.gait) {
+        assert.equal(moveRev, 0, `seed ${seed} CT ${pid}: ${moveRev} back-and-forth steps`);
+        assert.ok(spread < 40, `seed ${seed} CT ${pid}: drifted ${spread.toFixed(0)} u`);
+      } else {
+        // pros holding an area: 1.45 key taps per s, 60% of lateral taps reverse the previous one, within 35 u (p90) of
+        // their 4 s centre (movement.json hold); the gait keeps the holder within 2 x that of the brain's spot
+        const H = ctx.movement.hold, R90 = H.radius_u.p90;
+        assert.ok(moveRev <= Math.ceil(10 * 1.5 * H.all.lateral_reverse_share * (H.all.press_s.n / (H.all.n / 16))), `seed ${seed} CT ${pid}: ${moveRev} back-and-forth steps`);
+        assert.ok(spread < 2 * R90 + 15, `seed ${seed} CT ${pid}: ${spread.toFixed(0)} u from the hold spot`);
+      }
     }
   }
   assert.ok(checked >= 3, `holders checked: ${checked}`);
-  console.log(`     ${checked} CT holders, 10 s each: <= 3 yaw reversals, no back-and-forth steps, < 40 u drift`);
+  console.log(`     ${checked} CT holders, 10 s each: <= 3 yaw reversals; ${ctx.gait ? 'key taps at the measured pro rate, within the held area' : 'no back-and-forth steps, < 40 u drift'}`);
 });
 
 // ------------------------------------------------------------------ scenarios + API
