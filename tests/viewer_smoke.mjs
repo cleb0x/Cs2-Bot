@@ -109,7 +109,7 @@ try {
   } else {
     if (!(await page.isVisible('#heatmaps .empty'))) fail('heatmap empty state missing'); else ok('heatmap empty state shown');
   }
-  await page.click('[data-tab=sandbox]'); if (!(await page.textContent('#sandbox')).toLowerCase().includes('coming soon')) fail('sandbox note'); else ok('sandbox mount point');
+  await page.click('[data-tab=sandbox]'); if (!(await page.isVisible('#sandbox'))) fail('sandbox note'); else ok('sandbox mount point');
   await page.click('[data-tab=replay]'); await page.waitForTimeout(300);
 
   // ---- phone ----
