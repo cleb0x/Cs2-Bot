@@ -82,8 +82,9 @@ def main(argv=None):
         for xi, v in zip(x, r):
             ax.text(xi + (i - 0.5) * 0.38, v + 0.01, f"{v:.2f}", ha="center", fontsize=7)
     ax.set_xticks(x, ["0-20 s", "20-45 s", "45-75 s", "75 s+", "after plant"], fontsize=8)
-    ax.set_ylim(0, 1.05); ax.set_ylabel("Pearson r with the pro heatmap")
-    ax.set_title("CT position heatmaps by phase vs pros", fontsize=9); ax.legend(fontsize=8, loc="lower left")
+    # the legend sits above r = 1, clear of the bars and their labels
+    ax.set_ylim(0, 1.2); ax.set_yticks(np.arange(0, 1.01, 0.2)); ax.set_ylabel("Pearson r with the pro heatmap")
+    ax.set_title("CT position heatmaps by phase vs pros", fontsize=9); ax.legend(fontsize=8, loc="upper left", ncol=2)
 
     # calibration of the hazards on val / test
     ax = fig.add_subplot(gs[1, 0])
