@@ -42,6 +42,6 @@ Paused; every change restarts the round from this setup and the thoughts refresh
 **Export JSON** downloads `cs2bot_scenario_<name>.json` (schema in `docs/SIM.md`, brains included). **Import JSON** loads such a file (errors are shown, nothing breaks). To ship one with the site, drop the file in `web/data/scenarios/` and add it to `index.json`. The current custom scenario is autosaved in `localStorage` (key `cs2bot.sandbox.custom.v1`) and offered as "Custom scenario (autosaved)"; without storage everything still works and the UI says "not saved".
 
 ## Tests
-`NODE_PATH=/opt/node22/lib/node_modules node tests/sandbox_smoke.mjs [--shots docs/img]` (about 40 s, 35 checks): full round at 8x, ten_hp sliders with both brains, editor drag/add/remove/bomb/export/import, learned brain, phone overflow, no storage. `--shots` writes the three images (deviceScaleFactor 2).
+`NODE_PATH=/opt/node22/lib/node_modules node tests/sandbox_smoke.mjs [--shots docs/img]` (about 40 s; it prints the number of checks it ran): full round at 8x, ten_hp sliders with both brains, editor drag/add/remove/bomb/export/import, learned brain, phone overflow, no storage. `--shots` writes the three images (deviceScaleFactor 2).
 
 ![Phone width](img/sandbox_mobile.png)

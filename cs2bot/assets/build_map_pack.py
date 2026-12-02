@@ -1,9 +1,9 @@
 """Build the de_dust2 asset pack under web/assets/de_dust2/ from awpy map data.
 
-    AWPY_DATA_DIR=/home/user/cs2-data/awpy-data python -m cs2bot.assets.build_map_pack
+    python -m cs2bot.assets.build_map_pack
 
 Outputs: radar.png, geometry.bin, nav.json, map.json and docs/img/map_pack_check.png.
-Needs a small sample of dataset matches (states.parquet) in /home/user/cs2-data/hf-sample/
+Needs a small sample of dataset matches (states.parquet) in $CS2BOT_DATA/hf-sample/
 (downloaded on demand by `ensure_sample`).
 """
 from __future__ import annotations
@@ -18,13 +18,16 @@ from pathlib import Path
 
 import numpy as np
 
-os.environ.setdefault("AWPY_DATA_DIR", "/home/user/cs2-data/awpy-data")
+from cs2bot import paths
+from cs2bot.attribution import ATTRIBUTION
+
+paths.set_awpy_env()
 
 ROOT = Path(__file__).resolve().parents[2]
 OUT = ROOT / "web" / "assets" / "de_dust2"
 VERSION = 2000951
 MAP = "de_dust2"
-SAMPLE_DIR = Path("/home/user/cs2-data/hf-sample")
+SAMPLE_DIR = paths.HF_SAMPLE_DIR
 REPO = "ArnieRamesh/CounterStrike-Dataset"
 SAMPLE_IDX = (0, 400, 800, 1200, 1600)  # indices into the sorted list of de_dust2 match folders
 POS_X, POS_Y, SCALE = -2476.0, 3239.0, 4.4
@@ -35,9 +38,10 @@ def ensure_sample() -> list[str]:
     if len(files) >= 5:
         return files
     from huggingface_hub import HfApi, hf_hub_download
-    items = sorted(i.path for i in HfApi().list_repo_tree(REPO, path_in_repo="labels/map=de_dust2", repo_type="dataset"))
+    from cs2bot.data.download import REVISION
+    items = sorted(i.path for i in HfApi().list_repo_tree(REPO, path_in_repo="labels/map=de_dust2", repo_type="dataset", revision=REVISION))
     for idx in SAMPLE_IDX:
-        hf_hub_download(REPO, items[idx] + "/states.parquet", repo_type="dataset", local_dir=str(SAMPLE_DIR))
+        hf_hub_download(REPO, items[idx] + "/states.parquet", repo_type="dataset", local_dir=str(SAMPLE_DIR), revision=REVISION)
     return sorted(glob.glob(str(SAMPLE_DIR / "labels/map=de_dust2/match=*/states.parquet")))
 
 
@@ -100,7 +104,11 @@ def cluster_spawns(pts: np.ndarray, radius: float = 20.0, min_count: int = 3) ->
     return [[round(float(v), 1) for v in c] for c in clusters]
 
 
-def main() -> int:
+def main(argv=None) -> int:
+    import argparse
+    argparse.ArgumentParser(
+        description="Rebuild web/assets/de_dust2 (radar, geometry, nav, map.json) from awpy-data ($AWPY_DATA_DIR) and a dataset sample."
+    ).parse_args(argv)
     from awpy import NavMesh
     OUT.mkdir(parents=True, exist_ok=True)
     data_dir = Path(os.environ["AWPY_DATA_DIR"]) / str(VERSION)
@@ -175,6 +183,7 @@ def main() -> int:
               "ymax": float(allc[:, 1].max()), "zmin": float(allc[:, 2].min()), "zmax": float(allc[:, 2].max())}
     mp = {"name": MAP, "radar": "radar.png", "size": 1024, "pos_x": POS_X, "pos_y": POS_Y, "scale": SCALE,
           "bounds": bounds, "spawns": spawns, "bombsites": sites, "places": places}
+    mp.update(ATTRIBUTION)
     (OUT / "map.json").write_text(json.dumps(mp, indent=1) + "\n")
     (OUT / "nav.json").write_text(json.dumps({"version": 1, "areas": areas}, separators=(",", ":")) + "\n")
     stats = {"areas": len(areas), "labelled_observed": n_labeled, "unlabelled_before_propagation": unlabeled0,

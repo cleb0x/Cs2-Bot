@@ -14,7 +14,9 @@ from functools import lru_cache
 import pandas as pd
 import polars as pl
 
-DATA_DIR = os.environ.get("CS2_HF_DIR", "/home/user/cs2-data/hf")
+from cs2bot import paths
+
+DATA_DIR = str(paths.HF_DIR)
 MAP = "de_dust2"
 KEYS = ["tick", "player_id", "round_idx"]
 TEAM_NAME = {2: "T", 3: "CT"}
