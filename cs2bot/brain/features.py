@@ -2,8 +2,9 @@
 
 Inputs are the CONTRACTS `world` (own players only: the enemies' true state is never read) and the team's
 memory snapshot (knowledge.TeamMemory.snapshot()). Tokens:
-  own   [5, F_OWN]  one per player of the team (sorted by pid), dead players included (alive flag)
-  enemy [5, F_EN]   one per enemy (sorted by pid), from memory only
+  own   [5, F_OWN]  one per player of the team (sorted by pid), dead players included (alive flag); his nearest
+                    known enemy comes from HIS view (his own perception + the team's calls, knowledge.snapshot_view)
+  enemy [5, F_EN]   one per enemy (sorted by pid), from the team's called knowledge only (incl. known damage)
   glob  [F_G]       round / bomb / count features
 Each block is computed in float64 and stored as float32. `build()` is the one vectorised implementation;
 `from_world()` (used by the parity fixture and the scenario probes) wraps a single sample around it, and
@@ -16,15 +17,16 @@ import math
 import numpy as np
 
 from . import constants as C
+from .knowledge import snapshot_view
 
 FOURIER = 4 * len(C.FOURIER_FREQS)
 OWN_NAMES = (["x", "y", "z", "vx", "vy", "vz", "sin_yaw", "cos_yaw", "pitch", "hp", "armor", "helmet"]
              + [f"w_{c}" for c in C.WEAPON_CATEGORIES]
              + ["w_damage", "w_max_speed", "w_cycle", "has_bomb", "has_defuser", "flash", "ducking", "walking",
                 "scoped", "alive", "n_seen", "near_enemy_dist", "near_enemy_sin", "near_enemy_cos", "bomb_dist",
-                "bomb_known"]
+                "bomb_known", "near_enemy_hp"]
              + [f"pos_{k}" for k in range(FOURIER)])
-EN_NAMES = (["x", "y", "z", "dt", "log_dt", "src_none", "src_seen", "src_heard", "dead", "seen_now"]
+EN_NAMES = (["x", "y", "z", "dt", "log_dt", "src_none", "src_seen", "src_heard", "dead", "seen_now", "hp"]
             + [f"pos_{k}" for k in range(FOURIER)])
 G_NAMES = (["t", "side_T"] + [f"bomb_{s}" for s in C.BOMB_STATES]
            + ["site_A", "site_B", "since_plant", "bomb_x", "bomb_y", "bomb_known", "own_alive", "enemies_alive",
@@ -96,8 +98,8 @@ def build(o: dict, e: dict, g: dict):
     """Vectorised features.
 
     o: own arrays [N,5]: present x y z vx vy vz yaw pitch hp armor helmet weapon_id alive has_bomb has_defuser
-       flash ducking walking scoped n_seen
-    e: enemy memory arrays [N,5]: present x y z t_info source dead seen_now
+       flash ducking walking scoped n_seen; and [N,5(own),5(enemy)] his view of each enemy: ev_x ev_y ev_hp
+    e: enemy memory arrays [N,5]: present x y z t_info source dead seen_now hp (known HP, called damage)
     g: [N] arrays: t side_T bomb_state bomb_x bomb_y bomb_z site (0 none, 1 A, 2 B) planted_t enemies_alive
     Returns own [N,5,F_OWN], enemy [N,5,F_EN], glob [N,F_G] float32 (absent slots are all zeros).
     """
@@ -116,12 +118,11 @@ def build(o: dict, e: dict, g: dict):
     xn, yn, zn = norm_xyz(o["x"], o["y"], o["z"])
     yaw = np.radians(f64(o["yaw"]))
     cat, dmg, spd, cyc = _weapon_arrays(o["weapon_id"])
-    # nearest known-alive enemy (memory) per own player
+    # nearest known-alive enemy per own player, in HIS view (own perception + calls)
     epres = np.asarray(e["present"], bool)
     edead = np.asarray(e["dead"], bool)
-    ex, ey = f64(e["x"]), f64(e["y"])
-    dx = ex[:, None, :] - f64(o["x"])[:, :, None]
-    dy = ey[:, None, :] - f64(o["y"])[:, :, None]
+    dx = f64(o["ev_x"]) - f64(o["x"])[:, :, None]
+    dy = f64(o["ev_y"]) - f64(o["y"])[:, :, None]
     dist = np.hypot(dx, dy)
     cand = (epres & ~edead)[:, None, :]
     dist_m = np.where(cand, dist, np.inf)
@@ -146,10 +147,11 @@ def build(o: dict, e: dict, g: dict):
             np.where(has_near, np.minimum(np.where(has_near, dn, 0.0) / C.DIST_SCALE, 1.0), 1.0),
             np.where(has_near, np.sin(ang), 0.0), np.where(has_near, np.cos(ang), 0.0),
             np.where(bknown[:, None], np.minimum(bdist / C.DIST_SCALE, 1.0), 1.0),
-            np.broadcast_to(bknown[:, None].astype(np.float64), (N, 5))]
+            np.broadcast_to(bknown[:, None].astype(np.float64), (N, 5)),
+            np.where(has_near, np.take_along_axis(f64(o["ev_hp"]), jn[..., None], -1)[..., 0] / 100.0, 1.0)]
     for k, c in enumerate(rest):
         own[..., 22 + k] = c
-    own[..., 38:] = fourier(xn, yn)
+    own[..., 22 + len(rest):] = fourier(xn, yn)
     own = np.where(opres[..., None], own, 0.0)
     # ---- enemies
     exn, eyn, ezn = norm_xyz(e["x"], e["y"], e["z"])
@@ -161,7 +163,8 @@ def build(o: dict, e: dict, g: dict):
     en[..., 5:8] = np.eye(3)[src]
     en[..., 8] = edead
     en[..., 9] = f64(e["seen_now"])
-    en[..., 10:] = fourier(exn, eyn)
+    en[..., 10] = f64(e["hp"]) / 100.0
+    en[..., 11:] = fourier(exn, eyn)
     en = np.where(epres[..., None], en, 0.0)
     # ---- global
     oal = opres & np.asarray(o["alive"], bool)
@@ -201,14 +204,20 @@ def arrays_from_world(world: dict, memory: dict, side: str):
     ens = sorted(memory["enemies"], key=lambda q: q["pid"])[:C.MAX_PLAYERS]
     o = {k: np.zeros((1, 5)) for k in OWN_FIELDS + ("present", "n_seen")}
     o["weapon_id"] = np.zeros((1, 5), dtype=np.int64)
+    for k in ("ev_x", "ev_y", "ev_hp"):
+        o[k] = np.zeros((1, 5, 5))
     for s, p in enumerate(own):
         o["present"][0, s] = 1
         for k in OWN_FIELDS:
             v = p.get(k, 0)
             o[k][0, s] = float(v) if v is not None else 0.0
         o["n_seen"][0, s] = sum(1 for q in ens if p["pid"] in q.get("seen_by", []))
+        view = snapshot_view(memory, p["pid"])
+        for q_, q in enumerate(ens):
+            v = view[q["pid"]]
+            o["ev_x"][0, s, q_], o["ev_y"][0, s, q_], o["ev_hp"][0, s, q_] = v["x"], v["y"], v["hp"]
     o["weapon_id"] = o["weapon_id"].astype(np.int64)
-    e = {k: np.zeros((1, 5)) for k in ("present", "x", "y", "z", "t_info", "source", "dead", "seen_now")}
+    e = {k: np.zeros((1, 5)) for k in ("present", "x", "y", "z", "t_info", "source", "dead", "seen_now", "hp")}
     e["source"] = np.zeros((1, 5), dtype=np.int64)
     for s, q in enumerate(ens):
         e["present"][0, s] = 1
@@ -217,6 +226,7 @@ def arrays_from_world(world: dict, memory: dict, side: str):
         e["source"][0, s] = C.SOURCES.index(q["source"])
         e["dead"][0, s] = bool(q["dead"])
         e["seen_now"][0, s] = len(q.get("seen_by", [])) > 0
+        e["hp"][0, s] = max(1.0, 100.0 - float(q.get("dmg", 0.0)))
     b = world.get("bomb") or {}
     st = b.get("state") or "none"
     g = dict(t=np.array([world["t"]], dtype=np.float64), side_T=np.array([1.0 if side == "T" else 0.0]),

@@ -334,7 +334,7 @@ export class Body {
     if (this.lost && w.t - this.lost.t < 1.0) return { ang: angTo(this.lost.x, this.lost.y, this.lost.z + 56), engage: false };
     // turn toward a hit from an unseen attacker if the team knows where the shot came from (shot sound)
     if (this.hurtBy && w.t - this.hurtBy.t < 1.2 && this.hurtBy.pid != null) {
-      const e = w.memory[p.team].enemies.get(this.hurtBy.pid);
+      const e = w.memory[p.team].view(p.pid).get(this.hurtBy.pid);   // [team-decisions] his own knowledge
       if (e && w.t - e.t < 1.5) return { ang: angTo(e.x, e.y, e.z + 56), engage: false };
     }
     const lk = this.cmd.look;
@@ -784,7 +784,7 @@ export class Body {
     if (cmd.intent !== 'rotate' && cmd.intent !== 'fall_back') return false;
     if (!this.path || this.remainingPath() < 500) return false;
     // no enemy known within 1600 u in the last 6 s (team memory), and not inside the enemy's half of the map early
-    for (const e of w.memory[p.team].enemies.values()) {
+    for (const e of w.memory[p.team].view(p.pid).values()) {   // [team-decisions] his own knowledge (direct + calls)
       if (e.dead || e.source === 'none') continue;
       if (w.t - e.t < 6 && Math.hypot(e.x - p.x, e.y - p.y) < 1600) return false;
     }
