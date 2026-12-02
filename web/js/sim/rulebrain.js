@@ -961,7 +961,8 @@ export class RuleBrain {
   }
 
   // holding: the appearance points of the enemies the team remembers (< 8 s) and of the top measured enemy spots
-  // around, inside +-60 deg of the measured hold yaw; the most likely one (70%) or the second
+  // around, inside +-60 deg of the measured hold yaw; returns them merged per corner (6 deg) and sorted by likelihood
+  // (the caller keeps its current point unless a new one is 1.5x as likely)
   _holdAngle(p, yaw, cone = 60, nTop = 6, grid = 32) {
     const w = this.w;
     const ex = p.x, ey = p.y;
