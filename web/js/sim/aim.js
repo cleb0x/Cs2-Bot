@@ -25,6 +25,10 @@
 //  5. recoil: the eye is pulled against the aim punch by the measured compensation gains (vertical, horizontal);
 //  6. the aim point is the measured aim height on the target, or the part of him that is exposed (body.js): when it
 //     moves, shift() keeps the crosshair in place and a corrective submovement follows.
+//  7. the trigger (model fields readiness, triggerRate, repullRate, continueProb, releaseDelay, stopPlan, strafeRate,
+//     strafeDuration, pullMoment; aim.json trigger / repull / pulls, cs2bot/stats/aim_engaged.py): body.js pulls the
+//     trigger by the measured hazard of the crosshair error, keeps it down bullet by bullet and releases it as the
+//     pros do. These are timing mechanisms; where a bullet goes is the crosshair's (ballistics.js).
 
 const D2R = Math.PI / 180;
 const mj = (s) => (s <= 0 ? 0 : s >= 1 ? 1 : s * s * s * (10 + s * (-15 + 6 * s)));
@@ -155,7 +159,6 @@ export function makeAimModel(aim) {
       }
       return Infinity;
     },
-    postFlickShot: qfn(fl.first_shot_after_flick_end_s),
     ouSdAt,
     // the tracking noise at distance d: omega (rad/s) and the stationary sd per axis (deg); noiseSdAt(d) is the pooled
     // stationary sd (removed in quadrature from the measured endpoint scatter)
