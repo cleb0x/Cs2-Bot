@@ -414,7 +414,9 @@ export function makeGait(M) {
     const r = lib.rows[best[Math.floor(rng() * best.length)][1]];
     const c = lib.col;
     const kind = lib.types[r[c.type]];
-    const mode = r[c.crouch] ? 'crouch' : r[c.walk] || r[c.speed_frac] < 0.6 ? 'walk' : 'run';
+    // the keys the pro held (measured flags: crouch, walk); his speed at the exposure is returned as speedFrac (a slow
+    // run-key peek is an approach that starts close to the edge or coasts, not a walk)
+    const mode = r[c.crouch] ? 'crouch' : r[c.walk] ? 'walk' : 'run';
     return { kind, mode, over: Math.max(0, r[c.overshoot_u]), back: !!r[c.back], dwell: r[c.dwell_s], jump: !!r[c.jump], speedFrac: r[c.speed_frac] };
   }
 
