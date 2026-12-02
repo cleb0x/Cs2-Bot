@@ -48,6 +48,14 @@ def test_movement_json_shape():
     line = M["path"]["corners"]["line"]
     assert 0 < line["s"] <= 1 and 0 <= line["a"] < 1 and line["L_u"] > 0
     assert set(M["post_kill"]["3s"]["by_group"]) == {"T_pre", "T_post", "CT_pre", "CT_post"}
+    # what the bots draw from (web/js/sim/gait.js) is fitted on the train matches; val / test are reported next to it
+    for b in (M["hold"]["fit"], M["stops"]["fit"], M["post_kill"]["3s"]["fit"]):
+        assert b["split"] == "train"
+    assert set(M["post_kill"]["3s"]["fit"]["by_group"]) == {"T_pre", "T_post", "CT_pre", "CT_post"}
+    for b in (M["hold"]["by_split"], M["stops"]["by_split"], M["post_kill"]["3s"]["by_split"]):
+        assert set(b) == {"train", "val", "test"}
+    assert M["hold"]["fit"]["duck"]["rate_per_s"] == M["hold"]["by_split"]["train"]["duck_rate_per_s"]
+    assert M["stops"]["fit"]["n"] == M["stops"]["by_split"]["train"]["n"] < M["stops"]["n"]
     assert M["gait"]["habit"]["tau_s"] > 0 and len(M["accel"]["walk"]["speed_frac_p50"]) == 9
     assert "license" in M and "attribution" in M
 

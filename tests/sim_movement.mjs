@@ -30,6 +30,8 @@ await test('movement.json: the measured parameters the gait reads are present an
   const sh = M.modes.all; const s = sh.still + sh.walk + sh.run + sh.crouch;
   assert.ok(s > 0.8 && s <= 1, `mode shares sum ${s}`);
   assert.ok(M.path.corners.quantile_knots_by_turn.length === 3 && M.crouch_hold.crouched_by.length > 3);
+  // what the bots draw from is fitted on the train matches (hold, stops, post-kill: `fit` blocks)
+  for (const b of [M.hold.fit, M.stops.fit, M.post_kill['3s'].fit]) assert.equal(b && b.split, 'train');
   assert.ok(M.peeks.library.rows.length > 1000 && M.peeks.library.rows[0].length === M.peeks.library.features.length + M.peeks.library.profile.length);
   console.log(`     v ${M.gait.v_approach} u/s, R ${M.gait.hear_radius} u; walk loglik val/test ${M.gait.fit.loglik_val_test.model} (constant ${M.gait.fit.loglik_val_test.constant}); ${M.peeks.library.rows.length} library peeks`);
 });

@@ -5,8 +5,10 @@ holds, repositioning, peeks and path geometry (docs/SIM.md "Movement").
     python -m cs2bot.stats.build_movement --limit 3  # a few matches per split (smoke run)
 
 Inputs: the 40 annotated matches (cs2bot.data.load.list_matches(), splits by match). Mechanism parameters
-are FITTED ON TRAIN and reported on val/test; descriptive pro distributions (validation targets) are given for
-all splits pooled and per split.
+(everything web/js/sim/gait.js draws from) are FITTED ON TRAIN and reported on val/test: the walk logit and its
+habit (`gait`), the hold shuffle and duck (`hold.fit`), the stop shares (`stops.fit`), the post-kill knots
+(`post_kill.3s.fit`), the corner clearance knots and line (`path.corners`), the peek library (`peeks.library`).
+Descriptive pro distributions (the validation targets) pool all 40 matches, with per-split values (`by_split`).
 
 Every sample is a player alive in the live window (freeze end to round_end) at the 16 Hz knowledge steps of
 cs2bot.brain.knowledge (tick i = 4 k). What a player knows is his TEAM's memory (seen by any teammate, heard
@@ -491,12 +493,14 @@ def crouch_hold(D):
 
 def stops(D, R, v):
     """Stops out of a fight: a still stretch (>= 0.25 s) reached from >= 0.6 x max speed within 0.75 s, no shot
-    within 0.5 s. Counter-strafe = a key wish pointing against the velocity (cos < -0.5) during the deceleration."""
+    within 0.5 s. Counter-strafe = a key wish pointing against the velocity (cos < -0.5) during the deceleration.
+    The top-level shares pool the 40 matches (descriptive, the validation targets); `fit` = the same on TRAIN (the
+    shares the bots draw from, gait.js); `by_split` = train / val / test."""
     frac = D["spd"] / np.maximum(D["maxsp"], 1.0)
     st, ln = runs(D["spd"] < STILL_SPEED, D["brk"])
     cosw = wish_cos(D)
     de = audible_distance(D["ed"], D["ea"], D["edead"], v)
-    cs, dur, near = [], [], []
+    cs, dur, near, spl = [], [], [], []
     for s in st[ln >= 4]:
         if D["brk"][s]:
             continue
@@ -512,10 +516,17 @@ def stops(D, R, v):
             continue
         seg = cosw[d:s]
         cs.append(bool(np.isfinite(seg).any() and np.nanmin(seg) < -0.5)); dur.append((s - d) / HZ); near.append(de[s] < R)
-    cs, dur, near = map(np.array, (cs, dur, near))
-    return dict(n=int(len(cs)), counter_strafe_share=r3(cs.mean()), counter_strafe_share_near=r3(cs[near].mean()),
-                counter_strafe_share_far=r3(cs[~near].mean()), duration_s=quantiles(dur, nd=3),
-                duration_s_counter=quantiles(dur[cs], nd=3), duration_s_release=quantiles(dur[~cs], nd=3))
+        spl.append(int(D["spl"][s]))
+    cs, dur, near, spl = map(np.array, (cs, dur, near, spl))
+
+    def shares(m):
+        return dict(n=int(m.sum()), counter_strafe_share=r3(cs[m].mean()), counter_strafe_share_near=r3(cs[m & near].mean()),
+                    counter_strafe_share_far=r3(cs[m & ~near].mean()))
+    allm = np.ones(len(cs), bool)
+    return shares(allm) | dict(duration_s=quantiles(dur, nd=3), duration_s_counter=quantiles(dur[cs], nd=3),
+                               duration_s_release=quantiles(dur[~cs], nd=3),
+                               fit=shares(spl == 0) | {"split": "train"},
+                               by_split={nm: shares(spl == k) for k, nm in enumerate(("train", "val", "test"))})
 
 
 def accel_profiles(D):
@@ -541,11 +552,14 @@ def accel_profiles(D):
 
 def post_kill(D):
     """Repositioning after a kill: killer moving < 60 u/s at the kill, enemies left; displacement 1-4 s later
-    (alive), against the same quantity for calm near-still samples (no kill in 5 s, no enemy seen)."""
+    (alive), against the same quantity for calm near-still samples (no kill in 5 s, no enemy seen). The 3 s block
+    pools the 40 matches (descriptive, the validation targets); its `fit` = the knots the bots draw from (gait.js
+    afterKill), on TRAIN; `by_split` = train / val / test."""
     spd, brk, x, y = D["spd"], D["brk"], D["x"], D["y"]
     ka = D["killAge"]
     prev = life_shift(ka, brk, -1, 99.0)
     kill = (ka < 1.0 / HZ + 1e-3) & (prev > ka + 0.01)
+    tr = D["spl"] == 0
     out = {}
     for lag_s in (1, 2, 3, 4):
         lag = lag_s * HZ
@@ -560,24 +574,33 @@ def post_kill(D):
             dx, dy = life_shift(x, brk, lag, np.nan) - x, life_shift(y, brk, lag, np.nan) - y
             yaw = np.radians(D["yaw"].astype(float))
             ang = np.degrees(np.abs(np.angle(np.exp(1j * (np.arctan2(dy, dx) - yaw)))))
+
+            def dir_shares(g):
+                gm = g & (disp > 40)
+                return {"toward_lt60": r3(np.mean(ang[gm] < 60)), "side_60_120": r3(np.mean((ang[gm] >= 60) & (ang[gm] < 120))),
+                        "back_ge120": r3(np.mean(ang[gm] >= 120))}
+
+            def block(mm):
+                """knots and shares of one population (all groups and by side / bomb state: an entry fragger pushes on, a
+                holder takes another angle; the bots draw from their own group)"""
+                grp = {}
+                for side, si in (("T", 0), ("CT", 1)):
+                    for ph, pm in (("pre", ~D["planted"]), ("post", D["planted"])):
+                        g = mm & (D["side"] == si) & pm
+                        grp[f"{side}_{ph}"] = dict(n=int(g.sum()), disp=quantiles(disp[g], nd=0), share_over_150=r3(np.mean(disp[g] > 150)),
+                                                   dir_shares=dir_shares(g), disp_knots=knots(disp[g]), dir_knots=knots(ang[g & (disp > 40)]))
+                return dict(n=int(mm.sum()), disp_knots=knots(disp[mm]), dir_knots=knots(ang[mm & (disp > 40)]), by_group=grp)
             mm = m & (disp > 40)
+            pooled = block(m)
             out["3s"]["dir_abs_deg"] = quantiles(ang[mm], nd=0) | {"n": int(mm.sum())}
-            out["3s"]["dir_knots"] = knots(ang[mm])
-            out["3s"]["disp_knots"] = knots(disp[m])
-            out["3s"]["dir_shares"] = {"toward_lt60": r3(np.mean(ang[mm] < 60)), "side_60_120": r3(np.mean((ang[mm] >= 60) & (ang[mm] < 120))),
-                                       "back_ge120": r3(np.mean(ang[mm] >= 120))}
-            # by side and bomb state (an entry fragger pushes on, a holder takes another angle): the bots draw from their
-            # own group (knots of the displacement and of the direction)
-            grp = {}
-            for side, si in (("T", 0), ("CT", 1)):
-                for ph, pm in (("pre", ~D["planted"]), ("post", D["planted"])):
-                    g = m & (D["side"] == si) & pm
-                    gm = g & (disp > 40)
-                    grp[f"{side}_{ph}"] = dict(n=int(g.sum()), disp=quantiles(disp[g], nd=0), share_over_150=r3(np.mean(disp[g] > 150)),
-                                               dir_shares={"toward_lt60": r3(np.mean(ang[gm] < 60)), "side_60_120": r3(np.mean((ang[gm] >= 60) & (ang[gm] < 120))),
-                                                           "back_ge120": r3(np.mean(ang[gm] >= 120))},
-                                               disp_knots=knots(disp[g]), dir_knots=knots(ang[gm]))
-            out["3s"]["by_group"] = grp
+            out["3s"]["dir_knots"] = pooled["dir_knots"]
+            out["3s"]["disp_knots"] = pooled["disp_knots"]
+            out["3s"]["dir_shares"] = dir_shares(m)
+            out["3s"]["by_group"] = pooled["by_group"]
+            out["3s"]["fit"] = block(m & tr) | {"split": "train"}
+            out["3s"]["by_split"] = {nm: dict(n=int((m & (D["spl"] == k)).sum()), disp_p50=r3(np.median(disp[m & (D["spl"] == k)])),
+                                              share_over_150=r3(np.mean(disp[m & (D["spl"] == k)] > 150)), dir_shares=dir_shares(m & (D["spl"] == k)))
+                                     for k, nm in enumerate(("train", "val", "test"))}
     return out
 
 
@@ -627,12 +650,39 @@ def hold_shuffle(D):
     gaps (16 Hz episodes, quantile knots for the bots' draws), the key direction relative to the view (strafe only,
     diagonal, forward only, back only), the walk key during presses, the share of lateral presses that reverse the
     previous lateral press (gap < 2 s), and the distance from the 4 s mean position (the radius of the held area).
-    Validation (speed based, same rule as the bot recorder): mode shares and still episodes in this time."""
-    loc = hold_local(D) & ~D["seesE"] & (D["hurtAge"] >= CONTACT_HURT_S) & ~D["fire"] & D["grounded"]
+    Validation (speed based, same rule as the bot recorder): mode shares and still episodes in this time.
+    The top level pools the 40 matches (descriptive, the validation targets); `fit` = the same block on TRAIN (what
+    the bots draw from, gait.js); `by_split` = the main quantities on train / val / test."""
+    calm = hold_local(D) & ~D["seesE"] & (D["hurtAge"] >= CONTACT_HURT_S) & ~D["fire"] & D["grounded"]
     f_, r_ = key_dir(D)
     press = (f_ != 0) | (r_ != 0)
-    brk = D["brk"]
     sn = D["cat"] == CATS.index("sniper")
+    # distance from the 4 s mean position (all samples; the radius of the held area is its quantiles where holding)
+    x, y, brk = D["x"], D["y"], D["brk"]
+    sx, sy, n = np.zeros(len(x)), np.zeros(len(x)), np.zeros(len(x))
+    for lag in range(-HOLD_WIN, HOLD_WIN + 1, 2):
+        xs, ys = life_shift(x, brk, lag, np.nan), life_shift(y, brk, lag, np.nan)
+        ok = np.isfinite(xs)
+        sx += np.where(ok, xs, 0); sy += np.where(ok, ys, 0); n += ok
+    dc = np.hypot(x - sx / n, y - sy / n)
+    out = _hold_block(D, calm, np.ones(len(x), bool), f_, r_, press, sn, dc)
+    out["fit"] = _hold_block(D, calm & (D["spl"] == 0), D["spl"] == 0, f_, r_, press, sn, dc) | {"split": "train"}
+    out["by_split"] = {}
+    for k, nm in enumerate(("train", "val", "test")):
+        sp = D["spl"] == k
+        b = _hold_block(D, calm & sp, sp, f_, r_, press, sn, dc)
+        out["by_split"][nm] = dict(share_of_alive_time=b["share_of_alive_time"], press_share=b["all"]["press_share"],
+                                   press_share_other=b["other"]["press_share"], press_mean_other=b["other"]["press_mean"],
+                                   gap_mean_other=b["other"]["gap_mean"], lateral_reverse_share=b["all"]["lateral_reverse_share"],
+                                   radius_p90=b["radius_u"]["p90"], duck_rate_per_s=b["duck"]["rate_per_s"], duck_share=b["duck"]["share"],
+                                   duck_mean_s=b["duck"]["duck_s"]["mean"])
+    out["by_split_press_share"] = {nm: v["press_share"] for nm, v in out["by_split"].items()}
+    return out
+
+
+def _hold_block(D, loc, base, f_, r_, press, sn, dc):
+    """The hold measures of `hold_shuffle` on the holding samples `loc` (a subset of `base`, the population)."""
+    brk = D["brk"]
     life_id = np.cumsum(brk)
     out = {}
     for name, g in (("sniper", sn), ("other", ~sn), ("all", np.ones(len(sn), bool))):
@@ -655,15 +705,7 @@ def hold_shuffle(D):
             walk_share_press=r3(D["walk"][m].mean()), duck_share=r3(D["duck"][sel].mean()),
             lateral_reverse_share=r3(np.mean(np.sign(lat[rv]) != np.sign(prev_lat[rv]))), n_lateral_pairs=int(rv.sum()),
             modes=mode_shares(D, sel), still_s=quantiles(runs(sel & (D["spd"] < STILL_SPEED), brk)[1] / HZ, nd=3))
-    # spread around the 4 s mean position (all groups)
-    x, y = D["x"], D["y"]
-    sx, sy, n = np.zeros(len(x)), np.zeros(len(x)), np.zeros(len(x))
-    for lag in range(-HOLD_WIN, HOLD_WIN + 1, 2):
-        xs, ys = life_shift(x, brk, lag, np.nan), life_shift(y, brk, lag, np.nan)
-        ok = np.isfinite(xs)
-        sx += np.where(ok, xs, 0); sy += np.where(ok, ys, 0); n += ok
-    dc = np.hypot(x - sx / n, y - sy / n)[loc]
-    out["radius_u"] = quantiles(dc, nd=1)
+    out["radius_u"] = quantiles(dc[loc], nd=1)
     # ducking while holding: a standing holder starts to duck at a constant rate (duck episodes in the held area per
     # second of standing hold time; an episode the player brings into the hold counts too) and stays down for a
     # duration drawn from those episodes (cut by the end of the hold); the duck share follows as
@@ -678,8 +720,7 @@ def hold_shuffle(D):
                        duck_knots=knots(ln_d / HZ), duck_knot_mean=knot_mean(knots(ln_d / HZ)),
                        share=r3(D["duck"][loc].mean()), share_model=r3(rate * ed / (1 + rate * ed)),
                        share_still=r3(D["duck"][loc & (D["spd"] < STILL_SPEED)].mean()))
-    out["share_of_alive_time"] = r3(loc.mean())
-    out["by_split_press_share"] = {s: r3(press[loc & (D["spl"] == k)].mean()) for k, s in enumerate(("train", "val", "test"))}
+    out["share_of_alive_time"] = r3(loc.sum() / max(1, base.sum()))
     return out
 
 
@@ -940,7 +981,7 @@ def build(match_list, use_cache=True, tmp: Path | None = None) -> dict:
     fc = first_contact_table(first_contacts(match_list))
     nrounds = len(np.unique(D["mid"].astype(np.int64) * 1000 + D["rnd"]))
     return dict(
-        version=VERSION, source="cs2bot/stats/build_movement.py on the 40 annotated matches (train/val/test pooled unless a block says otherwise)",
+        version=VERSION, source="cs2bot/stats/build_movement.py on the 40 annotated matches (train/val/test pooled unless a block says otherwise; what the bots draw from is fitted on train: gait, hold.fit, stops.fit, post_kill.3s.fit, path.corners knots and line, peeks.library)",
         rounds=nrounds, samples=int(len(D["k"])), sample_hz=HZ,
         definitions=dict(still_speed=STILL_SPEED, moving_speed=MOVE_SPEED, speed_bins=SPEED_BINS[:-1],
                          modes="still < 10 u/s; moving > 30 u/s: crouch (ducking), walk (walk key), run; 10-30 u/s uncounted"),
@@ -949,7 +990,7 @@ def build(match_list, use_cache=True, tmp: Path | None = None) -> dict:
         notes=dict(
             gait="d_eff = min over living enemies of max(0, distance to the team-memory position - v x info age); the team memory is "
                  "web/js/brain/knowledge.js TeamMemory (seen by any teammate, heard, spawn centroid at t = 0). P(walk) = sigmoid(w . x) "
-                 "fitted on train moving samples; bots draw a habit threshold per leg (logistic) and walk while sigmoid(w . x) exceeds it.",
+                 "fitted on train moving samples; bots walk while Phi(z) < sigmoid(w . x), z an Ornstein-Uhlenbeck habit process (gait.habit).",
             hold="holding an area: positions within 150 u over +-2 s, calm, grounded; presses / gaps of the WASD keys (16 Hz episodes); "
                  "the bots draw press and gap durations and the key direction per press from these (gait.js).",
             crouch_hold="calm still stretches (no enemy seen, not hurt in 3 s, not firing) of >= 1 s; crouched_by = share of holds crouched by t s.",

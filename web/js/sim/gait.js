@@ -65,13 +65,17 @@ export function makeGait(M) {
   // one line through consecutive corners: the measured correlation of their clearance quantiles (build_movement.corner_line)
   const line = C && C.line ? { s: C.line.s, a: C.line.a, L: C.line.L_u } : { s: 1, a: 0, L: 1 };
   // stops out of a fight: the measured counter-strafe shares (build_movement.stops)
-  const STP = M.stops && M.stops.counter_strafe_share_near != null ? M.stops : null;
+  // (`fit` blocks: fitted on the train matches; the top level of each block pools all 40 as a validation target)
+  const fit = (b) => (b && b.fit ? b.fit : b);
+  const STf = fit(M.stops);
+  const STP = STf && STf.counter_strafe_share_near != null ? STf : null;
   // ducking while holding (M.hold.duck, build_movement.hold_shuffle): a standing holder starts to duck at the measured
   // rate (exponential waiting time) and stays down for a duration drawn from the measured duck episodes
-  const DK = M.hold && M.hold.duck && M.hold.duck.duck_knots ? M.hold.duck : null;
+  const Hf = fit(M.hold);
+  const DK = Hf && Hf.duck && Hf.duck.duck_knots ? Hf.duck : null;
   const duckDur = DK ? quantileFn(DK.duck_knots.map(([q, val]) => [q / 100, val])) : null;
   const duckWait = (u) => (DK && DK.rate_per_s > 0 ? -Math.log(1 - Math.min(u, 1 - 1e-9)) / DK.rate_per_s : Infinity);
-  const pk3k = M.post_kill && M.post_kill['3s'];
+  const pk3k = M.post_kill && fit(M.post_kill['3s']);
   const killDisp = pk3k && pk3k.disp_knots ? quantileFn(pk3k.disp_knots.map(([q, val]) => [q / 100, val])) : null;
   // peek library: standardise each situation feature by its spread in the library (no hand weights)
   const L = M.peeks && M.peeks.library;
@@ -124,7 +128,7 @@ export function makeGait(M) {
 
   // hold re-positioning (M.hold, build_movement.hold_shuffle): per weapon group, inverse CDFs of the press and gap
   // durations of the movement keys and the cumulative shares of the key directions relative to the view
-  const Hm = M.hold && M.hold.other && M.hold.other.press_knots ? M.hold : null;
+  const Hm = Hf && Hf.other && Hf.other.press_knots ? Hf : null;
   const holdGroup = (grp) => {
     const knots = (arr) => quantileFn(arr.map(([q, val]) => [q / 100, val]));
     const d = grp.dir_shares, tot = d.strafe + d.diagonal + d.forward + d.back;
