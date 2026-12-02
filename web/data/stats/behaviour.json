@@ -666,7 +666,11 @@
     "p90": 2.016,
     "mean": 1.589,
     "n": 646
-   }
+   },
+   "moving_share": 0.4737,
+   "out_share": 0.2337,
+   "out_share_moving": 0.3464,
+   "out_share_still": 0.1324
   },
   "he": {
    "n": 816,
@@ -752,7 +756,11 @@
     "p90": 1.625,
     "mean": 1.619,
     "n": 816
-   }
+   },
+   "moving_share": 0.5564,
+   "out_share": 0.2574,
+   "out_share_moving": 0.3348,
+   "out_share_still": 0.1602
   },
   "mechanism": {
    "reaction_s": {
@@ -803,7 +811,7 @@
    ]
   }
  },
- "definitions": "Matches: the 40 annotated 1k-release matches (train/val/test, never the 'extra' ones), valid rounds only\n(common.valid_rounds), live time (freeze end -> round end), 64 Hz. Per-match samples are cached in\n/home/user/cs2-data/processed/stats/behaviour/<match>.pkl. The definitions are mirrored for the bots in\nweb/js/sim/recorder.js (behaviourRecord); docs/SIM.md \"Movement and view\" lists them.\n\nPerception (what a player could know), the simulator's rules (web/js/brain/knowledge.js):\n- seen: an enemy body point (z + 64/40/12) inside the 106 deg pinhole frustum with clear static LOS from the eye and\n  no active smoke on the segment, evaluated at 16 Hz;\n- heard: an enemy footstep (grounded, speed > 0.52 x weapon max speed) within 1100 u, or a gunshot within 3000 u\n  (1000 u suppressed);\n- grenade projectile: the flight is reconstructed as a ballistic arc from the release (grenade_thrown: thrower eye)\n  to the detonation (flashbang_detonate / hegrenade_detonate / inferno_startburn) with the real flight time and the\n  grenade gravity 0.4 x sv_gravity 800 = 320 u/s^2 (bounces are not reconstructed). A player sees it on a tick when\n  the projectile is inside his frustum with clear LOS and no smoke on the segment.\n\nMeasures (calm = alive, live, not blind, no enemy seen within +-1 s, no own shot within +-1 s, not hurt in the last\n1 s):\n- yaw: |yaw speed| quantiles on calm ticks; yaw reversals per calm second = sign changes between consecutive yaw\n  speed samples of >= 20 deg/s that are at most 0.25 s apart;\n- position: on 1 s calm windows with path >= 32 u and mean speed <= 130 u/s the ratio path / net displacement;\n  velocity reversals (angle > 135 deg between 16 Hz velocity samples >= 40 u/s at most 0.25 s apart) per second of\n  calm moving time;\n- big turns: the yaw changes by > 60 deg within 0.5 s; each is attributed to the first cause found in the 2 s before\n  to 0.25 s after it: enemy seen, enemy heard, hurt, grenade (any detonation within 2000 u or a grenade projectile in\n  view), teammate death within 2000 u (3 s before), own action (shot, grenade throw), path corner (heading change >\n  45 deg at >= 80 u/s), round start (first 3 s), else 'none' (unexplained);\n- wall: the horizontal view ray from the eye hits static geometry within 150 u (8 Hz, alive, not blind);\n- flash look-aways: per flash and per player with LOS from the eye to the pop point within 2000 u: the yaw angle\n  between the view and the pop point (theta) over the flight; turned away = theta at the pop minus its minimum in the\n  last 1 s >= 60 deg; the turn onset is the first 1/16 s step of theta >= 6 deg (96 deg/s) after that minimum; turn\n  back = the first such step back after the pop; blind = flash_duration set at the pop. The thrower (no perception\n  delay: he knows when it pops) gets his own tolerance fit and lead before the pop (flash.thrower).\n- molotov / HE dodges: per grenade and per player within reach of the landing point when the grenade left the hand\n  (fire radius T 206 / CT 170 u + 40, HE 250 u): first projectile sighting, the radial speed away from the landing\n  point, out of reach at the landing.",
+ "definitions": "Matches: the 40 annotated 1k-release matches (train/val/test, never the 'extra' ones), valid rounds only\n(common.valid_rounds), live time (freeze end -> round end), 64 Hz. Per-match samples are cached in\n/home/user/cs2-data/processed/stats/behaviour/<match>.pkl. The definitions are mirrored for the bots in\nweb/js/sim/recorder.js (behaviourTracker, behaviourMetrics); docs/SIM.md \"Movement, view and grenade reactions\"\nlists them.\n\nPerception (what a player could know), the simulator's rules (web/js/brain/knowledge.js):\n- seen: an enemy body point (z + 64/40/12) inside the 106 deg pinhole frustum with clear static LOS from the eye and\n  no active smoke on the segment, evaluated at 16 Hz;\n- heard: an enemy footstep (grounded, speed > 0.52 x weapon max speed) within 1100 u, or a gunshot within 3000 u\n  (1000 u suppressed);\n- grenade projectile: the flight is reconstructed as a ballistic arc from the release (grenade_thrown: thrower eye)\n  to the detonation (flashbang_detonate / hegrenade_detonate / inferno_startburn) with the real flight time and the\n  grenade gravity 0.4 x sv_gravity 800 = 320 u/s^2 (bounces are not reconstructed). A player sees it on a tick when\n  the projectile is inside his frustum with clear LOS and no smoke on the segment.\n\nMeasures (calm = alive, live, not blind, no enemy seen within +-1 s, no own shot within +-1 s, not hurt in the last\n1 s):\n- yaw: |yaw speed| quantiles on calm ticks; yaw reversals per calm second = sign changes between consecutive yaw\n  speed samples of >= 20 deg/s that are at most 0.25 s apart;\n- position: on 1 s calm windows with path >= 32 u and mean speed <= 130 u/s the ratio path / net displacement;\n  velocity reversals (angle > 135 deg between 16 Hz velocity samples >= 40 u/s at most 0.25 s apart) per second of\n  calm moving time;\n- big turns: the yaw changes by > 60 deg within 0.5 s; each is attributed to the first cause found in the 2 s before\n  to 0.25 s after it: enemy seen, enemy heard, hurt, grenade (any detonation within 2000 u or a grenade projectile in\n  view), teammate death within 2000 u (3 s before), own action (shot, grenade throw), path corner (heading change >\n  45 deg at >= 80 u/s), round start (first 3 s), else 'none' (unexplained);\n- wall: the horizontal view ray from the eye hits static geometry within 150 u (8 Hz, alive, not blind);\n- flash look-aways: per flash and per player with LOS from the eye to the pop point within 2000 u: the yaw angle\n  between the view and the pop point (theta) over the flight; turned away = theta at the pop minus its minimum in the\n  last 1 s >= 60 deg; the turn onset is the first 1/16 s step of theta >= 6 deg (96 deg/s) after that minimum; turn\n  back = the first such step back after the pop; blind = flash_duration set at the pop. The thrower (no perception\n  delay: he knows when it pops) gets his own tolerance fit and lead before the pop (flash.thrower).\n- molotov / HE dodges: per grenade and per player within reach of the landing point when the grenade left the hand\n  (fire radius T 206 / CT 170 u + 40, HE 250 u): first projectile sighting, the radial speed away from the landing\n  point, out of reach at the landing.",
  "meta": {
   "matches": 40,
   "rounds": 768

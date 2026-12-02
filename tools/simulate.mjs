@@ -98,5 +98,9 @@ if (summary.behaviour) {
   const th = f.thrower || {}, rth = rf.thrower || {};
   console.log(`thrower turned away from his own flash (LOS) ${v(th.turned_share, rth.turned_share)} n ${th.n}; thrower blinded per flash ${JSON.stringify(summary.utility?.self_blinded_per_flash ?? null)} (pro ${JSON.stringify(rf.blinded_per_flash?.self ?? null)})`);
   console.log(`turn ends ${v(f.theta_after_turn_deg.p50, rf.theta_after_turn_deg?.p50, 0)} deg off the pop, turn back after pop p50 ${v(f.turn_back_after_pop_s.p50, rf.turn_back_after_pop_s?.p50)} s, blind p50 not turned ${v(f.blind_s.not_turned.p50, rf.blind_s?.not_turned?.p50, 2)} turned ${v(f.blind_s.turned.p50, rf.blind_s?.turned?.p50, 2)}`);
-  for (const k of ['molotov', 'he']) console.log(`${k} out of reach by visible time: ${cv(b.dodge[k].out_share_by_vis)}\n  pro ${rb.dodge ? cv(rb.dodge[k].out_share_by_vis) : '-'}`);
+  for (const k of ['molotov', 'he']) {
+    const d = b.dodge[k], rd = (rb.dodge || {})[k] || {};
+    console.log(`${k} out of reach by visible time: ${cv(d.out_share_by_vis)}\n  pro ${rb.dodge ? cv(rd.out_share_by_vis) : '-'}`);
+    console.log(`  in reach at the release: moving ${v(d.moving_share, rd.moving_share)}; out of reach if moving ${v(d.out_share_moving, rd.out_share_moving)}, if still ${v(d.out_share_still, rd.out_share_still)}`);
+  }
 }

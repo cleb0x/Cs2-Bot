@@ -851,9 +851,15 @@ def summarize(data):
     out["dodge"] = {}
     for kind in ("molotov", "he"):
         s = [r for r in nr if r["kind"] == kind]
+        mv = [r for r in s if r["speed0"] >= 100]
+        st = [r for r in s if r["speed0"] < 100]
+        sh = lambda a: round(float(np.mean([r["out"] for r in a])), 4) if a else None
         out["dodge"][kind] = {"n": len(s), "out_share_by_vis": curve(s, flag="out"),
                               "stepped_after_seeing_by_vis": curve([dict(r, st=r.get("react_s") is not None and r["react_s"] >= 0) for r in s], flag="st"),
-                              "flight_s": q([r["flight"] for r in s])}
+                              "flight_s": q([r["flight"] for r in s]),
+                              # moving (>= 100 u/s) when the grenade left the hand, and out of reach at the landing by that
+                              "moving_share": round(float(np.mean([r["speed0"] >= 100 for r in s])), 4) if s else None,
+                              "out_share": sh(s), "out_share_moving": sh(mv), "out_share_still": sh(st)}
     out["dodge"]["mechanism"] = dodge_mechanism(nr)
     out["definitions"] = __doc__.strip().split("\n\n", 2)[2]
     return out

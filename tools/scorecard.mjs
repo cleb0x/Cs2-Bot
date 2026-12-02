@@ -250,6 +250,8 @@ function buildRun(file, S, proHeat, combat) {
     rows.quantiles(MV, 'Flash: blind time of players who did not turn away (s)', get(f, 'blind_s.not_turned'), get(rf, 'blind_s.not_turned'), 'pop point in LOS and in view when perceived', 's');
     for (const k of ['molotov', 'he']) {
       const ob = get(B, `dodge.${k}.out_share_by_vis`), op = get(RB, `dodge.${k}.out_share_by_vis`);
+      rows.share(MV, `${k === 'he' ? 'HE' : 'Molotov'}: players in reach moving (>= 100 u/s) at the release`, get(B, `dodge.${k}.moving_share`), get(RB, `dodge.${k}.moving_share`),
+        `out of reach at the landing: moving ${get(B, `dodge.${k}.out_share_moving`) ?? '-'} / still ${get(B, `dodge.${k}.out_share_still`) ?? '-'} (pro ${get(RB, `dodge.${k}.out_share_moving`) ?? '-'} / ${get(RB, `dodge.${k}.out_share_still`) ?? '-'})`, { n: get(B, `dodge.${k}.n`) });
       if (ob && op) rows.vector(MV, `${k === 'he' ? 'HE' : 'Molotov'}: out of reach at the landing by visible time (s)`, op.map((q) => q.bin), op.map((q) => (ob.find((z) => z.bin === q.bin) || {}).turned ?? null), op.map((q) => q.turned), 'pts',
         `players within reach at the release (bot n ${ob.map((q) => q.n).join('/')})`, null);
     }

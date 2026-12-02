@@ -822,7 +822,8 @@ function nadeRecords(w, A, F, P, nades) {
       let on = null;
       for (let i = 0; i + 9 < dd.length; i++) { let ok = true; for (let j = i; j < i + 8; j++) if ((dd[j + 1] - dd[j]) * TPS < 100) { ok = false; break; } if (ok) { on = tr + i; break; } }
       out.push({ kind: g.kind, rel, d0: Math.round(d0), d_det: Math.round(dd[dd.length - 1]), reach, vis_s: first == null ? null : (td - first) / TPS,
-        out: dd[dd.length - 1] > reach, onset_s: on == null ? null : (td - on) / TPS, react_s: on == null || first == null ? null : (on - first) / TPS });
+        out: dd[dd.length - 1] > reach, onset_s: on == null ? null : (td - on) / TPS, react_s: on == null || first == null ? null : (on - first) / TPS,
+        speed0: Math.round(Math.hypot(A.vx[tr][k], A.vy[tr][k])) });
     }
   }
   return out;
@@ -890,8 +891,12 @@ export function summarizeBehaviour(recs) {
   const dodge = {};
   for (const kind of ['molotov', 'he']) {
     const s = nr.filter((r) => r.kind === kind);
+    const mv = s.filter((r) => r.speed0 >= 100), st = s.filter((r) => r.speed0 < 100);
     dodge[kind] = { n: s.length, out_share_by_vis: bcurve(s, 'vis_s', 'out'),
-      stepped_after_seeing_by_vis: bcurve(s.map((r) => ({ ...r, st: r.react_s != null && r.react_s >= 0 })), 'vis_s', 'st') };
+      stepped_after_seeing_by_vis: bcurve(s.map((r) => ({ ...r, st: r.react_s != null && r.react_s >= 0 })), 'vis_s', 'st'),
+      // moving (>= 100 u/s) when the grenade left the hand, and out of reach at the landing by that
+      moving_share: share(s, (r) => r.speed0 >= 100), out_share: share(s, (r) => r.out),
+      out_share_moving: share(mv, (r) => r.out), out_share_still: share(st, (r) => r.out) };
   }
   return { motion, flash, dodge };
 }
