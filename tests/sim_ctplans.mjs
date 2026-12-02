@@ -147,6 +147,30 @@ await test('rotation hazard: Ts located on the other site raise it, Ts located o
   console.log(`     hazard per 0.25 s: no information ${h0.toExponential(2)}, a T seen on site ${tgt} ${hT.toExponential(2)}, on site ${own} ${hO.toExponential(2)}`);
 });
 
+await test('rotation population: a CT holding an area off his copied station is at risk as pros are; a moving CT is not', async () => {
+  const sim = await createSim({ ctx });
+  sim.loadScenario(await scenario('full_round_rifles'), { seed: 7 });
+  sim.run({ until: 30 });
+  const w = sim.world, b = w.brainList.find((x) => x.team === 'CT');
+  const p = b.pids.map((pid) => w.byPid.get(pid)).find((q) => q.alive);
+  const m = b.mind(p.pid);
+  // his station far away (he is not at it) and a certain hazard: only his hold of the last 2 s decides
+  m.ct.st = [{ ...m.ct.st[m.ct.k], x: p.x + 3000, y: p.y }]; m.ct.k = 0; m.ct.next = null; m.rotate = null;
+  const W = b.ct.M.rotW, saved = W[0];
+  W[0] = 50;
+  try {
+    // held here for 2 s (the tick adds the current position)
+    m.ctHold = []; for (let k = 16; k >= 1; k--) m.ctHold.push(w.t - k * 0.125, p.x + 20, p.y);
+    b.ct.tick(0.125);
+    assert.ok(m.rotate, 'a CT holding an area for 2 s off his station did not get the rotation hazard');
+    m.rotate = null; m.ct.st = [{ ...m.ct.st[0], x: p.x + 3000, y: p.y }];
+    // moving: 600 u in the last 2 s
+    m.ctHold = []; for (let k = 16; k >= 1; k--) m.ctHold.push(w.t - k * 0.125, p.x - 37.5 * k, p.y);
+    b.ct.tick(0.125);
+    assert.ok(!m.rotate, 'a moving CT got the rotation hazard');
+  } finally { W[0] = saved; }
+});
+
 await test('planned CT throws are the copied pro round\'s, by the bot who copies the thrower', async () => {
   const sim = await createSim({ ctx });
   sim.loadScenario(await scenario('full_round_rifles'), { seed: 11 });

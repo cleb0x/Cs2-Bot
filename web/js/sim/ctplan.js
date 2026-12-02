@@ -8,7 +8,7 @@
 // - Leaving a station: the measured hazard per 0.25 s (station place, time held, round time, own sighting / damage,
 //   located enemies near, enemy grenades near, teammates killed near). His own first contact closes the copied track
 //   as it closed the pro's: at most one more station after it.
-// - Rotation: per CT at a station before the plant, the measured hazard of starting toward the farther site from what
+// - Rotation: per CT holding an area before the plant (his copied station or where he chose to hold), the measured hazard of starting toward the farther site from what
 //   he has been told (enemies located per side and age, teammates killed, enemy grenades perceived, the bomb carrier
 //   seen, alive counts, teammates at each site, time, his path distances). Destination: a pro rotation destination.
 // - After the plant: staging and save spots copy the pro whose position at the plant was nearest (nearest-neighbour
@@ -23,6 +23,15 @@ import { teamClass } from './throws.js';
 const STEP_S = 0.25;            // the hazards are per 0.25 s (4 Hz samples)
 const AT_STATION = 150;         // the movement.json hold radius: a player within this of his station holds it
 const VIA_R = 150;              // a point of the copied pro's path counts as passed within the hold radius
+const HOLD_S = 2;               // holding an area: his positions of the last 2 s within AT_STATION of where he is (the
+                                // past half of the pros' +-2 s hold flag, build_ctplans.py hold_local; the future half is unknown online)
+
+// holding an area now: positions (flat t, x, y triples) cover the last HOLD_S and all lie within AT_STATION of him
+function holdingHere(H, t, p) {
+  if (!H.length || H[0] > t - HOLD_S + 1e-6) return false;
+  for (let i = 0; i < H.length; i += 3) if (Math.hypot(H[i + 1] - p.x, H[i + 2] - p.y) >= AT_STATION) return false;
+  return true;
+}
 
 // ------------------------------------------------------------------ model (once per context)
 export function makeCtPlans(doc, nav) {
@@ -218,10 +227,17 @@ export class CTPlan {
         C.contact = true;
         C.next = C.arrived && C.k + 1 < C.st.length ? C.k + 1 : null;
       }
+      // where he was over the last HOLD_S (team layer, 8 Hz)
+      const H = m.ctHold || (m.ctHold = []);
+      H.push(w.t, p.x, p.y);
+      while (H.length > 3 && H[0] < w.t - HOLD_S - 1e-6) H.splice(0, 3);
       if (m.rotate) continue;
       const st = C.st[C.k];
-      const held = C.arrived != null && Math.hypot(p.x - st.x, p.y - st.y) < AT_STATION;
-      if (!held) continue;
+      const atStation = C.arrived != null && Math.hypot(p.x - st.x, p.y - st.y) < AT_STATION;
+      // the rotation hazard's population is the pros': a CT holding an area before the plant (any held area of his
+      // round, build_ctplans.py rotation_block), not only his copied station; in fights the measured decisions move
+      // him off it and he holds where he chose to
+      if (!atStation && !holdingHere(H, w.t, p)) continue;
       // rotation toward the farther site
       const view = viewOf(mem, p.pid);
       const dA = this.M.fields.A[p.ai], dB = this.M.fields.B[p.ai];
@@ -230,7 +246,7 @@ export class CTPlan {
       const hr = sig(dot(this.M.rotW, xr));
       if (this.rng() < stepP(hr, dt)) { this._rotate(p, m, tgt, xr, hr); continue; }
       // leaving the station
-      if (C.next != null) {
+      if (C.next != null && atStation) {
         const xl = this.leaveFeatures(p, m, st, view);
         const hl = sig(dot(this.M.leaveW, xl));
         if (this.rng() < stepP(hl, dt)) {
