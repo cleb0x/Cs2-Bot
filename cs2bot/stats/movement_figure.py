@@ -29,8 +29,8 @@ from .common import ASSETS, OUT_DIR, ROOT  # noqa: E402
 RADAR = plt.imread(ASSETS / "de_dust2" / "radar.png")
 MAP = json.loads((ASSETS / "de_dust2" / "map.json").read_text())
 PX, PY, SC = MAP["pos_x"], MAP["pos_y"], MAP["scale"]
-# two corners every T run passes early: Outside Long -> Long doors, and the T-ramp -> upper tunnel bend
-BOXES = [("Outside Long to Long doors", (150, 950, -350, 650)), ("Upper tunnel entrance", (-1450, -650, 450, 1250))]
+# two corners T players pass early in a round: Outside Long -> Long doors, and the bends of upper tunnels
+BOXES = [("Outside Long -> Long doors", (150, 950, -350, 650)), ("Upper tunnels", (-1728, -980, 907, 1523))]
 COLW, COLR, COLC = "#1a9850", "#e66101", "#7b3294"
 GREY, BEFORE, AFTER, PRO = "#9a9a9a", "#bdbdbd", "#2a6fdb", "#333333"
 
@@ -79,7 +79,7 @@ def draw_tracks(ax, tr, box, title, max_lives=60):
     ax.set_ylim(b1, b0)
     ax.set_xticks([])
     ax.set_yticks([])
-    ax.set_title(f"{title}\n{len(lives)} T lives", fontsize=9)
+    ax.set_title(f"{title} ({len(lives)} T lives)", fontsize=9)
 
 
 def bars(ax, groups, keys, title, ylabel):
@@ -109,18 +109,18 @@ def main(argv=None):
     pro = pro_tracks()
     bots = {"before": bot_tracks(a.before_traj), "after": bot_tracks(a.after_traj)}
     fig = plt.figure(figsize=(14, 15))
-    gs = fig.add_gridspec(3, 4, height_ratios=[1, 1, 0.85], hspace=0.3, wspace=0.16)
+    gs = fig.add_gridspec(3, 4, height_ratios=[1, 1, 0.85], hspace=0.3, wspace=0.24)
     for bi, (name, box) in enumerate(BOXES):
-        for ci, (lab, tr) in enumerate((("pro (6 val matches)", pro), ("bots before (no gait)", bots["before"]), ("bots after (measured gait)", bots["after"]))):
+        for ci, (lab, tr) in enumerate((("pro, 6 val matches", pro), ("bots before", bots["before"]), ("bots after", bots["after"]))):
             ax = fig.add_subplot(gs[bi, ci])
-            draw_tracks(ax, tr, box, f"{name}: {lab}")
+            draw_tracks(ax, tr, box, lab)
+            if ci == 0:
+                ax.set_ylabel(name, fontsize=10)
     # legend panels on the right of the track rows: mode shares (all alive time / holding an area)
     keys = ["still", "walk", "run", "crouch"]
     ax = fig.add_subplot(gs[0, 3])
     bars(ax, (("pro", M["modes"]["all"], PRO), (f"bots before ({nb} rounds)", before["modes"]["all"], BEFORE),
               (f"bots after ({na} rounds)", after["modes"]["all"], AFTER)), keys, "speed modes, all alive time (16 Hz)", "share of alive time")
-    ax.text(0.02, -0.2, "still < 10 u/s; moving > 30 u/s:\ncrouched / walk key / run.  Paths: green walk,\norange run, purple crouched, grey dots still",
-            transform=ax.transAxes, fontsize=7.5, va="top")
     ax = fig.add_subplot(gs[1, 3])
     hb = (before.get("hold") or {}).get("modes") or {}
     bars(ax, (("pro", M["hold"]["all"]["modes"], PRO), ("bots before", hb, BEFORE), ("bots after", after["hold"]["modes"], AFTER)), keys,
@@ -161,7 +161,9 @@ def main(argv=None):
     ax.set_ylabel("walked / nav shortest path", fontsize=8)
     ax.legend(fontsize=7.5, frameon=False)
     ax.set_title("path length ratio (same windows)", fontsize=9)
-    fig.suptitle("Movement: pros vs bots (pro = 40 annotated matches; bots = full_round_rifles, rule brains)", fontsize=11, y=0.995)
+    fig.suptitle("Movement: pros vs bots (pro = 40 annotated matches; bots = full_round_rifles, rule brains; before = no gait)", fontsize=11, y=0.995)
+    fig.text(0.5, 0.968, "T paths in the first 40 s of a round at 16 Hz: green = walking (shift), orange = running, purple = crouched, grey dots = "
+             "standing still (< 10 u/s).  Speed modes: still < 10 u/s; moving > 30 u/s by crouch / walk key / run.", ha="center", fontsize=8.5)
     fig.savefig(a.out, dpi=100, bbox_inches="tight")
     print("wrote", a.out)
 

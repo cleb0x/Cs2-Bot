@@ -1,13 +1,17 @@
-// How a pro drives the CS movement physics (docs/SIM.md "Movement"): speed and stance from what the team knows,
-// crouching at long holds, corner clearance of paths, peek execution copied from measured pro peeks in similar
-// situations, and repositioning after a kill. Every parameter is read from web/data/stats/movement.json
-// (cs2bot/stats/build_movement.py, 40 annotated pro matches, fitted on the train split).
+// How a pro drives the CS movement physics (docs/SIM.md "Movement: how pros drive the physics"): walk / run from what
+// the team knows, the key taps and ducking of a player holding an area, how he stops, the line he takes through
+// corners, peek execution copied from measured pro peeks in similar situations, and the re-position after a kill.
+// Every parameter is read from web/data/stats/movement.json (cs2bot/stats/build_movement.py, 40 annotated pro
+// matches; mechanism parameters fitted on the train split). Randomness only where a choice is not predictable per
+// event, and then drawn from the measured distribution (quantile knots, fitted rates), with the body's seeded RNG.
 //
 //   const G = makeGait(movementJson)          // null without the file: the bodies keep the brain's modes
-//   G.drive(body)                             // every tick after body._movement(): out.mode (run / walk), out.duck
-//   G.shapePath(body, path)                   // after A* + funnel: push corners out by the measured clearance
-//   G.peekPlan(world, p, threat)              // { kind, mode, over, back, dwell, jump } of a similar pro peek
-//   G.afterKill(brain, killer, victim)        // a new hold spot for a killer who was holding
+//   G.drive(body)                             // every tick after body._movement(): mode, keys at a hold, duck, stops
+//   G.shapePath(body, path)                   // after A* + funnel: corners pushed out to the measured clearance
+//   G.peekPlan(world, p, threat, rng)         // { kind, mode, over, back, dwell, jump } of a similar pro peek
+//   G.afterKill(world, killer, victim, rng)   // where a killer who was holding re-positions to
+//   G.anchor(body, spot), G.goalFor(body)     // that spot for hold goals the brain does not store
+//   G.on.{walk,crouch,shuffle,stops,corners,peek,afterKill} = false   // ablation switches (tools/simulate.mjs --gait-off)
 //
 // Knowledge: everything reads the player's TEAM memory (web/js/brain/knowledge.js TeamMemory: what any teammate
 // saw or heard), the scoreboard and his own state, never the true enemy state. A teammate's sighting changes the
@@ -60,9 +64,10 @@ export function makeGait(M) {
   const clearByTurn = C && C.quantile_knots_by_turn ? C.quantile_knots_by_turn.map(knots) : null;
   // one line through consecutive corners: the measured correlation of their clearance quantiles (build_movement.corner_line)
   const line = C && C.line ? { s: C.line.s, a: C.line.a, L: C.line.L_u } : { s: 1, a: 0, L: 1 };
+  // stops out of a fight: the measured counter-strafe shares (build_movement.stops)
+  const STP = M.stops && M.stops.counter_strafe_share_near != null ? M.stops : null;
   // ducking while holding (M.hold.duck, build_movement.hold_shuffle): a standing holder starts to duck at the measured
   // rate (exponential waiting time) and stays down for a duration drawn from the measured duck episodes
-  const STP = M.stops && M.stops.counter_strafe_share_near != null ? M.stops : null;
   const DK = M.hold && M.hold.duck && M.hold.duck.duck_knots ? M.hold.duck : null;
   const duckDur = DK ? quantileFn(DK.duck_knots.map(([q, val]) => [q / 100, val])) : null;
   const duckWait = (u) => (DK && DK.rate_per_s > 0 ? -Math.log(1 - Math.min(u, 1 - 1e-9)) / DK.rate_per_s : Infinity);
@@ -412,8 +417,7 @@ export function makeGait(M) {
   // after a kill while holding (moving < 60 u/s, enemies left) the killer re-positions as pros do: the distance from
   // the measured 3 s displacement after a kill, the direction from the measured angle between that displacement and
   // his view at the kill (he faces his victim; |angle| knots, either side), the walkable direction nearest to it
-  const pk3 = M.post_kill && M.post_kill['3s'];
-  const killDir = pk3 && pk3.dir_knots ? quantileFn(pk3.dir_knots.map(([q, val]) => [q / 100, val])) : null;
+  const killDir = pk3k && pk3k.dir_knots ? quantileFn(pk3k.dir_knots.map(([q, val]) => [q / 100, val])) : null;
   function afterKill(world, killer, victim, rng) {
     if (!killDisp || !killDir || !G.on.afterKill || Math.hypot(killer.vx, killer.vy) >= 60 || world.memory[killer.team].enemiesAlive <= 0) return null;
     const d = killDisp(rng());
