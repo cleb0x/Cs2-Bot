@@ -277,6 +277,43 @@ function buildRun(file, S, proHeat, combat) {
         `out of reach at the landing: moving ${get(B, `dodge.${k}.out_share_moving`) ?? '-'} / still ${get(B, `dodge.${k}.out_share_still`) ?? '-'} (pro ${get(RB, `dodge.${k}.out_share_moving`) ?? '-'} / ${get(RB, `dodge.${k}.out_share_still`) ?? '-'})`, { n: get(B, `dodge.${k}.n`) });
       if (ob && op) rows.vector(MV, `${k === 'he' ? 'HE' : 'Molotov'}: out of reach at the landing by visible time (s)`, op.map((q) => q.bin), op.map((q) => (ob.find((z) => z.bin === q.bin) || {}).turned ?? null), op.map((q) => q.turned), 'pts',
         `players within reach at the release (bot n ${ob.map((q) => q.n).join('/')})`, null);
+      }
+    }
+  // movement (docs/SIM.md "Movement"): the runner's movement block (web/js/sim/movestats.js) against the pro block of
+  // web/data/stats/movement.json, computed with the same definitions
+  const MO = S.movement, RM = R.movement;
+  if (MO && RM) {
+    const G = 'Movement';
+    const mk = ['still', 'walk', 'run', 'crouch'];
+    if (MO.modes && RM.modes) rows.vector(G, 'Time share still / walk / run / crouch', mk, mk.map((k) => MO.modes.all[k]), mk.map((k) => RM.modes.all[k]), 'pts', 'alive time at 16 Hz: still < 10 u/s, moving > 30 u/s by crouch / walk key / run', null);
+    const sb = get(MO, 'speed_hist.bins'), sa = get(RM, 'speed_hist.all');
+    if (sb && sa) rows.vector(G, 'Speed distribution (fraction of max speed)', sb.map((b, i) => `${b}-${sb[i + 1] ?? '+'}`), MO.speed_hist.all, sa, 'tv', 'alive time at 16 Hz, horizontal speed / active weapon max speed', null);
+    rows.share(G, 'Walk share of moving time', MO.walk_share_moving, RM.walk_share_moving, 'walk key while moving > 30 u/s (not crouched)');
+    const wb = get(MO, 'walk_share_by_d_eff.bins');
+    if (wb && RM.walk_share_by_d_eff) rows.vector(G, 'Walk share by audible-threat distance d_eff (u)', wb.map((b, i) => `${b}-${wb[i + 1] ?? '+'}`), MO.walk_share_by_d_eff.all, RM.walk_share_by_d_eff.all, 'pts', 'moving, no own contact; d_eff from the team memory (gait.js)', null);
+    rows.quantiles(G, 'Walk episode (s)', get(MO, 'episodes.walk_s'), get(RM, 'episodes.walk_s'), 'stretches of walking >= 0.25 s', 's');
+    rows.quantiles(G, 'Run episode (s)', get(MO, 'episodes.run_s'), get(RM, 'episodes.run_s'), 'stretches of running >= 0.25 s', 's');
+    rows.quantiles(G, 'Hold episode, speed < 20 u/s (s)', get(MO, 'episodes.hold_s'), get(RM, 'episodes.hold_s'), 'stretches >= 0.25 s', 's');
+    rows.quantiles(G, 'Path length / nav shortest path', get(MO, 'path.ratio'), get(RM, 'path.ratio'), '3 s moving windows, same nav code (movestats.js windowGeometry)', 'ratio');
+    rows.quantiles(G, 'Corner clearance (u)', get(MO, 'path.corners.all'), get(RM, 'path.corners.all'), 'closest approach to the funnel corners of the shortest path', 'u');
+    rows.share(G, 'Crouched share of calm still time', get(MO, 'crouch_hold.share_calm_still'), get(RM, 'crouch_hold.share_calm_still'), 'still, no enemy seen, not hurt in 3 s, not firing');
+    rows.share(G, 'Holding an area: share of alive time', get(MO, 'hold.share_of_alive_time'), get(RM, 'hold.share_of_alive_time'), 'positions within 150 u over +-2 s, calm (the time composition comes from the brain)');
+    if (get(MO, 'hold.modes') && get(RM, 'hold.modes')) rows.vector(G, 'Holding an area: still / walk / run / crouch', mk, mk.map((k) => MO.hold.modes[k]), mk.map((k) => RM.hold.modes[k]), 'pts', 'key taps while holding (gait.js shuffle)', null);
+    rows.share(G, 'Holding an area: ducked share', get(MO, 'hold.duck_share'), get(RM, 'hold.duck_share'), 'ducking while holding an area (gait.js duck at a hold; Known gaps: about half the pros\' share)');
+    rows.quantiles(G, 'Holding an area: still stretch (s)', get(MO, 'hold.still_s'), get(RM, 'hold.still_s'), 'speed < 10 u/s while holding', 's');
+    rows.share(G, 'Stops out of a fight with a counter-strafe', get(MO, 'stops.counter_strafe_share'), get(RM, 'stops.counter_strafe_share'),
+      `from >= 0.6 x max speed to still, no shot within 0.5 s; enemy could be near / not: bot ${get(MO, 'stops.counter_strafe_share_near') ?? '-'} / ${get(MO, 'stops.counter_strafe_share_far') ?? '-'}, pro ${get(RM, 'stops.counter_strafe_share_near') ?? '-'} / ${get(RM, 'stops.counter_strafe_share_far') ?? '-'} (bot n ${get(MO, 'stops.n') ?? '-'})`);
+    rows.quantiles(G, 'Stop duration, >= 0.6 x max to still (s)', get(MO, 'stops.duration_s'), get(RM, 'stops.duration_s'), 'same stops', 's');
+    const pt = ['jump', 'crouch', 'jiggle', 'wide', 'slow', 'stop'];
+    if (get(MO, 'peeks.type_mix') && get(RM, 'peeks.type_mix')) rows.vector(G, 'Peek type mix (exposures)', pt, pt.map((k) => MO.peeks.type_mix[k]), pt.map((k) => RM.peeks.type_mix[k]), 'tv', `line of sight gained while moving (bot n ${get(MO, 'peeks.n')}, pro n ${get(RM, 'peeks.n')})`, null);
+    rows.quantiles(G, 'Peek speed (fraction of max speed at exposure)', get(MO, 'peeks.speed_frac'), get(RM, 'peeks.speed_frac'), 'speed when the line of sight opens', 'ratio');
+    rows.quantiles(G, 'Displacement 3 s after a kill (u)', get(MO, 'post_kill.disp_3s'), get(RM, 'post_kill.disp_3s'), `killer moving < 60 u/s at the kill, enemies left (bot n ${get(MO, 'post_kill.n')})`, 'u');
+    rows.share(G, 'Moved > 150 u within 3 s of a kill', get(MO, 'post_kill.share_over_150'), get(RM, 'post_kill.share_over_150'), 'same population');
+    rows.quantiles(G, 'Time of the first contact (s)', get(MO, 'first_contact.all'), get(RM, 'first_contact.all'), 'first damage between the sides', 's');
+    for (const side of ['T', 'CT']) {
+      const bp = get(MO, `first_contact.${side}`) || {}, pp = get(RM, `first_contact.${side}`) || {};
+      const places = Object.keys(pp).filter((k) => pp[k].n_rounds >= 20).sort((a, b) => pp[b].share - pp[a].share);
+      rows.vector(G, `${side}: callout of the first contact (share of rounds)`, places, places.map((k) => (bp[k] ? bp[k].share : 0)), places.map((k) => pp[k].share), 'pts', 'place of that side\'s player in the first damage', null, { side });
     }
   }
   // other optional blocks a newer simulator may add: compared leaf by leaf when both sides have them
@@ -314,7 +351,7 @@ function cell(m, which) {
   if (v == null) return '-';
   if (m.kind === 'share') return (v * 100).toFixed(1) + '%';
   if (m.kind === 'value') return f2(v);
-  if (m.kind === 'quantiles') { const d = m.unit === 's' ? 2 : m.unit === 'deg' ? 1 : 0; return `${f2(v.p10, d)} / ${f2(v.p50, d)} / ${f2(v.p90, d)}`; }
+  if (m.kind === 'quantiles') { const d = m.unit === 's' ? 2 : m.unit === 'deg' ? 1 : m.unit === 'ratio' ? 3 : 0; return `${f2(v.p10, d)} / ${f2(v.p50, d)} / ${f2(v.p90, d)}`; }
   if (m.kind === 'vector') return m.labels.length <= 7 ? v.map((x) => (m.measure === 'pts' || m.measure === 'tv' ? (x * 100).toFixed(0) + '%' : f2(x, 1))).join(' / ') : `${m.labels.length} bins`;
   return '-';
 }
@@ -374,7 +411,7 @@ The **Pro or bot?** tab plays a ${'25-40'} s clip, drawn with the same \`render.
 - **No economy.** The simulator rounds are all full buys: rifles, armor and helmets for everyone. Pro rounds include pistols, SMGs, AWPs and unarmored players (the pro replay set was not filtered).
 - **Grenades.** Both sides now throw smokes, flashes, HE and molotovs from measured pro lineups at close to pro rates per round, but bots throw fewer flashes and smokes than pros, their flashes are short back-flashes more often, and throws fly in straight lines to lineup points (no arcs). See the Utility rows above.
 - **Round outcomes.** The rule brain plants more often than pros, so bomb-site scenes with a planted bomb are over-represented in bot clips (see the scorecard, Outcomes).
-- **Movement.** Bots follow nav-mesh paths: smooth speed changes, no jiggle peeks, constant yaw while a player holds an angle, dead players keep an exactly constant yaw (pro corpses jitter slightly; invisible in the renderer).
+- **Movement.** Bots follow nav-mesh paths with the measured corner line, walk / run, key taps and ducking at holds (see the Movement rows), but hold an area for more of the round than pros, never jump and rarely jiggle-peek; dead players keep an exactly constant yaw (pro corpses jitter slightly; invisible in the renderer).
 - **Weapons.** Every bot holds the same full-buy rifle kit (no AWPs, SMGs or eco rounds), and switches only to the knife at spawn, grenades to throw and the pistol when the rifle is empty; pros show a wider per-player weapon mix and more switching.
 `;
 }
