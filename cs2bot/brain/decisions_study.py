@@ -91,21 +91,35 @@ def plan_proxy_ll(y: np.ndarray, prev: np.ndarray, eps: float, prior: np.ndarray
     return np.log(np.maximum(p, 1e-12))
 
 
-GRID = dict(age_s=(1, 2, 3, 4, 6, 8), dist=(800, 1200, 1600, 2000, 2400, 3000), hurt_s=(0, 1, 2, 3, 4),
-            mate_death_s=(0, 1, 2.5, 4, 5), mate_death_dist=(500, 750, 1000), seen=(True, False))
+# the grid of gate thresholds (the former gate's triggers; the hit and teammate-death windows end at the features'
+# 10 s window (decisions.RECENT window_s), the teammate-death radius at its 1,000 u)
+GRID = dict(age_s=(1, 2, 3, 4, 5, 6, 8), dist=(800, 1000, 1200, 1400, 1600, 2000, 3000), hurt_s=(0, 1, 2, 3, 4, 6, 8, 9.9),
+            mate_death_s=(0, 1, 2.5, 4, 5, 6, 8, 9.9), mate_death_dist=(500, 750, 1000), seen=(True, False))
 
 
-def gate_study(splits: dict, P_all: dict, prior: np.ndarray, former: dict, P_gate: dict | None = None) -> dict:
+def gate_study(splits: dict, P_all: dict, prior: np.ndarray, former: dict, P_gate: dict | None = None, proxy: str = "route") -> dict:
     """splits: {'train'|'val'|'test': all decisions (load_split(contact_only=False))}; P_all: {'val'|'test': model
     probabilities of every decision}; P_gate: optional probabilities of the model trained on the former gate's
-    decisions. Returns the comparison and the chosen gate (best val log-likelihood over all decisions)."""
+    decisions. proxy: 'previous' = the pro's own label over the previous 2 s (smoothed with eps x prior, eps on train);
+    'route' = the plan layers' plan on the pro's own round, holding an area or not (build_tplans / build_ctplans hold
+    rule, dataset `hold_area`), with the pros' train intent mix of each. Returns the comparison and the best gate
+    (val log-likelihood over all decisions)."""
     y = {k: d["intent"].astype(np.int64) for k, d in splits.items()}
-    prev = {k: prev_index(d, 8 * STEP_TICKS) for k, d in splits.items()}
-    eg = np.round(np.linspace(0.02, 0.6, 59), 3)
-    ll_tr = [float(plan_proxy_ll(y["train"], prev["train"], e, prior).mean()) for e in eg]
-    eps = float(eg[int(np.argmax(ll_tr))])
     G = {k: gate_vars(splits[k]["X"]) for k in ("val", "test")}
-    lp = {k: plan_proxy_ll(y[k], prev[k], eps, prior) for k in ("val", "test")}
+    eps = None
+    if proxy == "previous":
+        prev = {k: prev_index(d, 8 * STEP_TICKS) for k, d in splits.items()}
+        eg = np.round(np.linspace(0.02, 0.98, 97), 3)
+        ll_tr = [float(plan_proxy_ll(y["train"], prev["train"], e, prior).mean()) for e in eg]
+        eps = float(eg[int(np.argmax(ll_tr))])
+        lp = {k: plan_proxy_ll(y[k], prev[k], eps, prior) for k in ("val", "test")}
+        proxy_train = max(ll_tr)
+    else:
+        h = splits["train"]["hold_area"].astype(bool)
+        mix = {b: (np.bincount(y["train"][h == b], minlength=len(prior)) + 1.0) / ((h == b).sum() + len(prior)) for b in (False, True)}
+        lp = {k: np.log(np.where(splits[k]["hold_area"].astype(bool)[:, None], mix[True][None], mix[False][None])[np.arange(len(y[k])), y[k]])
+              for k in ("val", "test")}
+        proxy_train = float(np.log(np.where(h[:, None], mix[True][None], mix[False][None])[np.arange(len(h)), y["train"]]).mean())
     lm = {k: np.log(np.maximum(P_all[k][np.arange(len(y[k])), y[k]], 1e-12)) for k in ("val", "test")}
     lg = {k: np.log(np.maximum(P_gate[k][np.arange(len(y[k])), y[k]], 1e-12)) for k in ("val", "test")} if P_gate else None
 
@@ -113,7 +127,7 @@ def gate_study(splits: dict, P_all: dict, prior: np.ndarray, former: dict, P_gat
         m = gate_mask(G[k], g)
         return float(np.where(m, (L or lm)[k], lp[k]).mean()), float(m.mean())
 
-    out = dict(eps=eps, plan_proxy_train_ll=max(ll_tr), former=former, splits={})
+    out = dict(proxy=proxy, eps=eps, plan_proxy_train_ll=proxy_train, former=former, splits={})
     for k in ("val", "test"):
         out["splits"][k] = dict(n=int(len(y[k])), no_gate=float(lm[k].mean()), plan_only=float(lp[k].mean()),
                                 former_gate=score(former, k), former_gate_gated_model=score(former, k, lg) if lg else None)

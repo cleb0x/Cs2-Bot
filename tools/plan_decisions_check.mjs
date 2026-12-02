@@ -1,7 +1,7 @@
 // Plan-aware decisions: the targets of docs/SIM.md "Rule brain: measured decisions" (plan inputs, gate, commitment)
 // against the pros, brain-agnostic so that `--root` can run another checkout (the 'before' code).
 //   node tools/plan_decisions_check.mjs --rounds 150 --seed 1 [--scenario full_round_rifles] [--root <checkout>]
-//        [--out check.json] [--summary-out runner.json] [--quiet]
+//        [--out check.json] [--summary-out runner.json] [--decisions other_decisions.json] [--quiet]
 // Per round (seed + i, as tools/simulate.mjs):
 //   - the runner summary of the same rounds (tools/simulate.mjs --no-labels format, with the labelled intents);
 //   - T plan: the team's release (tplan.js P.commitAt) and first entry onto the target site (build_tplans commit), the
@@ -34,7 +34,10 @@ const { labelIntents } = await import(pathToFileURL(resolve(here, 'web/js/sim/re
 const { onSite } = await import(pathToFileURL(resolve(here, 'web/js/sim/tplan.js')).href);
 const FORMER_GATE = { age_s: 4.0, dist: 1600.0, hurt_s: 2.0, mate_death_s: 2.5, mate_death_dist: 1000.0 };
 
-const sim = await createSim({ base: root + '/web/', fetch: makeFileFetch((p) => fs.readFile(p)) });
+// --decisions file.json runs another export of the decision model (e.g. a gate variant)
+const decisionsFile = arg('decisions', null);
+const decisions = decisionsFile ? JSON.parse(await fs.readFile(resolve(decisionsFile), 'utf8')) : undefined;
+const sim = await createSim({ base: root + '/web/', fetch: makeFileFetch((p) => fs.readFile(p)), decisions });
 try { sim.ctx.behaviour = sim.ctx.behaviour || JSON.parse(await fs.readFile(resolve(root, 'web/data/stats/behaviour.json'), 'utf8')); } catch { /* optional */ }
 await sim.setBrain('T', 'rules'); await sim.setBrain('CT', 'rules');
 const mine = JSON.parse(await fs.readFile(resolve(here, 'web/data/brain/decisions.json'), 'utf8'));
@@ -104,7 +107,9 @@ for (let i = 0; i < rounds; i++) {
   }
   // labels at 4 Hz (every 2nd 8 Hz frame) joined to the samples
   const lab = [];
-  labelIntents(rec.rec.frames, w.events, { every: 2, out: lab });
+  // frames are 8 Hz from tick 8; from the first frame on a 4 Hz sample tick (tick % 16 = 0) every 2nd one is labelled
+  const f0 = rec.rec.frames.findIndex((f) => Math.round((f.t - w.t0) * 64) % 16 === 0);
+  labelIntents(rec.rec.frames.slice(Math.max(0, f0)), w.events, { every: 2, out: lab });
   for (const L of lab) {
     const tick = Math.round((L.t - w.t0) * 64);
     const k = S.get(`${L.pid}:${tick}`);
