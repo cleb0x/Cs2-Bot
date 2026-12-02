@@ -108,6 +108,7 @@ export class Sim {
     this.scenario = null;
     this.seed = opts.seed ?? 1;
     this._acc = 0;
+    this.onBuild = opts.onBuild || null;           // hook: onBuild(world, sim) after every round build (recorded.js)
   }
 
   // ---------------------------------------------------------------- scenarios
@@ -178,6 +179,7 @@ export class Sim {
       for (const f of this.listeners.event) f(ev);
       if (ev.type === 'round_end') for (const f of this.listeners.round_end) f(ev);
     });
+    if (this.onBuild) this.onBuild(w, this);
   }
 
   async loadModel() {

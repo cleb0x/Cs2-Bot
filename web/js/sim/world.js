@@ -7,6 +7,11 @@
 // Tick order: smokes -> grenades (throws, flashes, HE, fires) -> perception (seen pairs every `perceptionEvery` ticks, sounds, team memories) ->
 // brains -> bodies (aim, steering, trigger) -> movement -> actions (fire, reload, plant, defuse) -> bomb clock
 // -> round end. Everything random draws from seeded streams, players are processed in pid order.
+//
+// Hooks for other drivers (used by recorded.js, Pros vs bots; all optional, unset = normal play):
+//   p.driver = { move(p), act(p) }   replaces the movement and action steps of that player (e.g. a recorded pro)
+//   w.endRule(w)                     replaces the round-end check (_checkEnd); call w._end(winner, reason) to end
+//   w.damageFilter(victim, attacker, weaponId) -> false drops that damage
 
 import { TeamMemory, computeSeenPairs, footstepSounds, shotSound, smokeBlocked, isShotWeapon, K as KN } from '../brain/knowledge.js';
 import { makeRng } from './rng.js';
@@ -215,11 +220,11 @@ export class World {
     for (const b of this.brainList) b.tick(this, b.team);
     const living = this.players.filter((p) => p.alive);
     for (const p of living) { const b = this.bodies.get(p.pid); if (b) b.update(DT); }
-    for (const p of living) this._move(p);
+    for (const p of living) { if (p.driver) p.driver.move(p); else this._move(p); }
     for (const p of living) this._gunStep(p);
-    for (const p of living) if (p.alive) this._act(p);
+    for (const p of living) if (p.alive) { if (p.driver) p.driver.act(p); else this._act(p); }
     this._bombClock();
-    this._checkEnd();
+    if (this.endRule) this.endRule(this); else this._checkEnd();
     for (const h of this.hooks) h(this);
     // drop old render effects
     if (this.fx.length && (this.tick & 15) === 0) this.fx = this.fx.filter((e) => this.t - e.t < e.ttl);
@@ -474,6 +479,7 @@ export class World {
   }
 
   applyDamage(victim, attacker, weaponId, dist, hitgroup, raw = null, rawArmor = 0) {
+    if (this.damageFilter && this.damageFilter(victim, attacker, weaponId) === false) return;
     const d = raw != null ? { health: raw, armor: rawArmor } : this.cb.damage(weaponId, dist, hitgroup, victim.armor, victim.helmet);
     const dmg = Math.min(victim.hp, d.health);
     victim.hp -= dmg;
