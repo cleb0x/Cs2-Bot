@@ -1,7 +1,7 @@
 // 'Pro-stats brain': the default rule brain (docs/SIM.md "Rule brain").
 //
-// Strategic layer (per team): T picks a plan (site A/B with routes along typical place sequences, timing from
-// the measured first-arrival times) and executes it; CT takes setups sampled from the CT hold heatmap and
+// Strategic layer (per team): T plays a plan copied from a pro round of its buy class (tplan.js: each bot follows one
+// pro's route with his timing, the commit and the plant); CT takes setups sampled from the CT hold heatmap and
 // rotates on information; after the plant Ts take post-plant spots and CTs retake as a group (or save).
 // Reactive layer (per player, 8 Hz, staggered by pid): heuristic scores for the seven intents of the learned
 // brain's vocabulary, softmax -> intent_probs, a committed pick, and a body command (move target, mode, look).
@@ -10,34 +10,14 @@
 
 import { makeDuel, findPeekSpot, findCoverSpot, likelyAngle, appearancePoint, sigmoid, logit } from './tactics.js';
 import { R2D, wrap180 } from './geom.js';
-import { quantileFn } from './rng.js';
 import { UtilityPlanner } from './utility.js';
+import { TPlanner } from './tplan.js';   // [t-plans]
 
 export const INTENTS = ['hold', 'peek', 'push', 'fall_back', 'rotate', 'plant', 'defuse'];
 
-// Routes as place sequences (nav.json places). 'hold' stops are held until their release time.
-export const T_ROUTES = {
-  long: { site: 'A', stops: [['OutsideLong'], ['LongDoors', 'hold'], ['LongA', 'hold'], ['BombsiteA', 'site']] },
-  short: { site: 'A', stops: [['TopofMid', 'hold'], ['Middle', 'hold'], ['Catwalk', 'hold'], ['ShortStairs'], ['BombsiteA', 'site']] },
-  lower_a: { site: 'A', stops: [['OutsideTunnel'], ['TunnelStairs'], ['LowerTunnel', 'hold'], ['Middle'], ['Catwalk', 'hold'], ['ShortStairs'], ['BombsiteA', 'site']] },
-  b_tunnels: { site: 'B', stops: [['OutsideTunnel'], ['UpperTunnel', 'hold'], ['BombsiteB', 'site']] },
-  lower_b: { site: 'B', stops: [['OutsideTunnel'], ['TunnelStairs'], ['LowerTunnel', 'hold'], ['UpperTunnel'], ['BombsiteB', 'site']] },
-  mid_doors_b: { site: 'B', stops: [['TopofMid', 'hold'], ['Middle', 'hold'], ['MidDoors'], ['BDoors'], ['BombsiteB', 'site']] },
-  lurk_long: { site: null, lurk: true, stops: [['OutsideLong'], ['LongDoors', 'hold']] },
-  lurk_b: { site: null, lurk: true, stops: [['OutsideTunnel'], ['UpperTunnel', 'hold']] },
-  lurk_lower: { site: null, lurk: true, stops: [['OutsideTunnel'], ['TunnelStairs'], ['LowerTunnel', 'hold']] },
-};
-// Plans: 50% A / 50% B. B executes through the tunnels fail more often, so this gives about the measured plant
-// split (A 58% / B 42% of plants, heatmaps plant_A / plant_B; tuned with tools/simulate.mjs). The execute time is drawn
-// from the measured plant times (data/sim/pro_reference.json, full-buy rounds; else combat.json first arrivals).
-export const T_PLANS = [
-  { name: 'A split (long + short)', site: 'A', w: 0.26, roles: ['long', 'short', 'long', 'lower_a', 'lurk_b'] },
-  { name: 'A long take', site: 'A', w: 0.17, roles: ['long', 'long', 'long', 'short', 'lurk_lower'] },
-  { name: 'A short', site: 'A', w: 0.07, roles: ['short', 'short', 'long', 'lower_a', 'lurk_b'] },
-  { name: 'B tunnels', site: 'B', w: 0.24, roles: ['b_tunnels', 'b_tunnels', 'lower_b', 'b_tunnels', 'lurk_long'] },
-  { name: 'B mid split', site: 'B', w: 0.17, roles: ['b_tunnels', 'mid_doors_b', 'lower_b', 'mid_doors_b', 'lurk_long'] },
-  { name: 'B rush', site: 'B', w: 0.09, rush: true, roles: ['b_tunnels', 'b_tunnels', 'b_tunnels', 'lower_b', 'lurk_long'] },
-];
+// T plans: copied from pro rounds (tplan.js, data/stats/tplans.json). The hand-set plan table (6 plans with weights,
+// roles and place routes), the exposure-weighted hold spots, the release rule, the 80 s execute cap and the forced
+// execute in the last 28 s are gone (docs/SIM.md "T plans: copied from pro rounds").
 export const CT_ZONES = {
   A_long: ['LongA', 'ARamp', 'Pit', 'Side', 'LongDoors'],
   A_site: ['BombsiteA', 'ExtendedA', 'ShortStairs', 'Catwalk', 'UnderA'],
@@ -72,7 +52,6 @@ export const CT_CHOKE = { B: [-1984, 1814, 30], A_site: [245, 1416, 3], A_long: 
 const CT_CROSS = true;
 const ROT_ALL = 3.5;             // rotation score of a confirmed hit: every CT but one anchor of the other site rotates       // rotation score per enemy grenade the team perceived on a site's approach (last 5 s)
 const PEEK_INFO = 2.0;       // peek score for checking a recent (1-6 s), close (< 1200 u) enemy position
-const EXPOSURE_K = 1.5;      // T default hold spots: weight exp(-1.5 x exposure to strong CT holds)
 const DECIDE_EVERY = 8;      // ticks (8 Hz)
 
 export class RuleBrain {
@@ -157,7 +136,7 @@ export class RuleBrain {
     const spot = w.ctx.gait.afterKill(w, p, victim, this.rng);
     if (!spot) return;
     const keep = (old) => ({ ...spot, yaw: old ? old.yaw : null, place: w.nav.areas[spot.ai].place });
-    const st = m.route && m.route.stops[m.stop];
+    const st = m.route && m.route.steps[m.stop];   // [t-plans] the pro's step being held
     if (this.team === 'CT' && m.setup && m.setup.spot && !this.plan.retake && !m.rotate) m.setup.spot = keep(m.setup.spot);
     else if (this.team === 'T' && this.plan.phase === 'planted' && m.post) m.post = keep(m.post);
     else if (this.team === 'T' && st && st.hold && this._reached(p, st)) st.spot = keep(st.spot);
@@ -170,36 +149,9 @@ export class RuleBrain {
     const w = this.w, rng = this.rng;
     const mine = this.pids.map((pid) => w.byPid.get(pid)).filter((p) => p && p.alive);
     if (this.team === 'T') {
-      const fixed = w.scenario.plan && w.scenario.plan.T;
-      let plan = null;
-      if (fixed && fixed.site) plan = T_PLANS.find((q) => q.site === fixed.site && (!fixed.name || q.name === fixed.name));
-      if (!plan) plan = T_PLANS[rng.weighted(T_PLANS.map((q) => q.w))];
-      const site = plan.site;
-      const u = rng();
-      // execute: plant time drawn from the measured pro plant times (full-buy or other rounds, by loadout);
-      // the team arrives on the site ~5 s before (take the site, then 3.1 s plant). A rush goes at 22-38 s.
-      const ref = w.ctx.proRef && w.ctx.proRef.groups;
-      const rifles = mine.filter((p) => ['rifle', 'sniper'].includes(w.cb.category(p.primary_id))).length;
-      const grp = ref && (rifles >= Math.ceil(mine.length * 0.6) ? ref.full_buy : ref.other);
-      let arrive;
-      if (plan.rush) arrive = 22 + rng() * 16;
-      else if (grp && grp.plant_t) {
-        const q = grp.plant_t;
-        arrive = quantileFn([[0, q.p10 - (q.p25 - q.p10)], [0.1, q.p10], [0.25, q.p25], [0.5, q.p50], [0.75, q.p75], [0.9, q.p90], [1, q.p90 + 6]])(u) - 5;
-      } else arrive = this.arrival('T', 'Bombsite' + site, u) ?? 60;
-      // the measured plant times include tactical pauses (live time); keep >= 35 s for the execute
-      arrive = Math.max(arrive, w.t + 18);
-      arrive = Math.min(arrive, w.rules.roundTime - 35);
-      this.plan = { kind: 'T', name: plan.name, site, arrive, u, smokes: 0, phase: 'default' };
-      // roles: the bomb carrier gets the first (main) role
-      const order = mine.slice().sort((a, b) => (b.has_bomb - a.has_bomb) || (a.pid - b.pid));
-      order.forEach((p, i) => {
-        const role = plan.roles[i % plan.roles.length];
-        const m = this.mind(p.pid);
-        m.role = role;
-        m.route = this._buildRoute(p, role, site);
-        m.stop = 0;
-      });
+      // [t-plans] a plan copied from a pro round of the team's buy class (tplan.js): routes, waits, commit and site
+      this.tplan = new TPlanner(this, w.ctx.tplans);
+      this.plan = this.tplan.init(mine);
       if (w.bomb.state === 'planted') this.plan.phase = 'planted';
       this.util.initRound();
     } else {
@@ -250,37 +202,6 @@ export class RuleBrain {
       { sharpen: 1.6, avoid: taken, minDist: 300, weight: phaseKey ? (s) => Math.pow(S.value(phaseKey, s.x, s.y) + 0.02, 1.5) : null });
   }
 
-  _buildRoute(p, role, site) {
-    const R = T_ROUTES[role];
-    const stops = [];
-    const taken = [];
-    for (const [place, flag] of R.stops) {
-      let spot = null;
-      if (flag === 'site') {
-        const c = this.S.siteCenter[site];
-        spot = this.S.sample(this.rng, 'T_hold_post', (s) => s.place === place && c && Math.hypot(s.x - c.x, s.y - c.y) < 900, { sharpen: 1.3 }) ||
-          (c ? { ...c, place } : null);
-      } else if (flag === 'hold') {
-        // pros hold the default out of sight of the CT positions: weight by exp(-exposure) to strong CT holds
-        const ex = this.S.exposure('T_hold_pre', 'CT_hold_pre', this.w.ctx.los);
-        spot = this.S.sample(this.rng, 'T_hold_pre', (s) => s.place === place,
-          { sharpen: 1.6, avoid: taken, minDist: 120, weight: (s) => Math.exp(-EXPOSURE_K * (ex.get(s.cell) || 0)) });
-      } else {
-        spot = this.S.sample(this.rng, 'T_pos_0_20', (s) => s.place === place, { sharpen: 2 }) ||
-          this.S.sample(this.rng, 'T_pos_20_45', (s) => s.place === place, { sharpen: 2 });
-      }
-      if (!spot) {
-        const areas = this.w.nav.areasOfPlace(place);
-        if (!areas.length) continue;
-        const a = this.w.nav.areas[areas[Math.floor(this.rng() * areas.length)]];
-        spot = { x: a.cx, y: a.cy, z: a.cz, ai: a.i, place, yaw: null };
-      }
-      taken.push(spot);
-      stops.push({ place, hold: flag === 'hold', site: flag === 'site', spot, release: null });
-    }
-    return { role, lurk: !!R.lurk, site: R.site || site, stops };
-  }
-
   // team-level updates at 8 Hz: phase changes, rotations, retake grouping
   _teamLayer() {
     const w = this.w;
@@ -291,11 +212,12 @@ export class RuleBrain {
         P.phase = 'planted'; P.site = bomb.site;
         this._assignPostPlant(bomb);
       } else if (P.phase === 'default' && w.t >= P.arrive - 8) P.phase = 'execute';
-      // forced execute when the clock runs out: every hold is released
-      if (P.phase !== 'planted' && w.timeLeft() < 28) { P.phase = 'execute'; P.forced = true; }
+      // [t-plans] the team's first entry onto the target site and the measured switch hazard (tplan.js); no forced
+      // execute: the routes carry the pros' timing to the plant
+      if (P.phase !== 'planted') this.tplan.team();
       // execute smokes: one or two smokes on the measured T smoke spots around the target site
       if (P.phase === 'execute' && P.smokes < 2 && w.t >= P.arrive - 6) this._execSmoke();
-      if (P.phase === 'execute' && !P.forced) this.util.planExecute(P.site, P.arrive);
+      if (P.phase === 'execute') this.util.planExecute(P.site, P.arrive);
     } else {
       const P = this.plan;
       if (bomb.state === 'planted' && !P.retake) this._startRetake(bomb);
@@ -730,81 +652,12 @@ export class RuleBrain {
       if (d > 80) return { intent: 'rotate', goal: spot, mode: d > 700 ? 'run' : 'walk' };
       return { intent: 'hold', goal: spot, holdYaw: spot.yaw, mode: 'walk' };
     }
-    const R = m.route;
-    if (!R) return { intent: 'hold', goal: null };
-    if (m.detour && b.state !== 'dropped') { m.detour = false; this._resync(p, m); }
-    // carrier at (or close to) the target site during the execute, or inside any plant zone late: plant
-    if (p.has_bomb && b.state === 'carried') {
-      const c = this.S.siteCenter[P.site];
-      const onSiteStop = R.stops[m.stop] && R.stops[m.stop].site && this._reached(p, R.stops[m.stop]);
-      const near = (c && Math.hypot(p.x - c.x, p.y - c.y) < 750) || onSiteStop || w.nav.areas[p.ai].place === 'Bombsite' + P.site;
-      const inZone = w.ctx.spots.plantSite(p.x, p.y, p.z);
-      if ((near && (P.phase === 'execute' || P.forced)) || (inZone && (P.forced || (inZone === P.site && w.t > P.arrive - 10)))) {
-        const site = inZone && !near ? inZone : P.site;
-        if (!m.plantSpot || m.plantSite !== site) {
-          m.plantSite = site;
-          m.plantSpot = this.S.sample(this.rng, 'plant_' + site, (s) => w.ctx.spots.plantSite(s.x, s.y, s.z) === site, { sharpen: 1.2, jitter: false });
-        }
-        if (m.plantSpot) return { intent: 'plant', goal: m.plantSpot, action: 'plant', mode: 'run' };
-      }
-    }
-    // advance along the route
-    let st = R.stops[m.stop];
-    while (st && this._reached(p, st)) {
-      if (st.hold || st.site) {
-        if (st.release == null) st.release = this._releaseTime(p, m, m.stop);
-        if (st.site) break;
-        if (w.t < st.release && !P.forced) break;
-      }
-      if (m.stop >= R.stops.length - 1) break;
-      m.stop++; st = R.stops[m.stop];
-    }
-    if (!st) return { intent: 'hold', goal: null };
-    // lurkers rotate to the plan site some seconds after the execute (sticky once started)
-    if (R.lurk && m.stop === R.stops.length - 1 && !m.lurkGo && (P.forced || (P.phase === 'execute' && w.t > (m.lurkAt ?? (m.lurkAt = P.arrive + 4 + this.rng() * 8))))) m.lurkGo = true;
-    if (m.lurkGo) {
-      const c = this.S.siteCenter[P.site];
-      return { intent: 'rotate', goal: c, mode: 'run' };
-    }
-    const here = this._reached(p, st);
-    if (here && (st.hold || st.site)) return { intent: 'hold', goal: st.spot, holdYaw: st.spot.yaw, mode: 'walk' };
-    const d = Math.hypot(p.x - st.spot.x, p.y - st.spot.y);
-    const nearEnemy = info.fresh.some((e) => e.d < 1000);
-    const mode = P.phase === 'execute' || !nearEnemy ? 'run' : 'walk';
-    return { intent: P.phase === 'execute' && st.site ? 'push' : 'rotate', goal: st.spot, mode, dist: d };
-  }
-
-  // after a detour: continue from the closest remaining stop (never walk back to earlier ones)
-  _resync(p, m) {
-    const R = m.route;
-    let bi = m.stop, bd = Infinity;
-    for (let k = m.stop; k < R.stops.length; k++) {
-      const s = R.stops[k].spot, d = Math.hypot(p.x - s.x, p.y - s.y);
-      if (d < bd) { bd = d; bi = k; }
-    }
-    m.stop = bi;
-    if (this.plan.phase === 'execute' && !R.lurk) m.stop = R.stops.length - 1;
+    // [t-plans] the route copied from a pro (tplan.js): steps with his timing, the commit, the plant
+    if (m.detour && b.state !== 'dropped') { m.detour = false; this.tplan.resync(p, m); }
+    return this.tplan.player(p, m, info) || { intent: 'hold', goal: null };
   }
 
   _reached(p, st) { return Math.hypot(p.x - st.spot.x, p.y - st.spot.y) < 90 && Math.abs(p.z - (st.spot.z ?? p.z)) < 70; }
-
-  // When to leave a hold stop: the next place's measured first-arrival time (team-correlated draw) minus the
-  // travel time, never later than the execute requires; at least 2 s of holding.
-  _releaseTime(p, m, idx) {
-    const w = this.w, P = this.plan, R = m.route;
-    const next = R.stops[idx + 1];
-    if (!next) return Infinity;
-    const travelNext = Math.hypot(next.spot.x - p.x, next.spot.y - p.y) * 1.3 / SPEED;
-    let remain = 0, prev = R.stops[idx].spot;
-    for (let k = idx + 1; k < R.stops.length; k++) { const s = R.stops[k].spot; remain += Math.hypot(s.x - prev.x, s.y - prev.y) * 1.3 / SPEED; prev = s; }
-    const execLeave = P.arrive - remain + (this.rng() - 0.5) * 3;
-    const u = Math.min(0.98, Math.max(0.02, P.u + (this.rng() - 0.5) * 0.3));
-    const tNext = next.site ? null : this.arrival('T', next.place, u);   // the step onto the site is the execute
-    let rel = tNext != null ? Math.min(tNext - travelNext, execLeave) : execLeave;
-    if (R.lurk) return Math.max(rel, P.arrive + 4 + this.rng() * 8);
-    // hold at least 2-5 s, unless the execute needs us earlier
-    return Math.max(rel, Math.min(w.t + 2 + this.rng() * 3, execLeave), w.t);
-  }
 
   _planCT(p, m, info) {
     const w = this.w, P = this.plan, b = info.bomb;
@@ -906,15 +759,16 @@ export class RuleBrain {
         if (keepPeek) { cmd.peek = body.cmd.peek; cmd.look = body.cmd.look; break; }
         const tgt = (m.trade && w.t < m.trade.until && m.trade.killer != null && w.memory[this.team].enemies.get(m.trade.killer)) || th;
         if (tgt) {
-          // peek execution copied from a pro peek in a similar situation (gait.js peekPlan); without movement.json
-          // the old hand-set choice (wide when healthy or trading, jiggle at low HP or against an AWP)
+          // [t-plans] the peek is a pro peek from a similar situation (gait.js peekPlan): its kind (a jiggle = he lost
+          // sight again moving back), its keys and overshoot, and how long he stayed out: the jiggle's time to the loss
+          // of sight, else the measured time from his stop at the peek to his next move or the loss of sight (hold_s).
+          // Without the peek library (no movement.json) there is no measured peek: he walks toward the threat.
           const pp = w.ctx.gait ? w.ctx.gait.peekPlan(w, p, tgt, this.rng) : null;
-          const wide = !!(m.trade && w.t < m.trade.until) || p.hp > 60;
-          const kind = pp ? (pp.back ? 'jiggle' : 'wide') : p.hp <= 40 || info.enCat === 'sniper' ? 'jiggle' : wide ? 'wide' : 'jiggle';
-          const pk = findPeekSpot(w, p, tgt, { wide: kind === 'wide' && (!pp || pp.over > 4), wideExtra: pp ? pp.over : 60, maxDist: 260 });
+          const kind = pp && pp.back ? 'jiggle' : 'wide';
+          const pk = pp ? findPeekSpot(w, p, tgt, { wide: kind === 'wide' && pp.over > 4, wideExtra: pp.over, maxDist: 260 }) : null;
           if (pk) {
-            cmd.peek = { spot: pk.spot, cover: kind === 'wide' ? null : pk.cover, kind, threat: { x: tgt.x, y: tgt.y, z: tgt.z }, hold: 0.8 + this.rng() * 0.8,
-              mode: pp ? pp.mode : 'run', dwell: pp && pp.back ? pp.dwell : undefined, profile: pp ? pp.kind : null };
+            cmd.peek = { spot: pk.spot, cover: kind === 'wide' ? null : pk.cover, kind, threat: { x: tgt.x, y: tgt.y, z: tgt.z }, hold: pp.hold ?? undefined,
+              mode: pp.mode, dwell: pp.back ? pp.dwell : undefined, profile: pp.kind };
             cmd.look = { at: { x: tgt.x, y: tgt.y, z: tgt.z } };
             m.peekN++; m.lastPeek = w.t;
             break;
@@ -1111,14 +965,14 @@ export class RuleBrain {
       scores: m.scores ? roundObj(m.scores) : null, role: m.role || null,
       move_target: m.goal ? { x: Math.round(m.goal.x), y: Math.round(m.goal.y), z: Math.round(m.goal.z ?? 0) } : null,
       look_yaw: lookYaw, survive: m.survive ?? null, nade: m.lastNade || null,
-      stop: m.route ? { i: m.stop, place: m.route.stops[m.stop]?.place, release: m.route.stops[m.stop]?.release ?? null } : null,
+      stop: m.route ? { i: m.stop, place: m.route.steps[m.stop]?.place ?? null, release: m.route.steps[m.stop]?.tOut ?? null, hold: !!m.route.steps[m.stop]?.hold } : null,   // [t-plans]
     };
   }
 
   teamDebug() {
     const w = this.w, P = this.plan || {};
     return {
-      brain: 'rules', plan: P.kind === 'T' ? { name: P.name, site: P.site, arrive: Math.round(P.arrive * 10) / 10, phase: P.phase }
+      brain: 'rules', plan: P.kind === 'T' ? { name: P.name, site: P.site, arrive: Math.round(P.arrive * 10) / 10, phase: P.phase, entered: P.entered != null ? Math.round(P.entered * 10) / 10 : null, switched: !!P.switched }
         : P.kind === 'CT' ? { phase: P.phase, rotated: P.rotated, retake: P.retake ? { site: P.retake.site, go: P.retake.go, defuser: P.retake.defuser, save: !!P.retake.save, odds: P.retake.odds != null ? Math.round(P.retake.odds * 1000) / 1000 : null } : null } : null,
       win_prob: this.winProb(),
     };

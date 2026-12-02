@@ -1,0 +1,296 @@
+// T round plans copied from pro rounds (docs/SIM.md "T plans: copied from pro rounds", data/stats/tplans.json,
+// cs2bot/stats/build_tplans.py).
+//
+// What the Ts do before the plant is a plan a real pro team played: at freeze end the team samples one train round of
+// its buy class (full: >= 4 rifles / snipers; other) from the library, each library round weighted by the inverse
+// probability that a round is still uncensored at its commit time (so the drawn commit times follow the Kaplan-Meier
+// estimate that keeps the rounds in which the Ts died before stepping onto a site). Every bot takes one pro's route:
+// the bomb carrier the pro who planted (else who carried the bomb at the commit), the others by spawn spot. A route is
+// the pro's own steps: the places he passed through ('via': where he entered each) and the areas he held ('hold':
+// >= 1 s holding an area; the spot and view yaw he held, and until when). The bot holds a spot until the pro left it
+// (absolute round time), so the team's spread, waits, lurks, fakes, rushes and the commit keep the pro team's timing;
+// in contact the measured decision model (or the rule scores) chooses what to do and the route resumes after.
+//
+// Commit: the plan's target site is the pro round's plant site (else its first entry), its commit time the first pro T
+// on it; it times the execute utility (P.arrive). A bot whose pro died before the plant holds the pro's last spot and
+// goes onto the target site at the commit. The bomb carrier plants when his route is done and he stands in the target
+// site's plant zone, or when the clock leaves only the plant time and his way to a plant spot.
+// Re-plan: after the first bot steps onto the target site and before the plant, the team switches to the other site
+// with the measured hazard (tplans.json switch.sim: pros' rate of a first entry onto the other site after the commit).
+//
+//   const TP = prepareTPlans(doc, ctx)             // once per context (null without tplans.json)
+//   const planner = new TPlanner(brain, TP)        // per rule brain (T)
+//   planner.init(mine) -> plan                     // at the first tick of the round
+//   planner.team()                                 // 8 Hz team layer: site entry, switch hazard
+//   planner.player(p, m, info) -> plan intent | null   // the route intent of one player (null: no plan for him)
+
+const SITES = ['A', 'B'];
+
+export function prepareTPlans(doc, ctx) {
+  if (!doc || !doc.library || !doc.library.length) return null;
+  const nav = ctx.nav;
+  const places = doc.places;
+  const snap = (x, y, z) => nav.nearest(x, y, z, 160) || nav.nearest(x, y, z, 400, { twoWay: true });
+  const lib = [];
+  for (const R of doc.library) {
+    const players = R.players.map((pl) => {
+      const steps = [];
+      for (const s of pl.steps) {
+        const [kind, pi, tIn, tOut, x, y, z, yaw] = s;
+        const q = snap(x, y, z);
+        if (!q) continue;
+        steps.push({ hold: kind === 1, place: places[pi] || '', tIn, tOut, spot: { x: q.x, y: q.y, z: q.z, ai: q.ai, yaw: yaw ?? null, place: places[pi] || '' } });
+      }
+      return { spawn: pl.spawn, bomb0: !!pl.bomb0, planter: !!pl.planter, carrier: !!pl.carrier, death: pl.death_t, steps };
+    });
+    let plant = null;
+    if (R.plant) { const q = snap(R.plant[0], R.plant[1], R.plant[2]); if (q) plant = { x: q.x, y: q.y, z: q.z, ai: q.ai }; }
+    lib.push({ id: R.id, cls: R.cls, site: R.site, lanes: R.lanes || '', commit: R.commit_t, plantT: R.plant_t, plant, w: R.w, players });
+  }
+  const sw = doc.switch && doc.switch.sim ? doc.switch.sim.w : null;
+  return { lib, switchW: sw, places };
+}
+
+// the team's buy class as the Ts know it at freeze end (build_tplans.t_class): >= 4 rifles / snipers = full
+export function tClass(world, mine) {
+  const n = mine.filter((p) => ['rifle', 'sniper'].includes(world.cb.category(p.primary_id))).length;
+  return n >= 4 ? 'full' : 'other';
+}
+
+function polyContains(poly, x, y) {
+  let inside = false;
+  for (let i = 0, j = poly.length - 1; i < poly.length; j = i++) {
+    const [xi, yi] = poly[i], [xj, yj] = poly[j];
+    if ((yi > y) !== (yj > y) && x < (xj - xi) * (y - yi) / (yj - yi) + xi) inside = !inside;
+  }
+  return inside;
+}
+
+// on a site as build_tplans.on_site defines it: nav place BombsiteX inside the map.json bombsite outline
+export function onSite(world, p) {
+  const pl = world.nav.areas[p.ai] ? world.nav.areas[p.ai].place : '';
+  for (const s of SITES) if (pl === 'Bombsite' + s && polyContains(world.ctx.map.bombsites[s].poly, p.x, p.y)) return s;
+  return null;
+}
+
+// all permutations of [0..n) (n <= 5)
+function perms(n) {
+  if (n <= 1) return [[...Array(n).keys()]];
+  const out = [];
+  for (const p of perms(n - 1)) for (let i = 0; i <= p.length; i++) out.push([...p.slice(0, i), n - 1, ...p.slice(i)]);
+  return out;
+}
+
+// where a library player is at time t (the step whose window contains t, else the last one before), or null if dead
+function posAt(pl, t) {
+  if (pl.death != null && pl.death <= t) return null;
+  let last = null;
+  for (const s of pl.steps) { if (s.tIn > t) break; last = s; }
+  return last ? last.spot : (pl.steps[0] ? pl.steps[0].spot : null);
+}
+
+export class TPlanner {
+  constructor(brain, TP) {
+    this.b = brain; this.w = brain.w; this.TP = TP;
+    this.rng = brain.rng.fork('tplan');
+  }
+
+  // sample the plan and give each bot a pro's route; returns the plan object of the rule brain
+  init(mine) {
+    const w = this.w, rng = this.rng, TP = this.TP;
+    const cls = tClass(w, mine);
+    const fixed = w.scenario.plan && w.scenario.plan.T;
+    let cand = TP.lib.filter((R) => R.cls === cls);
+    if (fixed && fixed.site) {
+      // a scenario asks for a site (and a lane by its plan name: 'long' / 'short' / 'tunnels' / 'doors')
+      const lane = fixed.name ? ['long', 'short', 'tunnels', 'doors'].find((k) => fixed.name.toLowerCase().includes(k)) : null;
+      const f = TP.lib.filter((R) => R.site === fixed.site && (!lane || R.lanes.split('+').includes(lane)));
+      cand = f.length ? f : TP.lib.filter((R) => R.site === fixed.site);
+    }
+    if (!cand.length) cand = TP.lib;
+    const t0 = w.t;
+    // the bots' positions now: at freeze end every bot is on a spawn spot (the pros' too); a scenario that starts later
+    // or with fewer Ts takes the library round whose alive pros were closest to the bots at that time
+    let R, assign;
+    const late = t0 > 1 || mine.length < 5;
+    if (!late) {
+      R = cand[rng.weighted(cand.map((q) => q.w))];
+      assign = this._assign(R, mine, t0, true);
+    } else {
+      let best = Infinity;
+      for (const q of cand) {
+        const a = this._assign(q, mine, t0, false);
+        if (a && a.cost < best) { best = a.cost; R = q; assign = a; }
+      }
+      if (!R) { R = cand[rng.weighted(cand.map((q) => q.w))]; assign = this._assign(R, mine, t0, true); }
+    }
+    const plan = { kind: 'T', name: `pro round ${R.id} (${R.site} ${R.lanes}, commit ${R.commit} s)`, site: R.site, arrive: R.commit, lib: R.id, cls,
+      smokes: 0, phase: 'default', entered: null, switched: null };
+    mine.forEach((p, i) => {
+      const m = this.b.mind(p.pid);
+      const src = R.players[assign.idx[i]];
+      // steps still ahead at the start time (a scenario that starts mid-round skips the pro's earlier steps)
+      const steps = src.steps.filter((s) => s.tOut > t0).map((s) => ({ ...s, spot: { ...s.spot } }));
+      m.role = `pro ${assign.idx[i] + 1}` + (src.planter ? ' (planter)' : src.carrier ? ' (bomb)' : '');
+      m.route = { steps, src: assign.idx[i], planter: src.planter || (!R.players.some((q) => q.planter) && src.carrier), death: src.death, plant: R.plant, plantT: R.plantT };
+      m.stop = 0; m.orphanGo = false;
+    });
+    this.R = R;
+    return plan;
+  }
+
+  // bots -> library players: the bomb carrier to the planter (or the pro carrying the bomb at the commit), the rest by
+  // the smallest summed distance between the bots and the pros' positions at time t (spawn spots at freeze end)
+  _assign(R, mine, t, force) {
+    const n = mine.length;
+    const pos = R.players.map((pl) => (t <= 1 ? { x: pl.spawn[0], y: pl.spawn[1] } : posAt(pl, t)));
+    const alive = R.players.map((pl, j) => (pos[j] ? j : -1)).filter((j) => j >= 0);
+    if (alive.length < n && !force) return null;
+    const pool = alive.length >= n ? alive : R.players.map((_, j) => j);
+    const bombJ = R.players.findIndex((pl) => pl.planter) >= 0 ? R.players.findIndex((pl) => pl.planter) : R.players.findIndex((pl) => pl.carrier);
+    const carrierI = mine.findIndex((p) => p.has_bomb);
+    let best = null;
+    // choose n of the pool (pool <= 5) and a permutation
+    const combos = [];
+    const pick = (start, acc) => { if (acc.length === n) { combos.push(acc.slice()); return; } for (let k = start; k < pool.length; k++) { acc.push(pool[k]); pick(k + 1, acc); acc.pop(); } };
+    pick(0, []);
+    const P = perms(n);
+    for (const c of combos) {
+      for (const pr of P) {
+        const idx = pr.map((k) => c[k]);
+        if (carrierI >= 0 && bombJ >= 0 && pool.includes(bombJ) && idx[carrierI] !== bombJ) continue;
+        let cost = 0;
+        for (let i = 0; i < n; i++) {
+          const q = pos[idx[i]] || { x: R.players[idx[i]].spawn[0], y: R.players[idx[i]].spawn[1] };
+          cost += Math.hypot(mine[i].x - q.x, mine[i].y - q.y);
+        }
+        if (!best || cost < best.cost) best = { idx, cost };
+      }
+    }
+    return best;
+  }
+
+  // 8 Hz team layer: the team's first entry onto the target site, then the switch hazard until the plant
+  team() {
+    const w = this.w, P = this.b.plan;
+    if (P.phase === 'planted') return;
+    if (!P.entered) {
+      for (const pid of this.b.pids) {
+        const p = w.byPid.get(pid);
+        if (p && p.alive && onSite(w, p) === P.site) { P.entered = w.t; break; }
+      }
+      return;
+    }
+    const W = this.TP.switchW;
+    if (!W || P.switched) return;
+    const mem = w.memory[this.b.team];
+    const nT = this.b.pids.filter((pid) => { const q = w.byPid.get(pid); return q && q.alive; }).length;
+    const x = [1, nT - mem.enemiesAlive, w.timeLeft() / 60];
+    let lh = 0; for (let k = 0; k < W.length; k++) lh += W[k] * x[k];
+    const dt = 8 / 64;
+    if (this.rng() < 1 - Math.exp(-Math.exp(lh) * dt)) {
+      const other = P.site === 'A' ? 'B' : 'A';
+      P.switched = { t: w.t, from: P.site };
+      P.site = other; P.entered = null; P.arrive = w.t;
+      for (const pid of this.b.pids) {
+        const m = this.b.mind(pid);
+        if (m.route) { m.route.steps = []; m.route.planter = false; m.route.plant = null; m.stop = 0; m.orphanGo = true; m.plantSpot = null; }
+        m.dirty = true;
+      }
+    }
+  }
+
+  // the route intent of player p before the plant: { intent, goal, holdYaw, mode, action } or null
+  player(p, m, info) {
+    const w = this.w, P = this.b.plan, b = info.bomb, R = m.route, S = w.ctx.spots;
+    if (!R) return null;
+    const steps = R.steps;
+    // advance along the pro's steps: a hold is left at the pro's time (absolute), at once if he arrives after it
+    while (m.stop < steps.length) {
+      const st = steps[m.stop];
+      const here = this._reached(p, st);
+      if (st.hold) {
+        if (w.t >= st.tOut) { m.stop++; continue; }
+        break;
+      }
+      // a via is passed once he stands in its place, or is closer to the next step than the via is (he went round it)
+      const pl = w.nav.areas[p.ai] ? w.nav.areas[p.ai].place : '';
+      const nx = steps[m.stop + 1];
+      const past = nx && Math.hypot(p.x - nx.spot.x, p.y - nx.spot.y) < Math.hypot(st.spot.x - nx.spot.x, st.spot.y - nx.spot.y);
+      if (here || pl === st.place || past) { m.stop++; continue; }
+      break;
+    }
+    const done = m.stop >= steps.length;
+    // the bomb carrier: plant when his route is done (the pro planted there) and he stands in the target site's plant
+    // zone, or when the clock leaves only the plant time and his way to the plant spot
+    if (p.has_bomb && b.state === 'carried') {
+      const zone = S.plantSite(p.x, p.y, p.z);
+      const plantS = w.rules.plantTime ?? 3.125;
+      const goal = m.plantSpot && m.plantSite === P.site ? m.plantSpot : null;
+      const travel = goal ? Math.hypot(goal.x - p.x, goal.y - p.y) * 1.3 / 225 : 0;
+      const routeDone = done || !R.planter;
+      if (zone && ((zone === P.site && routeDone && w.t >= P.arrive) || w.timeLeft() < plantS + travel)) {
+        if (!goal || m.plantSite !== zone) {
+          m.plantSite = zone;
+          const lib = R.plant && S.plantSite(R.plant.x, R.plant.y, R.plant.z) === zone ? { ...R.plant } : null;
+          m.plantSpot = lib && Math.hypot(lib.x - p.x, lib.y - p.y) < 500 ? lib
+            : S.sample(this.rng, 'plant_' + zone, (s) => S.plantSite(s.x, s.y, s.z) === zone, { sharpen: 1.2, jitter: false, weight: (s) => 1 / (1 + Math.hypot(s.x - p.x, s.y - p.y) / 300) });
+        }
+        if (m.plantSpot) return { intent: 'plant', goal: m.plantSpot, action: 'plant', mode: 'run' };
+      }
+      // carrying the bomb without the planter's route (picked it up, or the team switched): onto the target site at the commit
+      if ((!R.planter || done) && w.t >= P.arrive - this._travel(p, P.site)) return this._toSite(p, m, P.site, 'push');
+    }
+    if (!done) {
+      const st = steps[m.stop];
+      const d = Math.hypot(p.x - st.spot.x, p.y - st.spot.y);
+      if (st.hold && this._reached(p, st)) return { intent: 'hold', goal: st.spot, holdYaw: st.spot.yaw, mode: 'walk' };
+      // the step onto the target site is a push (he takes the site where the pro stepped on it)
+      return { intent: st.place === 'Bombsite' + P.site ? 'push' : 'rotate', goal: st.spot, mode: 'run', dist: d };
+    }
+    // route done: the pro died here before the plant, the team switched site, or he waits for the plant. Hold the last
+    // spot until the commit, then go onto the target site
+    // (a pro who outlived the plant ends his route where he was at the plant: if the bots have not planted by then,
+    // he goes onto the site too)
+    const last = steps[steps.length - 1];
+    const lateForPlant = R.plantT != null && w.t >= R.plantT;
+    if (!m.orphanGo && w.t >= P.arrive && (R.death != null || !last || P.switched || lateForPlant) && onSite(w, p) !== P.site) m.orphanGo = true;
+    if (m.orphanGo) return this._toSite(p, m, P.site, 'push');
+    if (last) {
+      const d = Math.hypot(p.x - last.spot.x, p.y - last.spot.y);
+      if (d > 90) return { intent: 'rotate', goal: last.spot, mode: 'run', dist: d };
+      return { intent: 'hold', goal: last.spot, holdYaw: last.spot.yaw, mode: 'walk' };
+    }
+    return { intent: 'hold', goal: null };
+  }
+
+  _travel(p, site) {
+    const c = this.w.ctx.spots.siteCenter[site];
+    return c ? Math.hypot(c.x - p.x, c.y - p.y) * 1.3 / 225 : 0;
+  }
+
+  // onto the target site: the library plant position when the plan has one there, else the site's centre (measured
+  // plant-spot centroid, spots.js); held once there
+  _toSite(p, m, site, intent) {
+    const w = this.w, S = w.ctx.spots;
+    if (!m.siteGoal || m.siteGoal.site !== site) {
+      const lib = m.route && m.route.plant && S.plantSite(m.route.plant.x, m.route.plant.y, m.route.plant.z) === site ? m.route.plant : null;
+      const c = lib || S.siteCenter[site];
+      m.siteGoal = c ? { site, x: c.x, y: c.y, z: c.z, ai: c.ai, yaw: null } : null;
+    }
+    const g = m.siteGoal;
+    if (!g) return { intent: 'hold', goal: null };
+    const d = Math.hypot(p.x - g.x, p.y - g.y);
+    if (d > 120) return { intent, goal: g, mode: 'run', dist: d };
+    return { intent: 'hold', goal: g, holdYaw: null, mode: 'walk' };
+  }
+
+  _reached(p, st) { return Math.hypot(p.x - st.spot.x, p.y - st.spot.y) < 90 && Math.abs(p.z - (st.spot.z ?? p.z)) < 70; }
+
+  // after a detour (fetching the dropped bomb): continue with the first step not yet over
+  resync(p, m) {
+    const R = m.route;
+    if (!R) return;
+    while (m.stop < R.steps.length && R.steps[m.stop].tOut <= this.w.t) m.stop++;
+  }
+}

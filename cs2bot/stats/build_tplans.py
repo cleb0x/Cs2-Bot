@@ -390,8 +390,21 @@ def compact_steps(steps):
 
 
 def carrier_at(p, t):
-    i = np.searchsorted(p["t"], t) - 1
-    return bool(i >= 0 and p["bomb"][min(i, len(p["bomb"]) - 1)])
+    """Did the player carry the bomb at time t (alive then: a sample within one step)?"""
+    i = np.searchsorted(p["t"], t, side="right") - 1
+    return bool(i >= 0 and t - p["t"][i] <= STEP + 1e-6 and p["bomb"][i])
+
+
+def planter_of(r):
+    """The T who planted: of the Ts alive at the plant, the one who carried the bomb last before it."""
+    best, bt = None, -1.0
+    for p in r["players"]:
+        if p["side"] != "T" or (p["death_t"] is not None and p["death_t"] <= r["plant_t"]):
+            continue
+        i = np.flatnonzero(p["bomb"] & (p["t"] <= r["plant_t"]))
+        if len(i) and p["t"][i[-1]] > bt:
+            best, bt = p, float(p["t"][i[-1]])
+    return best
 
 
 def lane_of(p, c, t_stop, NP):
@@ -447,7 +460,7 @@ def library_round(r, NP):
             continue
         t_end = min(t_cut, p["death_t"] if p["death_t"] is not None else 1e9)
         st = compact_steps(steps_of(p, t_end))
-        planter = r["plant_t"] is not None and carrier_at(p, r["plant_t"] - STEP)
+        planter = r["plant_t"] is not None and p is planter_of(r)
         carrier = carrier_at(p, cm["t"])
         pl.append(dict(spawn=[int(round(p["x"][0])), int(round(p["y"][0]))], bomb0=int(bool(p["bomb"][0])), planter=int(planter),
                        carrier=int(carrier), death_t=r1(p["death_t"]), steps=st))
@@ -455,10 +468,10 @@ def library_round(r, NP):
         return None
     pp = None
     if r["plant_t"] is not None:
-        for p in r["players"]:
-            if p["side"] == "T" and carrier_at(p, r["plant_t"] - STEP):
-                i = np.searchsorted(p["t"], r["plant_t"]) - 1
-                pp = [int(round(p["x"][i])), int(round(p["y"][i])), int(round(p["z"][i]))]
+        p = planter_of(r)
+        if p is not None:
+            i = np.searchsorted(p["t"], r["plant_t"]) - 1
+            pp = [int(round(p["x"][i])), int(round(p["y"][i])), int(round(p["z"][i]))]
     return dict(id=f"{r['match'][:6]}_r{r['round_idx']:02d}", cls=r["cls"], site=cm["site"], commit_t=r1(cm["t"]),
                 plant_t=r1(r["plant_t"]), plant=pp, end_t=r1(r["end_t"]), reason=r["reason"], players=pl)
 
@@ -573,14 +586,14 @@ def switch_block(rows):
     return out
 
 
-def dwell_block(rows, NP):
+def dwell_block(rows, NP, cls=None):
     """Holds before the commit (what the bots copy): their durations by whether the team saw an enemy (or the player
-    was hurt) during the hold, per split."""
+    was hurt) during the hold, per split (all classes, or one class)."""
     out = {}
     for sp in ("train", "val", "test"):
         ct, nc, nh = [], [], []
         for q in rows:
-            if q["split"] != sp or q["commit"] is None:
+            if q["split"] != sp or q["commit"] is None or (cls is not None and q["cls"] != cls):
                 continue
             for p in q["players"]:
                 if p["side"] != "T":
@@ -595,14 +608,14 @@ def dwell_block(rows, NP):
     return out
 
 
-def holding_share(rows):
+def holding_share(rows, cls=None):
     """Share of the Ts' alive time before the plant spent holding an area (hold_local), per split: the movestats.js
     'holding an area' measure for this population (live Ts before the plant)."""
     out = {}
     for sp in ("train", "val", "test"):
         a = n = 0
         for q in rows:
-            if q["split"] != sp:
+            if q["split"] != sp or (cls is not None and q["cls"] != cls):
                 continue
             for p in q["players"]:
                 if p["side"] != "T":
@@ -701,8 +714,12 @@ def build(use_cache=True):
             if r["plant_t"] is not None and d["committed"]:
                 g[f"{d['site']} {d['lanes']}"].append(r["plant_t"])
                 g["all"].append(r["plant_t"])
+                g[f"cls_{r['cls']}"].append(r["plant_t"])
                 g["plant_minus_commit"].append(r["plant_t"] - d["commit_t"])
         plant[sp] = {k: quantiles(v) | {"n": len(v)} for k, v in g.items()}
+        for cls in ("full", "other"):
+            ps = [r for r in rr if r["cls"] == cls and r["plant_site"]]
+            plant[sp][f"cls_{cls}"]["site_A"] = r3(np.mean([r["plant_site"] == "A" for r in ps])) if ps else None
     out = dict(
         version=1, source="cs2bot/stats/build_tplans.py (40 annotated matches; library and fits from the 30 train matches)",
         definitions=dict(
@@ -726,7 +743,9 @@ def build(use_cache=True):
         switch=switch_block(R),
         plan_types=dict(train=types, val_test=types_ho, by_situation=by, dependence_train=dep),
         dwell=dwell_block(R, NP),
+        dwell_full=dwell_block(R, NP, "full"),
         holding_share_pre_plant=holding_share(R),
+        holding_share_pre_plant_full=holding_share(R, "full"),
         rounds_by_split=dict(Counter(r["split"] for r in R)),
         license="CC BY-NC 4.0", attribution=ATTRIBUTION,
     )
