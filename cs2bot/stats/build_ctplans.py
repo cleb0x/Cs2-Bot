@@ -422,6 +422,7 @@ ZONES = {"A_long": {"LongA", "ARamp", "Pit", "Side", "LongDoors", "OutsideLong"}
 ZONE_NAMES = list(ZONES)
 OLD_SETUPS = [(0.55, ["A_long", "B", "A_site", "Mid", "B"]), (0.15, ["A_long", "B", "A_site", "Mid", "Mid"]),
               (0.15, ["A_long", "B", "A_long", "Mid", "B"]), (0.15, ["A_long", "B", "A_site", "A_site", "B"])]
+THROW_KINDS = ("smoke", "flash", "he", "molotov")
 SETUP_T = 20.0             # the set-up signature (zone counts) is read at 20 s (reporting / validation only)
 
 
@@ -500,7 +501,8 @@ def setups_block(R, N):
                        round(q["rx"]), round(q["ry"]), round(q["rz"]), q["lineup"]])
         sig = signature(r, cts)
         key = (r["cls"]["CT"], r["ct_awp"])
-        sigs[r["split"]].append((sig, key, r["prev_winner"] == "CT", r["score"][1] - r["score"][0] if r["score"] else 0))
+        nth = tuple(sum(1 for q in th if q[1] == k) for k in THROW_KINDS)
+        sigs[r["split"]].append((sig, key, r["prev_winner"] == "CT", r["score"][1] - r["score"][0] if r["score"] else 0, nth))
         if r["split"] == "train":
             lib.append(dict(m=r["match"][:6], r=r["round_idx"], cls=r["cls"]["CT"], awp=int(r["ct_awp"]), sig=list(sig), p=players, th=th))
     # val / test: likelihood of the zone signature at 20 s under the train frequencies, the conditional train frequencies
@@ -520,6 +522,15 @@ def setups_block(R, N):
     by_awp = {b: freq([x for x in tr if x[1][1] == b]) for b in (True, False)}
     by_pistol = {b: freq([x for x in tr if (x[1][0] == "pistol") == b]) for b in (True, False)}
     by_eco = {b: freq([x for x in tr if (x[1][0] in ("pistol", "eco")) == b]) for b in (True, False)}
+    by_class = {c: freq([x for x in tr if x[1][0] == c]) for c in {x[1][0] for x in tr}}
+    # the copied round is also the CT utility plan: Poisson log-likelihood of the held-out planned throw counts per kind
+    # (smoke, flash, HE, molotov) under the train means, pooled or by the CT buy class
+    def pmeans(rows):
+        return np.maximum(np.mean([x[4] for x in rows], axis=0), 1e-3)
+    pm_pooled = pmeans(tr)
+    pm_class = {c: pmeans([x for x in tr if x[1][0] == c]) for c in by_class}
+    def pois(x, mu):
+        return float(sum(k * math.log(m) - m - math.lgamma(k + 1) for k, m in zip(x[4], mu)))
     old = Counter()
     for w_, zs in OLD_SETUPS:
         old[tuple(zs.count(z) for z in ZONE_NAMES)] += w_
@@ -535,6 +546,9 @@ def setups_block(R, N):
                          by_awp=ll(rows, lambda x: by_awp[x[1][1]][x[0]]),
                          by_pistol=ll(rows, lambda x: by_pistol[x[1][0] == "pistol"][x[0]]),
                          by_pistol_or_eco=ll(rows, lambda x: by_eco[x[1][0] in ("pistol", "eco")][x[0]]),
+                         by_class=ll(rows, lambda x: by_class.get(x[1][0], pooled)[x[0]]),
+                         throw_plan_pooled=round(float(np.mean([pois(x, pm_pooled) for x in rows])), 4),
+                         throw_plan_by_class=round(float(np.mean([pois(x, pm_class.get(x[1][0], pm_pooled)) for x in rows])), 4),
                          old_table=ll(rows, lambda x: max(old.get(x[0], 0.0), 1e-3)),
                          old_table_share_of_rounds_covered=r3(np.mean([x[0] in old for x in rows])))
     top = Counter(s for s, *_ in tr).most_common(12)
@@ -543,6 +557,8 @@ def setups_block(R, N):
         top_signatures_train=[[list(s), n] for s, n in top], n_train_rounds=len(tr),
         cells_train={f"{k[0]}|awp{int(k[1])}": sum(1 for x in tr if x[1] == k) for k in sorted({x[1] for x in tr})},
         check_val_test=check,
+        throw_plan_train={c: [round(float(v), 2) for v in m] for c, m in [("pooled", pm_pooled)] + sorted(pm_class.items())},
+        throw_plan_kinds=list(THROW_KINDS),
         note="each entry is one pro round (train): per CT his stations (x, y, z, yaw, place, arrive s, leave s, ended) from the "
              "round start until his first own contact (plus the station he went to after it), his first rotation, the plant "
              "or his death; ended = the last station was left by a rotation / the plant / death / round end (censored); th = the "
