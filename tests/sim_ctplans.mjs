@@ -5,7 +5,7 @@ import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createSim, loadContext, makeFileFetch } from '../web/js/sim/index.js';
 import { distField, viewOf, winProb, siteDist, makeCtPlans } from '../web/js/sim/ctplan.js';
-import { reactiveTarget } from '../web/js/sim/throws.js';
+import { reactiveTarget, teamClass } from '../web/js/sim/throws.js';
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const ctx = await loadContext({ base: root + '/web/', fetch: makeFileFetch((p) => fs.readFile(p)) });
@@ -282,6 +282,21 @@ await test('a CT saver copies the pro saver nearest to his position at the plant
   const s = b._saveSpot(p, b._situation(p));
   p.x = x0; p.y = y0;
   assert.ok(s && Math.hypot(s.x - best[3], s.y - best[4]) < 300, `save spot ${JSON.stringify(s)} vs pro end ${best.slice(3, 6)}`);
+});
+
+await test('buy class: the first round of a match half is pistol (round index), single scenarios by their equipment', async () => {
+  const sim = await createSim({ ctx });
+  const sc = await scenario('full_round_rifles');
+  sim.loadScenario(sc, { seed: 1 });
+  assert.equal(teamClass({ classes: D.classes }, sim.world, 'CT'), 'full');
+  sim.loadScenario({ ...sc, economy: { cls: { CT: 'pistol', T: 'pistol' } } }, { seed: 1 });
+  assert.equal(teamClass({ classes: D.classes }, sim.world, 'CT'), 'pistol');
+  sim.step(1);
+  const b = sim.world.brainList.find((x) => x.team === 'CT');
+  assert.equal(b.ct.stats.cls, 'pistol');
+  assert.equal(ctx.ctplans.lib.find((R) => R.m + ':' + R.r === b.ct.stats.library).cls, 'pistol');
+  // the Ts' kit estimate is the measured share, required
+  assert.throws(() => makeCtPlans({ ...D, display: { ...D.display, win: { ...D.display.win, kit_share_at_plant: undefined } } }, ctx.nav));
 });
 
 console.log(`\n${n}/${n + failed} tests passed`);

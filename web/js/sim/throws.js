@@ -62,10 +62,14 @@ export function reactiveP(TM, kind, x, dt) {
 }
 
 // buy class of a team from its equipment (economy.json rule: weapons.json prices of what is held, armor 650 / 1000,
-// kit 400; borders from ctplans.json classes); the first round of a half is 'pistol' (economy / match context)
+// kit 400; borders from ctplans.json classes). 'pistol' is the first round of a half, by the round index as in the
+// measurement (build_ctplans.py): in a match (match.js) the round's scenario carries it (economy.cls 'pistol' = the
+// first round of a regulation half); a scenario may give its round index (round 0 / 12). A single scenario without a
+// round index is classed by its equipment (the pistol-round scenario then copies eco rounds).
 export function teamClass(TM, w, team) {
-  if (w.econ && w.econ.cls && w.econ.cls[team]) return w.econ.cls[team];
-  if (w.scenario && w.scenario.round != null && (w.scenario.round === 0 || w.scenario.round === 12)) return 'pistol';
+  const sc = w.scenario || {};
+  if (sc.economy && sc.economy.cls && sc.economy.cls[team] === 'pistol') return 'pistol';
+  if (sc.round != null && (sc.round === 0 || sc.round === 12)) return 'pistol';
   const price = (id) => { const q = id != null ? w.cb.weapon(id) : null; return !q || q.category === 'knife' || q.category === 'c4' ? 0 : (q.price || 0); };
   let v = 0;
   for (const p of w.players) {
