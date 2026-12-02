@@ -650,6 +650,12 @@ def metrics(P: np.ndarray, y: np.ndarray, n_bins: int = 10) -> dict:
                 observed={k: round(float(v), 4) for k, v in zip(C.INTENTS, onehot.mean(0))})
 
 
+def brain_tags() -> list[str]:
+    """Learned-brain baselines with computed probabilities (decisions brainprobs --tag <tag>), e.g. smoke_v1, smoke_v2, full."""
+    d = OUT_DIR / "brain_probs"
+    return sorted(p.name for p in d.iterdir() if p.is_dir()) if d.exists() else []
+
+
 def brain_probs_for(d: dict, tag: str):
     """Learned-brain intent probabilities for the samples of d (joined on match, round, tick, pid); NaN rows
     where the brain has no sample."""
@@ -751,7 +757,7 @@ def evaluate_run(tr=None, va=None, te=None):
         P = {"prior": np.broadcast_to(prior, (len(y), NI))}
         for k, (m, mean, std) in models.items():
             P[k] = predict(m, d["X"], mean, std)
-        for tag in ("smoke_v1", "smoke_v2"):
+        for tag in brain_tags():
             bp = brain_probs_for(d, tag)
             ok = np.isfinite(bp).all(1)
             if ok.any():
@@ -765,7 +771,7 @@ def evaluate_run(tr=None, va=None, te=None):
             ok = np.isfinite(pr).all(1)
             ev[split][k] = metrics(pr[ok], y[ok])
         # a learned brain that covers only part of the decisions: every model on that same subset (like for like)
-        for tag in ("smoke_v1", "smoke_v2"):
+        for tag in brain_tags():
             k = f"brain_{tag}"
             if k in P and not np.isfinite(P[k]).all():
                 ok = np.isfinite(P[k]).all(1)
