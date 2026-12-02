@@ -249,7 +249,12 @@ export class RuleBrain {
     // the time left falls below the team's defuse need, sampled from what pro CT teams chose in the same situation
     // (decide.js retakeSaveProb, data/stats/retake.json, the same decision points); pick, don't average
     const sig = alive.length + ':' + w.memory[this.team].enemiesAlive + ':' + (left - need.time < 0);
-    if (!R.save && R.sig !== sig) {
+    // [postplant] no T alive (scoreboard): the pros' decision points end there (build_retake.py) and every pro CT then
+    // belongs to the measured approach population, so the team's save ends and nobody saves any more
+    if (w.memory[this.team].enemiesAlive === 0) {
+      if (R.save) R.save = false;
+      for (const q of alive) { const mq = this.mind(q.pid); if (mq.save) { mq.save = null; mq.dirty = true; } }
+    } else if (!R.save && R.sig !== sig) {
       R.sig = sig;
       let hp = 0; for (const q of alive) hp += q.hp;
       const pSave = retakeSaveProb(w.ctx.retake, alive.length, w.memory[this.team].enemiesAlive, left - need.time, hp / alive.length);

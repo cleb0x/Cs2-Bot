@@ -30,88 +30,39 @@ try { sim.ctx.behaviour = JSON.parse(await fs.readFile(resolve(root, 'web/data/s
 await sim.setBrain('T', 'rules'); await sim.setBrain('CT', 'rules');
 const agg = REC ? new REC.Aggregator(sim.ctx) : null;
 const moveRecs = [];
-const AT_BOMB = 600, TAP_S = 1.0;
 
+const PPM = await import(pathToFileURL(resolve(here, 'web/js/sim/ppmetrics.js')).href);
 const res = [];
 for (let i = 0; i < rounds; i++) {
   await sim.loadScenarioByName(scenario, { seed: seed0 + i });
   const w = sim.world;
   const rec = REC ? REC.attachRecorder(w, { labels: false }) : null;
   const mrec = MOV ? MOV.attachMoveRecorder(w, sim.ctx.movement) : null;
-  let plant = null, start = undefined;
-  const att = [], open = new Map(), throws = [];
-  while (!w.over && w.t < 200) {
-    sim.step(1);
-    if (!plant && w.bomb.state === 'planted') {
-      plant = { t: w.bomb.planted_t ?? w.t, x: w.bomb.x, y: w.bomb.y, z: w.bomb.z, site: w.bomb.site,
-        T: w.alive('T').length, CT: w.alive('CT').length };
-      if (!plant.CT) start = null;
-    }
-    if (!plant) continue;
-    if (start === undefined && w.alive('CT').some((p) => Math.hypot(p.x - plant.x, p.y - plant.y) < AT_BOMB)) start = w.t - plant.t;
-    for (const p of w.players) {
-      if (p.team !== 'CT') continue;
-      const o = open.get(p.pid);
-      if (p.defusing && !o) open.set(p.pid, { t0: w.t, left: plant.t + w.rules.c4Timer - w.t, kit: !!p.has_defuser });
-      else if (!p.defusing && o) {
-        open.delete(p.pid);
-        const kind = w.bomb.state === 'defused' ? 'done' : !p.alive ? 'died' : w.bomb.state !== 'planted' || w.over ? 'end' : w.t - o.t0 < TAP_S ? 'tap' : 'released';
-        att.push({ ...o, kind, dur: w.t - o.t0 });
-      }
-    }
-  }
-  for (const [pid, o] of open) att.push({ ...o, kind: w.bomb.state === 'defused' ? 'done' : 'end', dur: w.t - o.t0 });
+  const pp = PPM.attachPostplantMetrics(w);   // the same definitions as the pro measurement (ppmetrics.js)
+  while (!w.over && w.t < 200) sim.step(1);
   if (rec) agg.add(rec.finish());
   if (mrec) moveRecs.push(mrec.finish());
-  // deaths after the plant, grenade detonations after the plant (by the thrower's side) and the Ts at the explosion
-  const ev = w.events || [];
-  let tdist = [];
-  if (w.bomb.state === 'exploded' && plant) tdist = w.players.filter((p) => p.team === 'T' && p.alive).map((p) => Math.hypot(p.x - plant.x, p.y - plant.y));
-  const postDeaths = { T: 0, CT: 0 };
-  for (const e of ev) {
-    if (e.type === 'kill' && plant && e.t >= plant.t) { const v = w.byPid.get(e.pid); if (v) postDeaths[v.team]++; }
-    if (['smoke', 'flash', 'he', 'molotov'].includes(e.type) && plant && e.t >= plant.t) throws.push({ side: w.byPid.get(e.pid)?.team, kind: e.type });
-  }
+  const r = pp.finish();
   // the CT brain's retake state (post-plant layer diagnostics; absent in a 'before' checkout)
   const CB = (w.brainList || []).find((b) => b.team === 'CT');
   const RT = CB && CB.plan && CB.plan.retake;
-  const diag = RT ? { save: !!RT.save, p_save: RT.pSave != null ? Math.round(RT.pSave * 1000) / 1000 : null, going: RT.going ? RT.going.size : null,
+  r.diag = RT ? { save: !!RT.save, p_save: RT.pSave != null ? Math.round(RT.pSave * 1000) / 1000 : null, going: RT.going ? RT.going.size : null,
     approach: CB.pp ? CB.pp.stats.approach.length : null } : null;
-  res.push({ seed: seed0 + i, winner: w.winner, reason: w.reason, plant: plant ? { t: plant.t - w.t0, site: plant.site, T: plant.T, CT: plant.CT } : null,
-    start, att, tdist, postDeaths, throws, diag });
-  if (!argv.includes('--quiet')) console.log(`round ${i + 1}/${rounds} seed ${seed0 + i}: ${w.winner} ${w.reason} plant ${plant ? (plant.t - w.t0).toFixed(1) : '-'} start ${start != null ? start.toFixed(1) : start} defuse ${att.map((a) => a.kind).join(',')}`);
+  r.seed = seed0 + i; r.winner = w.winner;
+  res.push(r);
+  if (!argv.includes('--quiet')) console.log(`round ${i + 1}/${rounds} seed ${seed0 + i}: ${w.winner} ${w.reason} plant ${r.plant ? r.plant.t.toFixed(1) : '-'} start ${r.start != null ? r.start.toFixed(1) : r.start} defuse ${r.att.map((a) => a.kind).join(',')}`);
 }
 
 const r3 = (v) => (v == null || !Number.isFinite(v) ? null : Math.round(v * 1000) / 1000);
-const q = (a, qs = [10, 25, 50, 75, 90]) => {
-  const v = a.filter((x) => Number.isFinite(x)).sort((x, y) => x - y);
-  if (!v.length) return null;
-  return qs.map((k) => { const pos = (v.length - 1) * k / 100, lo = Math.floor(pos), hi = Math.ceil(pos); return Math.round((v[lo] + (v[hi] - v[lo]) * (pos - lo)) * 10) / 10; });
-};
 const P = res.filter((r) => r.plant);
-const nP = Math.max(1, P.length);
 const withCT = P.filter((r) => r.plant.CT > 0);
-const att = P.flatMap((r) => r.att);
-const th = {};
-for (const r of P) for (const t of r.throws) { const k = `${t.side} ${t.kind}`; th[k] = (th[k] || 0) + 1; }
 const summary = {
   kind: 'cs2bot-postplant-check', root, scenario, seed: seed0, rounds,
   reasons: Object.fromEntries([...new Set(res.map((r) => r.reason))].map((k) => [k, r3(res.filter((r) => r.reason === k).length / res.length)])),
-  plant_rate: r3(P.length / res.length), plant_t: q(P.map((r) => r.plant.t)),
-  alive_at_plant: { T: r3(P.reduce((s, r) => s + r.plant.T, 0) / nP), CT: r3(P.reduce((s, r) => s + r.plant.CT, 0) / nP) },
-  deaths_after_plant: { T: r3(P.reduce((s, r) => s + r.postDeaths.T, 0) / nP), CT: r3(P.reduce((s, r) => s + r.postDeaths.CT, 0) / nP) },
-  retake_start: { ct_in_at_plant: r3(withCT.filter((r) => r.start != null && r.start <= 0.25).length / Math.max(1, withCT.length)),
-    never: r3(withCT.filter((r) => r.start == null).length / Math.max(1, withCT.length)),
-    started_later: r3(withCT.filter((r) => r.start != null && r.start > 0.25).length / Math.max(1, withCT.length)),
-    s_after_plant: q(withCT.filter((r) => r.start != null && r.start > 0.25).map((r) => r.start)) },
-  defused_share: r3(P.filter((r) => r.reason === 'bomb_defused').length / nP),
-  attempts_per_round: r3(att.length / nP), taps_per_round: r3(att.filter((a) => a.kind === 'tap').length / nP),
-  attempt_kinds: Object.fromEntries([...new Set(att.map((a) => a.kind))].map((k) => [k, att.filter((a) => a.kind === k).length])),
-  left_at_defuse_start: q(att.filter((a) => a.kind === 'done').map((a) => a.left)),
-  t_dist_at_explosion: q(P.flatMap((r) => r.tdist)),
-  throws_per_planted_round: Object.fromEntries(Object.entries(th).sort().map(([k, v]) => [k, r3(v / nP)])),
+  plant_rate: r3(P.length / res.length), plant_t: PPM.quants(P.map((r) => r.plant.t)),
+  ...PPM.postplantSummary(res),
   team_save_share: (() => { const d = withCT.filter((r) => r.diag); return d.length ? r3(d.filter((r) => r.diag.save).length / d.length) : null; })(),
-  rounds_list: res.map((r) => ({ seed: r.seed, winner: r.winner, reason: r.reason, plant: r.plant, start: r.start, diag: r.diag,
+  rounds_list: res.map((r) => ({ seed: r.seed, winner: r.winner, reason: r.reason, plant: r.plant, start: r.start, diag: r.diag, post: r.post,
     att: r.att.map((a) => ({ kind: a.kind, left: r3(a.left), kit: a.kit, dur: r3(a.dur) })) })),
 };
 const F = pro.full_buy;
