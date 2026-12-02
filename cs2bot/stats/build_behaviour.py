@@ -55,7 +55,7 @@ from cs2bot.brain import knowledge as K
 from cs2bot.brain import constants as BC
 from cs2bot.brain.rounddata import _flash_remaining
 
-VERSION = 8
+VERSION = 9
 TPS = 64
 EYE, EYE_DUCK = 64.0, 46.0
 G_NADE = 320.0                 # u/s^2: grenade gravity 0.4 x sv_gravity 800
@@ -324,6 +324,15 @@ def flash_records(c: Ctx, flights, seen):
         if g["kind"] != "flash":
             continue
         td, tr = g["t_det"], g["t_rel"]
+        # players blinded by this pop (flash_duration set at the pop, any distance), by relation to the thrower; the
+        # dataset has player_blind events in 6 of the 40 matches only, so the states are the complete source
+        cnt = {"enemy": 0, "team": 0, "self": 0}
+        for p in range(10):
+            if c.alive[td, p] and M.team[td, p] >= 0:
+                b2 = c.fd[min(M.T - 1, td + 2), p]
+                if b2 != c.fd[td - 1, p] and b2 >= 0.1:
+                    cnt["self" if p == g["thrower"] else ("team" if SIDES[M.team[td, p]] == g["side"] else "enemy")] += 1
+        recs.append({"fid": f"{M.match_id}:{td}", "count": True, "tside": g["side"], **cnt})
         det = g["det"]
         sm = c.smokes_at(td)
         for p in range(10):
@@ -332,11 +341,11 @@ def flash_records(c: Ctx, flights, seen):
             rel = "self" if p == g["thrower"] else ("team" if SIDES[M.team[td, p]] == g["side"] else "enemy")
             eye = np.array([c.x[td, p], c.y[td, p], c.eyez[td, p]], dtype=np.float64)
             d = float(np.linalg.norm(det - eye))
+            blind = float(c.fd[min(M.T - 1, td + 2), p]) if c.fd[min(M.T - 1, td + 2), p] != c.fd[td - 1, p] else 0.0
             if d > 2000:
                 ts, vis = projectile_seen(c, g, p)
-                if vis.any():
-                    recs.append({"fid": f"{M.match_id}:{td}", "pid": p, "rel": rel, "side": SIDES[M.team[td, p]], "far": True,
-                                 "vis_s": (td - int(ts[np.argmax(vis)])) / TPS})
+                recs.append({"fid": f"{M.match_id}:{td}", "pid": p, "rel": rel, "side": SIDES[M.team[td, p]], "far": True, "tside": g["side"],
+                             "vis_s": (td - int(ts[np.argmax(vis)])) / TPS if vis.any() else None, "blind": round(blind, 3)})
                 continue
             los = bool(K.los_many(eye[None], det[None], threads=1)[0])
             if los and len(sm):
@@ -376,7 +385,7 @@ def flash_records(c: Ctx, flights, seen):
             band = 1.0 if dot >= 0.6 else 0.7 if dot >= 0.3 else 0.4 if dot >= 0.0 else 0.2
             b_ref = 5.355 * band * max(0.0, 1 - float(np.linalg.norm(dv)) / 3000)
             d_thr = float(np.linalg.norm(g["p0"] - np.array([c.x[tr, p], c.y[tr, p], c.eyez[tr, p]])))
-            rec = {"fid": f"{M.match_id}:{td}", "pid": p, "rel": rel, "side": SIDES[M.team[td, p]], "dist": round(d, 1), "los": los,
+            rec = {"fid": f"{M.match_id}:{td}", "pid": p, "rel": rel, "side": SIDES[M.team[td, p]], "tside": g["side"], "dist": round(d, 1), "los": los,
                    "vis_s": None if first is None else (td - first) / TPS, "vis_frac": float(vis.mean()),
                    "fov_pop": in_fov_pop, "fov_ref": in_fov_ref, "th_ref": float(theta_series(c, p, np.array([t_ref]), det[0], det[1])[0]),
                    "engaged": bool(seen[max(0, tr - TPS):td + 1, p].any()), "blind": round(blind, 3),
@@ -771,7 +780,7 @@ def summarize(data):
         "wall_samples": int(wall[1]),
     }
     # ---- flash reactions
-    fr = [r for d in data for r in d["flash"] if r["rel"] != "self" and not r.get("far")]
+    fr = [r for d in data for r in d["flash"] if not r.get("count") and r["rel"] != "self" and not r.get("far")]
     sel = [r for r in fr if r["los"]]
     F = out["flash"] = {"records": len(fr), "with_los": len(sel)}
     # the simple metric: of the players with LOS to the pop point (within 2000 u), the share who turned >= 60 deg away
@@ -801,6 +810,11 @@ def summarize(data):
     F["engaged_share"] = round(float(np.mean([r["engaged"] for r in crit])), 4) if crit else None
     F["flight_s"] = q([g["flight"] for d in data for g in d["flights"] if g["kind"] == "flash"])
     F["mechanism"] = flash_mechanism(fr)
+    # players blinded (>= 0.1 s) per flash by the thrower's side, from flash_duration in the states (all 40 matches;
+    # utility.json counts player_blind events, which exist in 6 of the 40 matches, so its per-flash rates are ~5x low)
+    cr = [r for d in data for r in d["flash"] if r.get("count")]
+    F["blinded_per_flash"] = {rel: {side: round(float(np.mean([r[rel] for r in cr if r["tside"] == side])), 4) for side in SIDES} for rel in ("enemy", "team")}
+    F["blinded_per_flash"]["flashes"] = {side: sum(1 for r in cr if r["tside"] == side) for side in SIDES}
     # ---- molotov / HE dodges
     nr = [r for d in data for r in d["nades"] if r["rel"] != "self"]
     out["dodge"] = {}
