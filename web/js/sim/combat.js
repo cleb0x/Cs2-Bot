@@ -1,11 +1,11 @@
-// Weapons and damage. Every number comes from weapons.json (game files) or combat.json (measured from pro shots);
-// see docs/SIM.md "Combat" for the derivation of each rule. Whether a shot hits, and where, is not decided here:
-// bullets are traced through ballistics.js against the hitboxes (world.fire).
+// Weapons and damage. Every number comes from weapons.json (game files) or the CS damage rules; see docs/SIM.md
+// "Combat" for the derivation of each rule. Whether a shot hits, and where, is not decided here: bullets are traced
+// through ballistics.js against the hitboxes (world.fire). How long a trigger pull lasts is not drawn here either: the
+// body keeps the trigger down bullet by bullet with the measured continuation (aim.json pulls, body.js _trigger).
 //
 //   const cb = makeCombat(weapons, combat)
 //   cb.weapon(id), cb.category(id)
 //   cb.damage(weaponId, dist, hitgroup, armor, helmet)          -> { health, armor } (CS formula; hitgroups of ballistics.js)
-//   cb.samplePull(rng, cat, dist)                               -> { kind: 'tap'|'burst'|'spray', shots }
 //   cb.reloadTime(id), cb.recoveryTime(id)
 
 export const GUN_CATEGORIES = ['pistol', 'smg', 'rifle', 'sniper', 'shotgun', 'mg'];
@@ -26,29 +26,6 @@ const RELOAD_CAT = { pistol: 2.2, smg: 2.7, rifle: 2.8, sniper: 3.7, shotgun: 4.
 export function makeCombat(weapons, combat) {
   const W = (id) => weapons[String(id)] || null;
   const cat = (id) => { const w = W(id); return w ? w.category : 'other'; };
-  const burst = combat.burst;
-
-  // pull length distribution per category: tap 1, burst 2-4 (uniform), spray 5 + geometric; the spray tail mean
-  // is solved from the measured mean shots per pull: mean = tap + 3 burst + Ls spray.
-  const sprayMean = {};
-  for (const c of GUN_CATEGORIES) {
-    const o = burst[c] && burst[c].overall;
-    if (o && o.tap != null && o.mean_shots_per_run != null && o.spray > 0.001) {
-      sprayMean[c] = Math.max(5.5, (o.mean_shots_per_run - o.tap - 3 * o.burst) / o.spray);
-    } else sprayMean[c] = 7;
-  }
-
-  function pullShares(c, dist) {
-    const b = burst[c];
-    if (!b || !b.bins) return { tap: 0.34, burst: 0.3, spray: 0.36 };
-    let bi = b.bins.length - 2;
-    for (let i = 0; i + 1 < b.bins.length; i++) if (dist < b.bins[i + 1]) { bi = i; break; }
-    let k = bi;
-    if (b.tap[k] == null) { for (let d = 1; d < 5; d++) { if (k - d >= 0 && b.tap[k - d] != null) { k = k - d; break; } } }
-    if (b.tap[k] == null) { const o = b.overall || {}; return { tap: o.tap ?? 0.34, burst: o.burst ?? 0.3, spray: o.spray ?? 0.36 }; }
-    return { tap: b.tap[k], burst: b.burst[k], spray: b.spray[k] };
-  }
-
   // CS damage: base x range_mod^(dist/500) x hitgroup; armor absorbs (armor_ratio / 2) with armor bonus 0.5
   // (CCSPlayer::OnTakeDamage). Head is armored only with a helmet, legs never.
   function damage(weaponId, dist, hitgroup, armor, helmet) {
@@ -68,17 +45,6 @@ export function makeCombat(weapons, combat) {
     return { health: Math.floor(dmg), armor: Math.floor(armorDmg) };
   }
 
-  function samplePull(rng, c, dist) {
-    const s = pullShares(c, dist);
-    const u = rng() * (s.tap + s.burst + s.spray);
-    if (u < s.tap) return { kind: 'tap', shots: 1 };
-    if (u < s.tap + s.burst) return { kind: 'burst', shots: 2 + Math.floor(rng() * 3) };
-    const m = sprayMean[c] - 5, q = m / (m + 1);
-    let n = 5;
-    while (rng() < q && n < 60) n++;
-    return { kind: 'spray', shots: n };
-  }
-
   function reloadTime(id) {
     const w = W(id);
     if (!w) return 2.5;
@@ -90,16 +56,9 @@ export function makeCombat(weapons, combat) {
     return w && w.recovery_time_stand ? w.recovery_time_stand : 0.35;
   }
 
-  // Share of shots fired below 34% of max speed (counter-strafe discipline) by category.
-  function counterStrafeShare(c) {
-    const cs = combat.counter_strafe;
-    const b = cs && cs.by_category && cs.by_category[c];
-    return b ? b.share_under_34pct_max_speed : (cs ? cs.share_under_34pct_max_speed : 0.8);
-  }
-
   return {
     weapon: W, category: cat, damage,
-    samplePull, pullShares, sprayMean, reloadTime, recoveryTime, counterStrafeShare,
+    reloadTime, recoveryTime,
     isGun: (id) => GUN_CATEGORIES.includes(cat(id)),
   };
 }

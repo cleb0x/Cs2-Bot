@@ -11,15 +11,11 @@
 import { aimError, aimPoint, wrap180 } from './geom.js';
 import { quantileFn } from './rng.js';
 import { AimController } from './aim.js';
-import { HEAD_Z, CROUCH_DROP, rayPlayers } from './ballistics.js';
+import { HEAD_Z, CROUCH_DROP, rayPlayers, inaccuracy, weaponMode } from './ballistics.js';
 
-const D2R = Math.PI / 180, R2D = 180 / Math.PI;
+const D2R = Math.PI / 180, R2D = 180 / Math.PI, DT = 1 / 64;
 const wrap = wrap180;
 const AIMED_DEG = 5;              // 'already aimed' / time-to-aim threshold (combat.json time_to_aim_ms)
-// bursts and sprays: after a kill or loss of sight `tail` more bullets (+1 with chance tailP: ~0.2-0.3 s to react to
-// it at 600 rpm), never beyond the planned pull length (calibrated toward the measured rifle pull lengths,
-// combat.json burst)
-export const SPRAY_HOLD = { tail: 2, tailP: 0.5 };
 // crosshair-placement spring (rad/s, critically damped): a 30 deg change of angle is within 5 deg after ~0.22 s
 export const PLACE_OMEGA = 15;
 
@@ -121,11 +117,17 @@ export class Body {
     this.am = world.ctx.aimModel;
     this.aim = new AimController(this.am, this.rng.fork('aim'));
     this.aimPrev = null; this.aimZ = null; this.aimCheck = -1e9;
+    // the trigger's inputs: the view at the start of the tick and the crosshair error to the aim point (units at the
+    // target) on this and the previous tick
+    this.prevView = null; this.errNow = null; this.errPrev = null; this.errTarget = null;
     // engagement
-    this.react = new Map();          // enemy pid -> { appear, notice, fire, aimed }
+    this.react = new Map();          // enemy pid -> { appear, notice, ready, aimed }
     this.target = null; this.lost = null;
-    this.pull = null; this.nextPull = 0;
-    this.strafe = null;
+    // the trigger (docs/SIM.md "Body", trigger): pull = the trigger is down (bullets at the cycle time while it stays
+    // down); shotPlan = a pull decided while moving, waiting for the measured stop-to-shot time; tail = the trigger
+    // still down after the target died or went out of sight, until the measured release delay
+    this.pull = null; this.shotPlan = null; this.tail = null; this.lastShotT = -1e9;
+    this.strafe = null; this.strafeSide = 1; this.strafeEnd = -1e9;
     this.peekState = null;
     this.hurtBy = null;
     this.flashedAt = -1e9;
@@ -144,24 +146,22 @@ export class Body {
     const u = this.rng();
     let r;
     if (yawErr < AIMED_DEG) {
-      // already aimed: the decision time is the measured reaction given aimed (combat.json)
+      // already aimed: the pre-aimed adjustment starts after min(0.55 x the measured reaction given aimed, 0.16 s)
       const rt = this.hm.rtAimed(u);
-      r = { appear: w.t, aimed: true, notice: w.t + Math.min(rt * 0.55, 0.16), fire: w.t + rt, amp: yawErr };
+      r = { appear: w.t, aimed: true, notice: w.t + Math.min(rt * 0.55, 0.16), amp: yawErr };
     } else {
-      // a flick is needed: the crosshair starts moving after the measured onset delay and the first shot follows the
-      // flick's end by the measured delay, drawn together from one pro engagement (aim.json flick.joint_timing),
-      // so the reaction emerges from onset + flick + post-flick delay
+      // a flick is needed: the crosshair starts moving after the measured onset delay (aim.json flick.joint_timing).
       // A crosshair already turning toward the enemy faster than the measured submovement threshold (60 deg/s, the
-      // 'moving toward' case of aim.json) keeps going: no onset delay, the shot follows the flick's end by the
-      // measured delay of all flicks.
+      // 'moving toward' case of aim.json) keeps going: no onset delay.
       const eh = wrap(p.yaw - Math.atan2(y - p.y, x - p.x) * R2D), ev = p.pitch + Math.atan2(z - w.eye(p), Math.hypot(x - p.x, y - p.y)) * R2D;
       const toward = -(this.yv * eh + this.pv * ev) / Math.max(1e-6, Math.hypot(eh, ev));
-      if (toward > this.am.vOn) r = { appear: w.t, aimed: false, notice: w.t, post: null, fire: null, amp: yawErr };
-      else {
-        const tm = this.am.timing(this.rng);
-        r = { appear: w.t, aimed: false, notice: w.t + tm.onset, post: tm.post, fire: null, amp: yawErr };
-      }
+      if (toward > this.am.vOn) r = { appear: w.t, aimed: false, notice: w.t, amp: yawErr };
+      else r = { appear: w.t, aimed: false, notice: w.t + this.am.timing(this.rng).onset, amp: yawErr };
     }
+    // the trigger: ready to shoot the measured readiness time after the appearance (aim.json trigger, per case); from
+    // then on the trigger hazard of the actual crosshair error decides the moment (_trigger)
+    const wr = w.weapon(p);
+    r.ready = w.t + this.am.readiness(r.aimed, this.rng, wr ? wr.category : null);
     this.react.set(e, r);
   }
 
@@ -229,6 +229,7 @@ export class Body {
   }
 
   shotIndexInPull() {
+    this.lastShotT = this.w.t;
     if (!this.pull) return 1;
     this.pull.fired++;
     return this.pull.fired;
@@ -237,7 +238,8 @@ export class Body {
   // ---------------------------------------------------------------- per tick
   update(dt) {
     const w = this.w, p = this.p, out = this.out;
-    out.fire = null; out.use = null; out.reload = false; out.wx = 0; out.wy = 0; out.duck = false;
+    out.fire = null; out.fireView = null; out.use = null; out.reload = false; out.wx = 0; out.wy = 0; out.duck = false;
+    this.prevView = { yaw: p.yaw, pitch: p.pitch };
     out.mode = this.cmd.mode || 'run';
     out.scope = !!this.cmd.scope;
     this._engagement();
@@ -262,12 +264,12 @@ export class Body {
       const tg = w.byPid.get(this.target);
       if (tg && tg.alive) this.lost = { pid: this.target, x: tg.x, y: tg.y, z: tg.z, t: w.t };
       else this.lost = null;
-      this._sprayTail();
-      this.target = null; this.pull = null;
+      this._releaseTail('lost');
+      this.target = null; this.pull = null; this.shotPlan = null; this._endStrafe();
     }
     if (this.target != null) {
       const tg = w.byPid.get(this.target);
-      if (!tg || !tg.alive) { this._sprayTail(); this.target = null; this.pull = null; this.lost = null; }
+      if (!tg || !tg.alive) { this._releaseTail('kill'); this.target = null; this.pull = null; this.shotPlan = null; this.lost = null; this._endStrafe(); }
     }
     if (this.target == null && vis.size) {
       let best = null, bs = Infinity;
@@ -282,23 +284,15 @@ export class Body {
         if (s < bs) { bs = s; best = e; }
       }
       if (best != null) {
-        this.target = best; this.lost = null; this.firstPullDone = false;
-        const r = this.react.get(best);
+        this.target = best; this.lost = null; this._endStrafe();
         const tg = w.byPid.get(best);
         // the aim controller plans the primary flick from the crosshair's offset to the aim point (aim.js), on the
         // exposed part of the target
         this.aimZ = this._aimHeight(tg); this.aimCheck = w.tick;
         const [ty, tp] = this._aimAngles(tg);
         const oh = wrap(p.yaw - ty) * Math.cos(tp * D2R), ov = p.pitch - tp;
-        const end = this.aim.engage(w.t, oh, ov, Math.hypot(tg.x - p.x, tg.y - p.y));
+        this.aim.engage(w.t, oh, ov, Math.hypot(tg.x - p.x, tg.y - p.y));
         this.aimPrev = ty;
-        // first shot: the measured delay after the flick's end (aim.json first_shot_after_flick_end_s); when
-        // aimed at the appearance, not before the measured reaction (combat.json, set in onAppear)
-        if (end > w.t + 1e-9 || r.fire == null || w.t > r.fire) {
-          const f = Math.max(end, w.t) + (r.post != null && !r.used ? r.post : this.am.postFlickShot(this.rng()));
-          r.used = true;
-          r.fire = r.fire == null || w.t > r.fire ? f : Math.max(r.fire, f);
-        }
       }
     }
   }
@@ -401,6 +395,11 @@ export class Body {
     p.yaw = wrap(ty + o.h / c - this.am.compH * bp.yaw);
     p.pitch = Math.max(-89, Math.min(89, tp + o.v - this.am.compV * bp.pitch));
     this.yv = 0; this.pv = 0;
+    // the crosshair error to the aim point in units at the target (the trigger hazard's input, as measured)
+    const upd = Math.max(Math.hypot(tg.x - p.x, tg.y - p.y), 50) * D2R;
+    this.errPrev = this.errTarget === this.target ? this.errNow : null;
+    this.errNow = { h: wrap(p.yaw - ty) * Math.cos(tp * D2R) * upd, v: (p.pitch - tp) * upd };
+    this.errTarget = this.target;
   }
 
   _aim(dt) {
@@ -543,9 +542,10 @@ export class Body {
       if (w.t > this.dodge.until || L > this.dodge.reach || this.target != null) this.dodge = null;
       else { wish = [dx / L, dy / L]; this.out.mode = 'run'; }
     }
-    // the trigger layer may override with a counter-strafe (stop to shoot)
-    if (this.pull && this.pull.cs !== Infinity && this.target != null) {
-      wish = this._counterStrafe(this.pull.cs);
+    // the trigger layer may override: a counter-strafe while a decided shot waits for the stop (shotPlan) and while the
+    // trigger is down (unless the pull started without a stop), strafes between pulls
+    if (this.target != null && (this.shotPlan || (this.pull && !this.pull.moving))) {
+      wish = this._counterStrafe(0);
     } else if (this.target != null && !this.pull && this._wantsStrafe()) {
       wish = this._strafe();
     } else if (!wish) {
@@ -616,25 +616,31 @@ export class Body {
     return b.state === 'planted' && (p.x - b.x) ** 2 + (p.y - b.y) ** 2 < 50 * 50;
   }
 
-  // ADAD between pulls at range when holding: short strafes across the line of fire
+  // Strafes between pulls: a strafe starts at the measured rate per second of between-pull time after the first pull
+  // at this target (aim.json pulls.strafes_between_pulls, all pro engagements) and lasts the measured key-hold time;
+  // across the line of fire, the other way when the previous strafe ended less than 0.5 s ago (A-D-A-D); not while
+  // planting, defusing or on an urgent move
   _wantsStrafe() {
-    const w = this.w;
-    if (this.cmd.intent !== 'hold' && this.cmd.intent !== 'peek') return false;
+    const w = this.w, p = this.p;
+    if (this.cmd.action || this.cmd.urgent || p.planting || p.defusing) return false;
     if (this.strafe && w.t < this.strafe.until) return true;
-    if (w.t < this.nextPull - 0.05) {
-      const tg = w.byPid.get(this.target);
-      const d = Math.hypot(tg.x - this.p.x, tg.y - this.p.y);
-      if (d > 600 && !this.strafe && this.rng() < 0.02) {
-        const ang = Math.atan2(tg.y - this.p.y, tg.x - this.p.x) + (this.rng() < 0.5 ? 1 : -1) * Math.PI / 2;
-        this.strafe = { dx: Math.cos(ang), dy: Math.sin(ang), until: w.t + 0.12 + this.rng() * 0.12 };
-        return true;
-      }
-    }
-    if (this.strafe && w.t >= this.strafe.until) this.strafe = null;
-    return false;
+    this._endStrafe();
+    const r = this.react.get(this.target), wpn = w.weapon(p);
+    if (!r || !r.pulls || !wpn || this.shotPlan || this.tail) return false;
+    const rate = this.am.strafeRate ? this.am.strafeRate(wpn.category) : 0;
+    if (this.rng() >= 1 - Math.exp(-rate * DT)) return false;
+    const tg = w.byPid.get(this.target);
+    this.strafeSide = w.t - this.strafeEnd < 0.5 ? -this.strafeSide : (this.rng() < 0.5 ? 1 : -1);
+    const ang = Math.atan2(tg.y - p.y, tg.x - p.x) + this.strafeSide * Math.PI / 2;
+    this.strafe = { dx: Math.cos(ang), dy: Math.sin(ang), until: w.t + this.am.strafeDuration(wpn.category, this.rng()) };
+    return true;
   }
 
   _strafe() { return this.strafe ? [this.strafe.dx, this.strafe.dy] : null; }
+
+  // a strafe ends when its key-hold time is over (at that time) or when a pull, a decided shot or a target change
+  // takes over (now); the end time sets the A-D-A-D alternation of the next strafe
+  _endStrafe() { if (this.strafe) { this.strafeEnd = Math.min(this.w.t, this.strafe.until); this.strafe = null; } }
 
   // peek primitive: out to the spot (wide: run past the edge; jiggle: touch it and come back), hold, back
   _peek() {
@@ -670,55 +676,108 @@ export class Body {
   _trigger() {
     const w = this.w, p = this.p, out = this.out;
     if (p.throwing) return;
+    const gunOk = () => w.cb.isGun(p.weapon_id) && !p.reloading && (p.ammo[p.weapon_id]?.clip ?? 0) > 0;
     if (this.target == null && this.tail && !this.cmd.holdFire && !p.planting && !p.defusing) {
-      // the last bullets of a spray after the target died or went out of sight (reaction to the kill / loss)
-      if (w.t > this.tail.until || this.tail.n <= 0) this.tail = null;
-      else if (w.t + 1e-9 >= p.next_fire && w.cb.isGun(p.weapon_id) && !p.reloading && (p.ammo[p.weapon_id]?.clip ?? 0) > 0) { out.fire = -1; this.tail.n--; }
+      // the trigger stays down after the target died or went out of sight until the measured release delay
+      if (w.t >= this.tail.until || !gunOk()) this.tail = null;
+      else if (w.t + 1e-9 >= p.next_fire) { out.fire = -1; out.fireView = this._subtickView(this.rng()); }
       return;
     }
-    if (this.target == null || this.cmd.holdFire || p.planting || p.defusing) { if (this.target == null) this.pull = null; return; }
+    if (this.target == null || this.cmd.holdFire || p.planting || p.defusing) { if (this.target == null) { this.pull = null; this.shotPlan = null; } return; }
     const r = this.react.get(this.target);
-    if (!r || w.t < r.notice || r.fire == null) return;
+    if (!r || w.t < r.notice) return;
     const tg = w.byPid.get(this.target);
     const ex = p.x, ey = p.y, ez = w.eye(p);
-    const dist = Math.hypot(tg.x - ex, tg.y - ey, tg.z + 48 - ez);
+    const dist = Math.hypot(tg.x - ex, tg.y - ey, tg.z + 48 - ez), hd = Math.hypot(tg.x - ex, tg.y - ey);
     const wpn = w.weapon(p);
     if (!wpn || !w.cb.isGun(p.weapon_id)) return;
     const cat = wpn.category;
-    const a = p.ammo[p.weapon_id];
-    if (!a || a.clip <= 0 || p.reloading) return;
-    // the pull (and with it the counter-strafe) is planned as soon as the enemy is noticed, so stopping and the last
-    // aim correction overlap the reaction time instead of adding to it (the measured reaction includes both)
-    if (!this.pull && w.t >= this.nextPull && w.t >= Math.min(r.notice + 0.02, r.fire - 0.12)) {
-      const pl = w.cb.samplePull(this.rng, cat, dist);
-      // counter-strafe discipline (combat.json counter_strafe): the measured share of shots fired below 34% of
-      // max speed is reached by letting only shooters who are moving at the start of a pull skip the stop, with
-      // P(skip | moving) = (1 - share) / P(moving at pull start); P(moving) is estimated online per category
-      const csShare = w.cb.counterStrafeShare(cat);
-      const moving = w.speed(p) > 0.34 * w.maxSpeed(p);
-      const est = w.pullMoving[cat] ?? 0.35;
-      w.pullMoving[cat] = est * 0.98 + (moving ? 0.02 : 0);
-      const pSkip = moving ? Math.min(1, (1 - csShare) / Math.max(est, 0.05)) : 0;
-      const cs = this.rng() < pSkip ? Infinity : 0.34 * w.maxSpeed(p) * Math.pow(this.rng(), 0.8);
-      this.pull = { kind: pl.kind, shots: Math.min(pl.shots, a.clip), fired: 0, cs, t0: w.t };
-      if (cat === 'sniper') this.pull.shots = 1;
-    }
+    if (!gunOk()) { this.pull = null; this.shotPlan = null; return; }
     if (this.pull) {
-      const sp = w.speed(p);
-      // the first shot of an engagement goes at r.fire (the measured delay after the flick); a later pull waits
-      // until no submovement is in progress (the crosshair has settled); a burst or spray in progress keeps going.
-      // Bullets go where the crosshair, spread and recoil put them (ballistics.js); a teammate in the line of fire
-      // holds the shot (CS2 shows a friendly-fire warning on the crosshair).
-      const settled = this.pull.fired > 0 || !this.firstPullDone || !this.aim.busy(w.t);
-      const ready = w.t >= r.fire && settled && (this.pull.cs === Infinity || sp <= Math.max(this.pull.cs, 2));
-      if (ready && w.t + 1e-9 >= p.next_fire && !this._mateInLine(dist)) { out.fire = this.target; this.firstPullDone = true; }
-      if (this.pull.fired >= this.pull.shots) {
-        const rec = w.cb.recoveryTime(p.weapon_id);
-        const pause = this.pull.kind === 'spray' ? rec * (0.5 + 0.5 * this.rng()) : rec * (0.7 + 0.6 * this.rng());
-        this.nextPull = w.t + (cat === 'sniper' ? 0 : pause);
-        this.pull = null;
-      } else if (w.t - this.pull.t0 > 2.0 && this.pull.fired === 0) this.pull = null;   // never got a clean shot
+      // the trigger is down: a bullet every cycle while it stays down (decided at each bullet, _bullet)
+      if (w.t + 1e-9 >= p.next_fire) {
+        if (!this.pull.cont) { this.pull = null; return; }
+        if (!this._mateInLine(dist)) this._bullet(cat, hd, this._subtickView(this.rng()));
+      }
+      return;
     }
+    if (this.shotPlan) {
+      // decided while moving: the stop input went in, the shot follows after the measured stop-to-shot time
+      if (w.t >= this.shotPlan.at && w.t + 1e-9 >= p.next_fire && !this._mateInLine(dist)) {
+        this.shotPlan = null; this._endStrafe();
+        this.pull = { fired: 0, t0: w.t, cont: true, moving: false };
+        r.pulls = (r.pulls || 0) + 1;
+        this._bullet(cat, hd, this._subtickView(this.rng()));
+      }
+      return;
+    }
+    // the trigger is up: the measured hazard of pulling it on this tick (aim.json trigger for the first pull at this
+    // target once the readiness time has passed, aim.json repull for the next ones, by the time since the last shot)
+    if (w.t + 1e-9 < p.next_fire || !this.errNow) return;
+    let hz;
+    if (!r.pulls) {
+      if (w.t < r.ready) return;
+      hz = this._pullHazard(cat, hd, null);
+    } else {
+      const tau = w.t - this.lastShotT;
+      if (tau * 64 <= 1.5 * wpn.cycle_time * 64 + 1) return;
+      hz = this._pullHazard(cat, hd, tau);
+    }
+    if (this.rng() >= hz.p || this._mateInLine(dist)) return;
+    // decided: a moving player (above 34% of his max speed) stops first, with the measured stop-to-shot time, or
+    // shoots without stopping (the measured share that still pushes the keys at the shot)
+    if (w.speed(p) > 0.34 * w.maxSpeed(p) && this.am.stopPlan) {
+      const sp = this.am.stopPlan(cat, this.rng);
+      this._endStrafe();
+      if (sp.stop && sp.delay > 0.5 * DT) { this.shotPlan = { at: w.t + sp.delay }; return; }
+      this.pull = { fired: 0, t0: w.t, cont: true, moving: !sp.stop };
+    } else { this._endStrafe(); this.pull = { fired: 0, t0: w.t, cont: true, moving: false }; }
+    r.pulls = (r.pulls || 0) + 1;
+    this._bullet(cat, hd, this._subtickView(this.am.pullMoment(hz.s, this.rng)));
+  }
+
+  // fire one bullet of the pull from the view fv (the shot's moment within the tick) and decide, as measured, whether
+  // the trigger stays down for the next one: where this bullet goes without the spread (view + the bullet punch) and
+  // its inaccuracy, both in units at the target (aim.json pulls.continuation); snipers fire one shot per pull
+  _bullet(cat, hd, fv) {
+    const w = this.w, p = this.p, out = this.out;
+    out.fire = this.target; out.fireView = fv;
+    const pl = this.pull;
+    if (!pl) return;
+    if (cat === 'sniper' || !this.am.continueProb) { pl.cont = false; return; }
+    const g = w.gun(p), wpn = w.weapon(p), bp = g.bulletPunch();
+    const mode = weaponMode(wpn, p.weapon_id, p.scoped);
+    const motion = { speed: w.speed(p), walking: p.walking, grounded: true, ducking: p.ducking, scoped: p.scoped };
+    const inacc = inaccuracy(wpn, mode, g.penalty(wpn, p.weapon_id, mode, p.ducking), motion);
+    const tg = w.byPid.get(this.target);
+    const [ty, tp] = this._aimAngles(tg);
+    const v0 = fv || p;
+    const upd = Math.max(hd, 50) * D2R;
+    const eb = Math.hypot(wrap(v0.yaw + bp.yaw - ty) * Math.cos(tp * D2R) * upd, (v0.pitch + bp.pitch - tp) * upd);
+    pl.cont = (p.ammo[p.weapon_id]?.clip ?? 0) > 1 && this.rng() < this.am.continueProb(cat, eb, inacc * hd, hd, pl.fired + 1);
+  }
+
+  // The trigger hazard of this tick (aim.json trigger): the crosshair error is the minimum over the tick of the error
+  // moving linearly from the previous tick's to this tick's (units at the target), as measured on the pros' 64 Hz
+  // record; v = the view speed over the tick, d = horizontal distance, tau = time since the last shot (re-pulls; the
+  // own speed is passed but is no term of the fitted hazard: a moving player stops first). Returns the chance to
+  // pull on this tick, 1 - exp(-lambda dt), and the moment of the closest approach within the tick.
+  _pullHazard(cat, d, tau) {
+    const w = this.w, p = this.p, e1 = this.errNow, e0 = this.errPrev || e1;
+    const dh = e1.h - e0.h, dv = e1.v - e0.v, L2 = dh * dh + dv * dv;
+    const s = L2 > 1e-12 ? Math.max(0, Math.min(1, -(e0.h * dh + e0.v * dv) / L2)) : 1;
+    const e = Math.hypot(e0.h + s * dh, e0.v + s * dv);
+    const pv = this.prevView || p;
+    const v = Math.hypot(wrap(p.yaw - pv.yaw) * Math.cos(p.pitch * D2R), p.pitch - pv.pitch) / DT;
+    const lam = tau == null ? this.am.triggerRate(cat, e, v, w.speed(p) / w.maxSpeed(p), d) : this.am.repullRate(cat, e, v, d, tau);
+    return { p: 1 - Math.exp(-lam * DT), s };
+  }
+
+  // the view at the moment s of this tick (0 = the previous tick's view, 1 = this tick's)
+  _subtickView(s) {
+    const p = this.p, pv = this.prevView;
+    if (!pv) return null;
+    return { yaw: wrap(pv.yaw + s * wrap(p.yaw - pv.yaw)), pitch: pv.pitch + s * (p.pitch - pv.pitch) };
   }
 
   // a living teammate on the line of sight from the eye along the view, closer than the target
@@ -731,10 +790,11 @@ export class Body {
     return !!rayPlayers(mates, p.x, p.y, w.eye(p), dx, dy, dz, dist, p.pid);
   }
 
-  // a burst or spray cut by the target's death or loss of sight goes on for 2-3 more bullets (the shooter's reaction)
-  _sprayTail() {
-    const pl = this.pull;
-    if (pl && pl.kind !== 'tap' && pl.fired >= 1 && pl.fired < pl.shots) this.tail = { n: Math.min(pl.shots - pl.fired, SPRAY_HOLD.tail + (this.rng() < SPRAY_HOLD.tailP ? 1 : 0)), until: this.w.t + 0.35 };
+  // the trigger was down when the target died or went out of sight: it stays down until the measured release delay
+  // (aim.json pulls.release_after_kill_s / release_after_loss_of_sight_s), bullets going on at the cycle time
+  _releaseTail(kind) {
+    const pl = this.pull, wpn = this.w.weapon(this.p);
+    if (pl && pl.fired >= 1 && pl.cont && wpn && this.am.releaseDelay) this.tail = { until: this.w.t + this.am.releaseDelay(wpn.category, kind, this.rng()) };
   }
 
   _weaponHousekeeping() {
@@ -795,7 +855,7 @@ export class Body {
     const p = this.p;
     return {
       target: this.target, aim: this.target != null && this.aim.busy(this.w.t) ? 'flick' : this.target != null ? 'track' : 'free',
-      pull: this.pull ? { kind: this.pull.kind, shots: this.pull.shots, fired: this.pull.fired } : null,
+      pull: this.pull ? { fired: this.pull.fired, down: this.pull.cont } : this.shotPlan ? { stopping: true } : null,
       path: this.path ? this.path.slice(Math.max(0, this.pathIdx - 1)).map((q) => [Math.round(q[0]), Math.round(q[1])]) : null,
       arrived: this.arrived, peek: this.peekState ? this.peekState.phase : null,
       speed: Math.round(Math.hypot(p.vx, p.vy)),
