@@ -207,4 +207,7 @@ def round_facts(r, N, F) -> dict:
                 out["CT_rot_dist"][u, j] = fld[a] if a >= 0 else 3000.0
     out["_plan"] = TP
     out["_rots"] = rots
+    # holding an area (the plan layers' hold rule: every position within +-2 s within 150 u; T route holds, CT stations):
+    # what the plan says at that moment on the pro's own round (the gate study's plan proxy; not a model input)
+    out["_hold"] = r["hold"].copy()
     return out

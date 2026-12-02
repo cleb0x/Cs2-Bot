@@ -45,6 +45,11 @@ RECENT = dict(window_s=10.0, mate_death_dist=1000.0, hurt_sum_s=3.0, smoke_dist=
               nade_dist=1500.0, nade_s=3.0, info_recent_s=5.0, e1_max_age_s=10.0, near_hp_dist=1500.0,
               bomb_near_dist=300.0, bomb_near_age_s=2.0)
 STRIDE = 2      # every 2nd decision step (4 Hz)
+# The model's target: the pro's intent label over the next 2 s (labels.py), except that 'hold' means he stays within
+# TARGET_HOLD_U of where he is (the plan layers' hold radius: build_tplans / build_ctplans / movement.json 150 u). A
+# slower relocation that labels.py also calls 'hold' (net 150-320 u in 2 s, a walk) is a move on with the plan:
+# 'rotate' (the rule brain's body stands still on 'hold' and follows the plan's goal on 'rotate').
+TARGET_HOLD_U = 150.0
 SITES = {k: tuple(C.map_meta()["places"]["Bombsite" + k][:2]) for k in ("A", "B")}   # map.json place centres
 
 NAMES = (["side_T", "hp", "armor", "helmet"] + [f"w_{g}" for g in WGROUPS]
@@ -358,7 +363,7 @@ def round_samples(rd, kn: dict, lb: dict, extras: dict, stride: int = STRIDE, ra
         tj = pidx.get(int(f_.player_id)) if not pd.isna(f_.player_id) else None
         if tj is not None:
             nades.append((float(f_.event_x), float(f_.event_y), int(f_.tick) - rd.start_tick, rd.team[tj]))
-    out = {k: [] for k in ("X", "contact", "intent", "tick", "pid", "side_T")}
+    out = {k: [] for k in ("X", "contact", "intent", "tick", "pid", "side_T", "net", "hold_area")}
     for side in ("T", "CT"):
         mem = K.round_memory(rd, kn, side)
         vpos, vt, vsrc, vhp = K.memory_view_arrays(mem)
@@ -454,6 +459,13 @@ def round_samples(rd, kn: dict, lb: dict, extras: dict, stride: int = STRIDE, ra
             out["tick"].append((rd.start_tick + di[sel]).astype(np.int32))
             out["pid"].append(np.full(int(sel.sum()), int(rd.pids[j]), dtype=np.int16))
             out["side_T"].append(np.full(int(sel.sum()), side == "T"))
+            # the label window's net displacement (labels.py diag; the decision target's hold radius) and whether he
+            # holds an area by the plan layers' rule (planfacts `_hold`; the gate study's plan proxy, not an input)
+            out["net"].append(lb["diag"]["net"][keep, j][sel].astype(np.float32))
+            if plan is not None:
+                out["hold_area"].append(plan["_hold"][np.minimum(di // (C.TICK_RATE // 4), plan["_hold"].shape[0] - 1), plan["_j"][int(rd.pids[j])]][sel])
+            else:
+                out["hold_area"].append(np.zeros(int(sel.sum()), bool))
     if not out["X"]:
         return {}
     res = {k: np.concatenate(v) for k, v in out.items()}
@@ -543,6 +555,9 @@ def load_split(split: str, contact_only: bool = True) -> dict:
         # so a gate chosen by `decisions gate` needs no rebuild
         from .decisions_study import gate_mask, gate_vars
         z["contact"] = gate_mask(gate_vars(z["X"]), CONTACT)
+        if "net" in z and TARGET_HOLD_U is not None:
+            I_ = {k: i for i, k in enumerate(C.INTENTS)}
+            z["intent"] = np.where((z["intent"] == I_["hold"]) & (z["net"] >= TARGET_HOLD_U), I_["rotate"], z["intent"]).astype(z["intent"].dtype)
         sel = z["contact"] if contact_only else np.ones(len(z["tick"]), bool)
         d = {k: v[sel] for k, v in z.items()}
         d["match"] = np.array([mid] * int(sel.sum()))
@@ -958,10 +973,12 @@ def cmd_gate(args):
     splits = {k: load_split(k, False) for k in ("train", "val", "test")}
     ytr = splits["train"]["intent"].astype(np.int64)
     prior = np.bincount(ytr, minlength=NI) / len(ytr)
-    run_all = OUT_DIR / args.all_run
+    run_all, run_gate = OUT_DIR / args.all_run, OUT_DIR / args.gate_run
     P_all = {k: np.load(run_all / f"probs_all_{k}.npy").astype(np.float64) for k in ("val", "test")}
-    P_gate = {k: np.load(RUN / f"probs_all_{k}.npy").astype(np.float64) for k in ("val", "test")} if (RUN / "probs_all_val.npy").exists() else None
-    out = DSt.gate_study(splits, P_all, prior, dict(CONTACT), P_gate)
+    P_gate = ({k: np.load(run_gate / f"probs_all_{k}.npy").astype(np.float64) for k in ("val", "test")}
+              if (run_gate / "probs_all_val.npy").exists() and run_gate != run_all else None)
+    out = DSt.gate_study(splits, P_all, prior, dict(CONTACT), P_gate, proxy="route")
+    out["previous_label_proxy"] = {k: v for k, v in DSt.gate_study(splits, P_all, prior, dict(CONTACT), P_gate, proxy="previous").items() if k != "grid"}
     # the training population: the gated MLP against the all-decisions MLP on the decisions in contact (current gate)
     pop = {}
     for k in ("val", "test"):
@@ -969,7 +986,7 @@ def cmd_gate(args):
         y = splits[k]["intent"].astype(np.int64)[c]
         pop[k] = {"all_decisions": metrics(P_all[k][c], y)["log_loss"], "gate_decisions": metrics(P_gate[k][c], y)["log_loss"] if P_gate else None}
     out["population_in_contact"] = pop
-    out["all_run"] = args.all_run
+    out["all_run"], out["gate_run"] = args.all_run, args.gate_run
     (RUN / "gate.json").write_text(json.dumps(out, indent=1))
     print(json.dumps({k: v for k, v in out.items() if k != "grid"}, indent=1))
 
@@ -1035,6 +1052,8 @@ def cmd_export(args):
     doc = dict(format="cs2bot-decisions", version=2, feature_version=FEATURE_VERSION, intents=list(C.INTENTS),
                feature_names=list(NAMES), fourier_freqs=list(FOURIER_F), bounds=C.bounds(),
                sites={k: list(v) for k, v in SITES.items()}, contact=CONTACT, recent=RECENT, plan_caps=PLAN_CAPS,
+               target=dict(label="labels.py intent over the next 2 s", hold_u=TARGET_HOLD_U,
+                           note="hold = stays within hold_u; a slower relocation labelled hold is rotate (moves on with the plan)"),
                call_delay_s=C.CALL_DELAY_S, norm=dict(mean=[float(x) for x in ck["mean"]], std=[float(x) for x in ck["std"]]),
                inputs=ck.get("inputs"), dropped_inputs=res.get("dropped_inputs", []),
                layers=layers, params=res["params"]["mlp"], trained_on=res["n"], train_population=res.get("pop", "contact"),
@@ -1222,6 +1241,7 @@ def main(argv=None) -> int:
     t.add_argument("--baseline", default=None, help="an earlier decisions.json scored on the same decisions (e.g. main's)")
     gp = sub.add_parser("gate")
     gp.add_argument("--all-run", default="run_all", help="run dir of the MLP trained on every decision (train --pop all)")
+    gp.add_argument("--gate-run", default="run", help="run dir of the MLP trained on the current gate's decisions (train --pop contact)")
     sub.add_parser("commit")
     sub.add_parser("dump")
     sub.add_parser("eval")
