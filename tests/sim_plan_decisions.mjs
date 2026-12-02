@@ -60,6 +60,7 @@ await test('plan facts follow the plan layers (T: release, first entry, target s
     const starts = new Map();
     while (!w.over && w.t < 200) {
       sim.step(8);
+      if (w.over) break;
       for (const r of bC.ct.stats.rotations) starts.set(r.pid, r);       // the latest rotation of each CT
       const P = bT.plan;
       for (const p of w.players) {
@@ -80,10 +81,11 @@ await test('plan facts follow the plan layers (T: release, first entry, target s
         } else {
           nCT++;
           const r = starts.get(p.pid);
-          const active = !!r && w.t - r.t <= ROT.win_s && F[r.site][p.ai] >= ROT.r_at && m.rot && m.rot.at === r.t;
+          // stats.rotations rounds its times to 0.01 s
+          const active = !!r && w.t - r.t <= ROT.win_s - 0.01 && F[r.site][p.ai] >= ROT.r_at && m.rot && Math.abs(m.rot.at - r.t) < 0.006;
           if (f && f.CT_rot) {
             nRot++;
-            if (!r || Math.abs(f.CT_rot_since - (w.t - r.t)) > 1e-6 || f.CT_rot_since > ROT.win_s + 1e-9) bad.push(`CT ${p.pid} rot_since ${f.CT_rot_since}`);
+            if (!r || Math.abs(f.CT_rot_since - (w.t - r.t)) > 0.006 || f.CT_rot_since > ROT.win_s + 1e-9) bad.push(`CT ${p.pid} rot_since ${f.CT_rot_since}`);
             if (Math.abs(f.CT_rot_dist - F[r.site][p.ai]) > 1e-9 || f.CT_rot_dist < ROT.r_at) bad.push(`CT ${p.pid} rot_dist ${f.CT_rot_dist}`);
           } else if (active) bad.push(`CT ${p.pid} rotating since ${r.t} without rotation facts`);
         }
@@ -98,8 +100,8 @@ await test('plan facts follow the plan layers (T: release, first entry, target s
     }
   }
   console.log(`     ${nT} T decisions (${nLeft} after the release, ${nEnt} after the first entry), ${nCT} CT decisions (${nRot} rotating)`);
-  assert.deepEqual(bad.slice(0, 3), []);
-  assert.deepEqual(leak.slice(0, 3), []);
+  assert.ok(!bad.length, `${bad.length} mismatches, e.g. ${bad.slice(0, 3).join(' | ')}`);
+  assert.ok(!leak.length, `${leak.length} facts changed with the enemies' positions, e.g. ${leak.slice(0, 2).join(' | ')}`);
   assert.ok(nLeft > 20 && nEnt > 20 && nRot > 5, 'every phase occurs');
 });
 
