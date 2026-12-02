@@ -467,8 +467,11 @@ export class PvbRound {
     if (g.kind === 'smoke') { w.pendingSmokes.push({ x: g.x, y: g.y, z: g.z, t_pop: g.tDet, by: p.pid, team: p.team }); return; }
     const id = g.kind === 'molotov' ? (p.team === 'CT' ? NADE_ID.incendiary : NADE_ID.molotov) : NADE_ID[g.kind];
     if (!w.nades || !Array.isArray(w.nades.pending)) return;
-    w.nades.pending.push({ kind: g.kind, id, x: g.x, y: g.y, z: g.z, t_det: Math.max(g.tDet, w.t), by: p.pid, team: p.team, why: 'recorded',
-      rx: p.x, ry: p.y, rz: p.z });
+    // same flight fields as a bot throw (grenades.js _release): a ballistic arc from the pro's eye at the recorded
+    // release to the recorded detonation point, so players can perceive it in the air like any other grenade
+    const tDet = Math.max(g.tDet, w.t), ez = p.z + (p.ducking ? EYE_DUCK : EYE);
+    w.nades.pending.push({ kind: g.kind, id, x: g.x, y: g.y, z: g.z, t_det: tDet, by: p.pid, team: p.team, why: 'recorded',
+      rx: p.x, ry: p.y, rz: p.z, t_rel: w.t, T: Math.max(1 / 64, tDet - w.t), p0: [p.x, p.y, ez], pos: [p.x, p.y, ez], seen: new Map() });
     if (w.nades.log) w.nades.log.thrown.push({ kind: g.kind, team: p.team, t: w.t, by: p.pid, why: 'recorded' });
   }
 
