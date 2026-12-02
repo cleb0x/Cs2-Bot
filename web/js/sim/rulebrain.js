@@ -595,7 +595,7 @@ export class RuleBrain {
     const fresh = dec.mode === 'plan' || m.mode !== dec.mode || w.t >= m.commitUntil || !(probs[pick] > 0) || plan.force || dec.event;
     if (fresh) {
       pick = plan.force ? plan.intent : dec.mode === 'plan' ? plan.intent : this.sampleIntent ? sampleIntent(probs, this.rng) : argmaxKey(probs);
-      if (pick !== m.intent) { m.since = w.t; m.cover = null; }
+      if (pick !== m.intent) { m.since = w.t; m.cover = null; m.holdHere = null; }
       m.commitUntil = w.t + COMMIT_S;
     }
     m.mode = dec.mode; m.contact = dec.contact; m.model = dec.model;
@@ -840,7 +840,12 @@ export class RuleBrain {
         cmd.look = this._look(p, m, info, plan);
         break;
       case 'hold': {
-        cmd.goal = th && th.visible ? null : plan.intent === 'hold' ? plan.goal : null;
+        // the plan's hold spot, else (the measured choice holds where the plan moves on) the spot where he chose to
+        // hold: the gait's measured hold shuffle and ducking work around a hold spot (gait.js drive); in sight of an
+        // enemy the engagement drives the body
+        if (th && th.visible) cmd.goal = null;
+        else if (plan.intent === 'hold' && plan.goal) cmd.goal = plan.goal;
+        else cmd.goal = m.holdHere || (m.holdHere = { x: p.x, y: p.y, z: p.z });
         cmd.mode = 'walk';
         cmd.look = this._look(p, m, info, plan);
         break;
