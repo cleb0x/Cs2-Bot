@@ -315,7 +315,7 @@ Notes for the simulator:
 - `node tests/brain_parity.mjs`. The fixture `tests/fixtures/brain_parity.json` (about 1.7 MB) is made by `python -m cs2bot.brain.fixtures` from val match 2762714ec0 and must be regenerated after every export (it stores the model's sha256). It checks:
   - all 32 JS constants are equal to the Python ones;
   - features of 50 recorded decisions (stratified: planted bomb, enemies seen, own players dead, enemies heard): max difference 5e-8 (tolerance 1e-5);
-  - the model forward on those decisions: max logit difference about 7e-6 (tolerance 1e-4);
+  - the model forward on those decisions: max logit difference about 8e-6 (tolerance 1e-4);
   - a 128-step TeamMemory replay for both teams: 32 snapshots identical, footsteps identical;
   - 228 seen() cases (68 visible, 120 not, 40 blocked only by a smoke): 228 / 228 equal to Python with awpy.
 - `node tests/brain_api.mjs`: the per-tick loop above on a recorded world, with timings.
@@ -355,11 +355,11 @@ The browser loads `web/data/brain/model.json` (`loadBrain('data/brain/model.json
 | Step | Measured here | Full run (all 40 matches) |
 |---|---|---|
 | Feature build (`dataset.py`) | 3.7 s per match on average, 6.0 s for the largest (2 awpy LOS threads); peak 1.1 GB RAM; 1.84 KB per sample on disk | about 1.04 M samples (train 834,756 / val 114,012 / test 87,946, counted from `rounds()`), about 1.9 GB of `.npz`, about 2.5 min |
-| Training on CPU | 4 threads: 86 ms per batch of 256 (2,970 samples/s), 382 ms per batch of 1024 (2,680 samples/s). 2 threads: 133 / 576 ms | about 5.2 min per epoch on 4 cores; 40 epochs about 3.5 h. Early stopping (patience 10 evaluations of 1,000 steps) usually ends earlier. Extrapolated from the measured rate. |
-| Training on a CUDA GPU | no GPU here; the CUDA and AMP code paths are **not tested** | estimate only: 815 steps of batch 1024 per epoch. With a 1 M-parameter model a step should take a few ms to about 20 ms (Python and host-to-device copies dominate), so about 10-30 s per epoch and well under 30 min for 40 epochs. |
+| Training on CPU | 4 threads: 86 ms per batch of 256 (2,970 samples/s), 382 ms per batch of 1024 (2,680 samples/s). 2 threads: 133 / 576 ms | about 5.2 min per epoch on 4 cores; 40 epochs about 3.5 h. Early stopping (patience 10 evaluations of 1,000 steps) may end it earlier. Extrapolated from the measured rate. |
+| Training on a CUDA GPU | no GPU here; the CUDA, AMP and MPS code paths are **not tested** | estimate only: 815 steps of batch 1024 per epoch. With a 1 M-parameter model a step should take a few ms to about 20 ms (Python and host-to-device copies dominate), so about 10-30 s per epoch and well under 30 min for 40 epochs. |
 | RAM for training | smoke run: 147 k samples, about 0.3 GB of arrays | about 1.6 GB of train arrays + 0.2 GB val; about 4 GB peak while loading (estimate) |
 | Evaluation | under a minute per split (2 matches) | a few minutes per split on CPU |
-| Extras (`--include-extra`) | not built here | about 3,500 usable rounds, about 4.8 M samples, about 9 GB on disk, about 15-20 min to build. Training on all of them needs about 8 GB of arrays in RAM (the loader keeps everything in memory), so cap `max_train_samples` on a 16 GB machine. |
+| Extras (`--include-extra`) | one extra match built as a check (001cd2419a: 13,004 samples in 2.1 s); not used for training | about 3,500 usable rounds, about 4.8 M samples, about 9 GB on disk, about 15-20 min to build. Training on all of them needs about 8 GB of arrays in RAM (the loader keeps everything in memory), so cap `max_train_samples` on a 16 GB machine; the cap is applied per match while loading. |
 
 Checkpoints are small (4 MB each, best + last; no optimizer state is saved).
 
@@ -383,10 +383,13 @@ Checkpoints are small (4 MB each, best + last; no optimizer state is saved).
 ## Limitations
 
 - **The shipped model is a smoke test.** Its outputs are weak, and the scenario probes show it.
+- The smoke run is not bit-reproducible: with `max_minutes`, the cosine schedule follows wall-clock time. The 20,000-sample val subset used for its early stopping was also drawn before `samples.load` switched to per-match subsampling. Re-running the commands gives a comparable smoke model, not an identical file.
+- The look head did not beat "keep the current yaw" in the smoke run. If it still fails after full training, predict the yaw change relative to the current view instead of the absolute bin (the decode would add the current yaw).
 - Heard sounds reveal exact positions. Real hearing is directional and fuzzy.
 - Footsteps from jumps and landings, grenade sounds, bomb plant and defuse sounds, and reload sounds are not modelled.
 - seen() misses about 10% of the dataset's visible pairs, mostly partly exposed bodies, because it uses centre-line body points.
 - The CT side is assumed to know the bomb site and position once the bomb is planted.
+- There is no `save` / `hide` intent yet. Late-round saves currently fall under `fall_back`, `rotate` or `hold`.
 - Push and fall back use straight-line distance, not path distance, so moving around a corner towards an enemy can count as moving away.
 - Win labels are per round. With few training rounds the win head memorises outcomes (val win loss rises in the smoke run). A full run with all 30 train matches, dropout and early stopping is needed to judge it.
 - The extras (200 matches, about 5 M samples, about 9 GB of features) do not fit in 16 GB RAM with the in-memory loader. Use `max_train_samples` or a bigger machine; a memory-mapped loader is future work.

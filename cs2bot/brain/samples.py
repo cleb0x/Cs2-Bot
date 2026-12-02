@@ -33,20 +33,24 @@ def load(data_dir, split, matches=None, max_samples=None, seed=0, max_matches=No
     mids = split_matches(data_dir, split, matches)
     if max_matches:
         mids = mids[:max_matches]
+    # with max_samples, subsample every match by the same fraction while loading, so peak RAM stays
+    # near the final size (needed for the 200 extra matches on a 16 GB machine)
+    man = manifest(data_dir)["matches"]
+    total = sum(man[m]["n"] for m in mids)
+    frac = min(1.0, max_samples / total) if (max_samples and total) else 1.0
+    rng = np.random.default_rng(seed)
     parts = []
     for mid in mids:
         z = np.load(Path(data_dir) / "features" / f"{mid}.npz")
-        d = {k: z[k] for k in INPUTS + LABELS}
+        n = len(z["tick"])
+        idx = np.sort(rng.choice(n, int(round(n * frac)), replace=False)) if frac < 1.0 else slice(None)
+        d = {k: z[k][idx] for k in INPUTS + LABELS}
         d["match"] = np.full(len(d["tick"]), mids.index(mid), dtype=np.int16)
         parts.append(d)
     if not parts:
         raise SystemExit(f"no samples for split {split} in {data_dir}")
     out = {k: np.concatenate([p[k] for p in parts]) for k in parts[0]}
     out["match_ids"] = mids
-    n = len(out["tick"])
-    if max_samples and n > max_samples:
-        idx = np.sort(np.random.default_rng(seed).choice(n, max_samples, replace=False))
-        out = {k: (v[idx] if isinstance(v, np.ndarray) else v) for k, v in out.items()}
     return out
 
 
