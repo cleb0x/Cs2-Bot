@@ -1213,7 +1213,7 @@ The in-round economy runs in single scenarios too; since the save reconciliation
 Proxies (no game-file or data source for the exact value):
 
 - The pickup radius (128 u, |dz| < 64) and the 8 Hz check: chosen from the measured distance between the death position and the pickup, and used identically in the measurement and the sim. A dropped gun lies exactly where its owner died (no flight).
-- Where a saving player goes: the existing hide spots of the rule brain (a random spot near T spawn for Ts before the plant, `_saveSpot` anchors ≥ 1,800 u from the bomb as the team knows it otherwise). The decision to save is measured (`retake.json`); the place is not.
+- Where a saving T goes before the plant: a random spot near T spawn (hand-set, rule brain). A saving CT after the plant copies the end spot of the pro saver whose position at the plant was nearest to his (measured, `ctplan.js` `saveSpot`, section "CT plan layer and throw choices, measured"), and a T leaving the blast copies the nearest pro escape. The decision to save is measured (`retake.json`); the T's place before the plant is not.
 - The basket sampler's back-off size `min_n` = 30 rows (fixed, not tuned; the kernel bandwidth was chosen on val): fewer matching rows of (side, class, kept primary, AWPer) back off to (class, kept primary), class, all.
 - The far-money fallback of the basket sampler: when every Gaussian weight of the affordable rows is below 1e-12 (a money level far from every pro row of the situation), the weights become exp(−|Δmoney| / bandwidth) over the same rows, so the nearest money levels win.
 - The match's safety cap of 8 overtimes (`maxOvertimes`), after which the match ends as a draw; tournaments play on (one of the 40 pro matches has two overtimes).
