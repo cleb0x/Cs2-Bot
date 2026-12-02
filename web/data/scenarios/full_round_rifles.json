@@ -1,0 +1,157 @@
+{
+ "version": 1,
+ "name": "full_round_rifles",
+ "description": "5v5 full buy from the spawns: Ts with AK-47 (Glock), CTs with M4A1-S / M4A4 (USP-S), kevlar + helmet, four CT defuse kits, one smoke each. The bomb goes to a random T.",
+ "t": 0,
+ "bomb": {
+  "state": "carried"
+ },
+ "players": [
+  {
+   "pid": 0,
+   "team": "T",
+   "name": "T1",
+   "spawn": "random",
+   "weapon_id": 7,
+   "secondary_id": 4,
+   "hp": 100,
+   "armor": 100,
+   "helmet": true,
+   "utility": {
+    "smoke": 1
+   }
+  },
+  {
+   "pid": 1,
+   "team": "T",
+   "name": "T2",
+   "spawn": "random",
+   "weapon_id": 7,
+   "secondary_id": 4,
+   "hp": 100,
+   "armor": 100,
+   "helmet": true,
+   "utility": {
+    "smoke": 1
+   }
+  },
+  {
+   "pid": 2,
+   "team": "T",
+   "name": "T3",
+   "spawn": "random",
+   "weapon_id": 7,
+   "secondary_id": 4,
+   "hp": 100,
+   "armor": 100,
+   "helmet": true,
+   "utility": {
+    "smoke": 1
+   }
+  },
+  {
+   "pid": 3,
+   "team": "T",
+   "name": "T4",
+   "spawn": "random",
+   "weapon_id": 7,
+   "secondary_id": 4,
+   "hp": 100,
+   "armor": 100,
+   "helmet": true,
+   "utility": {
+    "smoke": 1
+   }
+  },
+  {
+   "pid": 4,
+   "team": "T",
+   "name": "T5",
+   "spawn": "random",
+   "weapon_id": 7,
+   "secondary_id": 4,
+   "hp": 100,
+   "armor": 100,
+   "helmet": true,
+   "utility": {
+    "smoke": 1
+   }
+  },
+  {
+   "pid": 5,
+   "team": "CT",
+   "name": "CT1",
+   "spawn": "random",
+   "weapon_id": 60,
+   "secondary_id": 61,
+   "hp": 100,
+   "armor": 100,
+   "helmet": true,
+   "has_defuser": true,
+   "utility": {
+    "smoke": 1
+   }
+  },
+  {
+   "pid": 6,
+   "team": "CT",
+   "name": "CT2",
+   "spawn": "random",
+   "weapon_id": 16,
+   "secondary_id": 61,
+   "hp": 100,
+   "armor": 100,
+   "helmet": true,
+   "has_defuser": true,
+   "utility": {
+    "smoke": 1
+   }
+  },
+  {
+   "pid": 7,
+   "team": "CT",
+   "name": "CT3",
+   "spawn": "random",
+   "weapon_id": 60,
+   "secondary_id": 61,
+   "hp": 100,
+   "armor": 100,
+   "helmet": true,
+   "has_defuser": true,
+   "utility": {
+    "smoke": 1
+   }
+  },
+  {
+   "pid": 8,
+   "team": "CT",
+   "name": "CT4",
+   "spawn": "random",
+   "weapon_id": 16,
+   "secondary_id": 61,
+   "hp": 100,
+   "armor": 100,
+   "helmet": true,
+   "has_defuser": true,
+   "utility": {
+    "smoke": 1
+   }
+  },
+  {
+   "pid": 9,
+   "team": "CT",
+   "name": "CT5",
+   "spawn": "random",
+   "weapon_id": 60,
+   "secondary_id": 61,
+   "hp": 100,
+   "armor": 100,
+   "helmet": true,
+   "has_defuser": false,
+   "utility": {
+    "smoke": 1
+   }
+  }
+ ],
+ "reference": "full_buy"
+}

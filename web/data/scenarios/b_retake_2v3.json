@@ -1,0 +1,150 @@
+{
+ "version": 1,
+ "name": "b_retake_2v3",
+ "description": "B retake 2v3: bomb planted at B 10 s ago (30 s left); three Ts on post-plant spots measured from pro post-plants (B site, back site, tunnel exit; one at 82 HP); two CTs with kits coming from B doors and mid doors.",
+ "t": 75,
+ "bomb": {
+  "state": "planted",
+  "x": -1666,
+  "y": 2488,
+  "z": 9,
+  "site": "B",
+  "planted_t": 65
+ },
+ "knowledge": {
+  "CT": [
+   {
+    "pid": 0,
+    "x": -1385,
+    "y": 2563,
+    "z": 6,
+    "age": 4,
+    "source": "heard"
+   }
+  ]
+ },
+ "players": [
+  {
+   "pid": 0,
+   "team": "T",
+   "x": -1385,
+   "y": 2563,
+   "z": 6,
+   "name": "T1",
+   "yaw": -8,
+   "weapon_id": 7,
+   "secondary_id": 4,
+   "hp": 100,
+   "armor": 100,
+   "helmet": true
+  },
+  {
+   "pid": 1,
+   "team": "T",
+   "x": -1882,
+   "y": 2429,
+   "z": 18,
+   "name": "T2",
+   "yaw": -22,
+   "weapon_id": 7,
+   "secondary_id": 4,
+   "hp": 82,
+   "armor": 100,
+   "helmet": true
+  },
+  {
+   "pid": 2,
+   "team": "T",
+   "x": -1615,
+   "y": 1644,
+   "z": 6,
+   "name": "T3",
+   "yaw": 64,
+   "weapon_id": 7,
+   "secondary_id": 4,
+   "hp": 100,
+   "armor": 100,
+   "helmet": true
+  },
+  {
+   "pid": 3,
+   "team": "T",
+   "x": -1455,
+   "y": 2711,
+   "z": 16,
+   "hp": 0,
+   "alive": false,
+   "weapon_id": 7
+  },
+  {
+   "pid": 4,
+   "team": "T",
+   "x": -1807,
+   "y": 2500,
+   "z": 33,
+   "hp": 0,
+   "alive": false,
+   "weapon_id": 7
+  },
+  {
+   "pid": 5,
+   "team": "CT",
+   "x": -1174,
+   "y": 2500,
+   "z": 40,
+   "name": "CT1",
+   "yaw": 180,
+   "weapon_id": 60,
+   "secondary_id": 61,
+   "hp": 100,
+   "armor": 100,
+   "helmet": true,
+   "has_defuser": true
+  },
+  {
+   "pid": 6,
+   "team": "CT",
+   "x": -470,
+   "y": 2007,
+   "z": -123,
+   "name": "CT2",
+   "yaw": 150,
+   "weapon_id": 16,
+   "secondary_id": 61,
+   "hp": 100,
+   "armor": 100,
+   "helmet": true,
+   "has_defuser": true
+  },
+  {
+   "pid": 7,
+   "team": "CT",
+   "x": -1687,
+   "y": 2570,
+   "z": 10,
+   "hp": 0,
+   "alive": false,
+   "weapon_id": 60
+  },
+  {
+   "pid": 8,
+   "team": "CT",
+   "x": -1666,
+   "y": 2488,
+   "z": 9,
+   "hp": 0,
+   "alive": false,
+   "weapon_id": 16
+  },
+  {
+   "pid": 9,
+   "team": "CT",
+   "x": 1290,
+   "y": 2007,
+   "z": 3,
+   "hp": 0,
+   "alive": false,
+   "weapon_id": 60
+  }
+ ]
+}

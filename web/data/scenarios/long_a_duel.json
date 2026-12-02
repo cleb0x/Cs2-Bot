@@ -1,0 +1,51 @@
+{
+ "version": 1,
+ "name": "long_a_duel",
+ "description": "1v1 at Long A: a T outside Long doors (rifle) against a CT holding Long from the A-site end (measured top CT hold spot, yaw from the hold heatmap). No bomb: elimination or time. The T follows the long route, the CT holds Long.",
+ "t": 20,
+ "bomb": {
+  "state": "none"
+ },
+ "plan": {
+  "T": {
+   "site": "A",
+   "name": "A long take"
+  },
+  "CT": {
+   "zones": [
+    "A_long"
+   ]
+  }
+ },
+ "players": [
+  {
+   "pid": 0,
+   "team": "T",
+   "x": 723,
+   "y": 388,
+   "z": 4,
+   "name": "T1",
+   "yaw": 90,
+   "weapon_id": 7,
+   "secondary_id": 4,
+   "hp": 100,
+   "armor": 100,
+   "helmet": true
+  },
+  {
+   "pid": 1,
+   "team": "CT",
+   "x": 1290,
+   "y": 2007,
+   "z": 3,
+   "name": "CT1",
+   "yaw": -127,
+   "weapon_id": 60,
+   "secondary_id": 61,
+   "hp": 100,
+   "armor": 100,
+   "helmet": true,
+   "has_defuser": true
+  }
+ ]
+}
