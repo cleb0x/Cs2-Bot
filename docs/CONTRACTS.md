@@ -112,16 +112,26 @@ Extensions (all optional for readers; every key above keeps its contract meaning
 - `counts_by_split`: matches, rounds, shots, appearances per split.
 
 ## Brain: `web/data/brain/model.json` and `web/js/brain/`
-Owned by the brain part and documented in `docs/BRAIN.md`. The browser API is:
+Owned by the brain part and documented in `docs/BRAIN.md`. No dependencies; works in browsers and Node. The browser API is:
 ```js
-import { loadBrain } from './brain/index.js'
-const brain = await loadBrain('data/brain/model.json')
-const memory = brain.newTeamMemory('T')                  // what a team knows about its enemies
+import { loadBrain, shotSound } from './brain/index.js'
+const brain = await loadBrain('data/brain/model.json')   // Node: loadBrain(null, { json: parsedModelJson })
+const memory = brain.newTeamMemory('T')                  // what a team knows about its enemies (one per team)
 memory.update(world, seenPairs, sounds)                  // call every tick
-const out = brain.decide(world, memory)                  // ~8 times per second
-// out.players[pid] = { intent: { hold: p, ... }, move: { dir_deg, speed, probs }, look_yaw, survive }
-// out.team = { win_prob, enemy_belief: Float32Array(64*64) on the heatmap grid }
+const out = brain.decide(world, memory)                  // ~8 times per second; decide(world, memory, { sample: true, rng })
+// out.players[pid] = { intent: { hold: p, ... }, intent_pick, move: { dir_deg, speed, mode, cls, probs },
+//                      look_yaw, look_probs, survive }          (living players of memory.side only)
+// out.team = { win_prob, enemy_belief: Float32Array(64*64) on the heatmap grid, enemy_belief_coarse: Float32Array(32*32) }
+// out.smoke = true when the loaded model is a smoke-test model (not a real training run)
 ```
-`world` = `{ t, bomb: { state, x, y, z, site, planted_t }, players: [{ pid, team, x, y, z, vx, vy, vz, yaw, pitch, hp, armor, helmet, weapon_id, alive, has_bomb, has_defuser, flash, ducking, walking, scoped }] }`.
-`seenPairs` = list of `[observer_pid, target_pid]` pairs where the target is visible to the observer (field of view + line of sight + smokes).
-`sounds` = list of `{ pid, x, y, z, kind: 'step' | 'shot' }`.
+`world` = `{ t, bomb: { state, x, y, z, site, planted_t }, players: [{ pid, team, x, y, z, vx, vy, vz, yaw, pitch, hp, armor, helmet, weapon_id, alive, has_bomb, has_defuser, flash, ducking, walking, scoped, grounded? }] }`.
+- `t`: round time in seconds since `round_freeze_end`. `bomb.state` is one of `none, carried, dropped, planted, defused, exploded`; `bomb.x/y/z` its position (the carrier's while carried); `site` `'A'|'B'|null`; `planted_t` the round time of the plant (`null` before).
+- `flash`: remaining full-blind seconds (0 when not flashed). `ducking`, `walking` (walk key held), `scoped`, `alive`, `helmet`, `has_*`: booleans. `grounded` is optional (if absent, `|vz| < 1` counts as grounded). `weapon_id`: item definition index of the active weapon.
+- The brain reads only the deciding team's own players from `world`; everything about enemies comes from `memory`.
+
+`seenPairs` = list of `[observer_pid, target_pid]` pairs where the target is visible to the observer (field of view + line of sight + smokes). `brain.computeSeenPairs(world, los, smokes)` computes them with the rule the model was trained with (`los` from `web/js/los.js`, `smokes` = active smoke centres `[{x,y,z}]`).
+`sounds` = list of `{ pid, x, y, z, kind: 'step' | 'shot' }`. `brain.footstepSounds(world)` gives this tick's footsteps; `shotSound(player)` the sound of a gun shot (call when a player fires a weapon for which `brain.isShotWeapon(weapon_id)` is true).
+
+Outputs: `move.dir_deg` is an absolute world direction (CS2 yaw convention, `null` for `stop`), `move.speed` a nominal speed (weapon max speed x 1 / 0.52 / 0.34 for run / walk / crouch, 0 for stop), `move.probs` the 49 class probabilities (class `dir * 3 + mode`, dir k = k * 22.5 deg, mode run/walk/crouch; 48 = stop). `look_yaw` is the chosen 11.25-deg bin centre in [-180, 180). `survive` = P(alive in 5 s). `enemy_belief` is a probability distribution over the 64x64 heatmap cells (sums to 1; 32x32 model output spread evenly over 2x2 fine cells).
+
+`model.json`: `{ format: "cs2bot-brain", version: 1, smoke, created, feature_version, config, constants, vocab, feature_names, norm, weapons, intent_calibrated, training, metrics, probes, weights: { <torch state_dict name>: { shape, dtype: "f32"|"f16", data: base64 little-endian } } }`. A model whose `feature_version` differs from `web/js/brain/features.js` is rejected by `loadBrain`.
