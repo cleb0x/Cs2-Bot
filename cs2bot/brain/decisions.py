@@ -786,6 +786,24 @@ def whatif(model_ms, va, te) -> dict:
     out = dict(n=int(sel.sum()))
     for k, Z in (("mate_300u", close), ("alone", alone)):
         out[k] = {kk: round(float(v), 4) for kk, v in zip(C.INTENTS, predict(m, Z, mean, std).mean(0))}
+    # the known HP of the nearest enemy alone ('lit for 70'): 100 vs 30, by own HP and teammate
+    hp, md = X[:, n["hp"]] * 100, X[:, n["near_mate_dist"]] * 3000
+    known = (X[:, n["e1_seen"]] + X[:, n["e1_heard"]]) > 0
+    ma = X[:, n["mates_alive"]] > 0
+    groups = {"own HP <= 20, teammate <= 500 u": (hp <= 20) & known & ma & (md <= 500),
+              "own HP <= 20, alone": (hp <= 20) & known & ~(ma & (md <= 1000)),
+              "own HP > 70, teammate <= 500 u": (hp > 70) & known & ma & (md <= 500),
+              "own HP > 70, alone": (hp > 70) & known & ~(ma & (md <= 1000))}
+    out["enemy_hp"] = {}
+    for g, msk in groups.items():
+        row = dict(n=int(msk.sum()))
+        for ehp in (100, 30):
+            Z = X[msk].copy()
+            Z[:, n["e1_hp"]] = ehp / 100.0
+            if ehp < 100:
+                Z[:, n["min_hp_near"]] = np.minimum(Z[:, n["min_hp_near"]], ehp / 100.0)
+            row[f"hp_{ehp}"] = {kk: round(float(v), 4) for kk, v in zip(C.INTENTS, predict(m, Z, mean, std).mean(0))}
+        out["enemy_hp"][g] = row
     return out
 
 
