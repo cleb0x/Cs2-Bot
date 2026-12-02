@@ -2,7 +2,8 @@
 //
 // Strategic layer (per team): T plays a plan copied from a pro round of its buy class (tplan.js: each bot follows one
 // pro's route with his timing, the commit and the plant); CT copies a measured pro set-up and rotates with the measured
-// rotation hazard (ctplan.js); after the plant Ts take post-plant spots and CTs retake as a group (or save).
+// rotation hazard (ctplan.js); after the plant the measured post-plant layer (postplant.js): Ts copy pro post-plant tracks
+// and leave by a measured hazard, CTs save or retake (retake.json), go in and defuse by measured hazards.
 // Reactive layer (per player, 8 Hz, staggered by pid): in contact, the intent is sampled from the measured model of
 // what pros chose in the same combination of circumstances (decide.js, data/brain/decisions.json) over the intents
 // that are possible now; otherwise the plan's intent stands. Then a committed pick and a body command.
@@ -15,6 +16,7 @@ import { R2D, wrap180 } from './geom.js';
 import { UtilityPlanner } from './utility.js';
 import { makeDecider, RecentEvents, intentProbs, sampleIntent, tradeTarget, retakeSaveProb, tSaveProb } from './decide.js';   // [team-decisions]
 import { CTPlan, winProb as measuredWinProb, survive as measuredSurvive, saveSpot as measuredSaveSpot, viewOf } from './ctplan.js';   // [ct-plans]
+import { PostPlant } from './postplant.js';   // [postplant]
 import { TPlanner } from './tplan.js';   // [t-plans]
 
 export const INTENTS = ['hold', 'peek', 'push', 'fall_back', 'rotate', 'plant', 'defuse'];
@@ -35,7 +37,6 @@ export const SITE_APPROACH = {
   B: ['UpperTunnel', 'BombsiteB', 'BDoors', 'Hole', 'TunnelStairs'],
 };
 
-const SPEED = 225;           // planning speed (u/s) for travel-time estimates
 // trades: a teammate killed within r u in the last s seconds, killer known -> peek bonus
 const TRADE = { r: 1000, s: 2.5, peek: 2.2 };
 const DECIDE_EVERY = 8;      // ticks (8 Hz)
@@ -63,6 +64,7 @@ export class RuleBrain {
     this.decider = world.ctx.decisions ? (world.ctx.decider || (world.ctx.decider = makeDecider(world.ctx.decisions, world.ctx))) : null;
     this.recent = this.decider ? new RecentEvents(world, this.decider.M.recent) : null;
     this.ct = team === 'CT' ? new CTPlan(this) : null;   // [ct-plans] the measured CT plan layer
+    this.pp = new PostPlant(this);   // [postplant] the measured post-plant, retake and defuse layer (postplant.js)
   }
 
   // pids this brain controls (set by index.js; a scenario can mix brains per player)
@@ -129,7 +131,7 @@ export class RuleBrain {
     const keep = (old) => ({ ...spot, yaw: old ? old.yaw : null, place: w.nav.areas[spot.ai].place });
     const st = m.route && m.route.steps[m.stop];   // [t-plans] the pro's step being held
     if (this.team === 'CT' && m.setup && m.setup.spot && !this.plan.retake && !m.rotate) m.setup.spot = keep(m.setup.spot);
-    else if (this.team === 'T' && this.plan.phase === 'planted' && m.post) m.post = keep(m.post);
+    else if (this.team === 'T' && this.plan.phase === 'planted' && this.pp.station(m)) { const s = this.pp.station(m); Object.assign(s, keep(s)); }   // [postplant]
     else if (this.team === 'T' && st && st.hold && this._reached(p, st)) st.spot = keep(st.spot);
     else { const body = w.bodies.get(p.pid); if (body) w.ctx.gait.anchor(body, spot); return; }
     m.holdAim = null; m.dirty = true;
@@ -143,7 +145,7 @@ export class RuleBrain {
       // [t-plans] a plan copied from a pro round of the team's buy class (tplan.js): routes, waits, commit and site
       this.tplan = new TPlanner(this, w.ctx.tplans);
       this.plan = this.tplan.init(mine);
-      if (w.bomb.state === 'planted') this.plan.phase = 'planted';
+      if (w.bomb.state === 'planted') { this.plan.phase = 'planted'; this.plan.site = w.bomb.site; this.pp.initT(w.bomb); }   // [postplant]
       this.util.initRound();
     } else {
       const fixed = w.scenario.plan && w.scenario.plan.CT;
@@ -161,8 +163,9 @@ export class RuleBrain {
       const P = this.plan;
       if (bomb.state === 'planted' && P.phase !== 'planted') {
         P.phase = 'planted'; P.site = bomb.site;
-        this._assignPostPlant(bomb);
+        this.pp.initT(bomb);   // [postplant] copied post-plant tracks
       } else if (P.phase === 'default' && w.t >= P.arrive - 8) P.phase = 'execute';
+      if (P.phase === 'planted') { this.pp.track(); this.pp.tickT(DECIDE_EVERY / 64); }   // [postplant] the leave hazard
       // [t-plans] the team's first entry onto the target site and the measured switch hazard (tplan.js); no forced
       // execute: the routes carry the pros' timing to the plant
       if (P.phase !== 'planted') this.tplan.team();
@@ -202,27 +205,6 @@ export class RuleBrain {
     if (w.t > P.arrive + 5) P.smokes = 2;
   }
 
-  _assignPostPlant(bomb) {
-    const w = this.w;
-    const taken = [];
-    for (const pid of this.pids) {
-      const p = w.byPid.get(pid);
-      if (!p || !p.alive) continue;
-      const m = this.mind(pid);
-      // far from the bomb (> 1600 u): stay and cut the rotations first, then come back so as to arrive ~12 s
-      // before the explosion (a defuse with kit takes 5 s)
-      const dB = Math.hypot(p.x - bomb.x, p.y - bomb.y);
-      if (dB > 1600) {
-        m.lurkPost = { x: p.x, y: p.y, z: p.z, ai: p.ai, yaw: Math.atan2(bomb.y - p.y, bomb.x - p.x) * R2D, lurk: true };
-        m.postDepart = w.t + Math.max(0, w.rules.c4Timer - 12 - dB * 1.3 / SPEED);
-      }
-      const spot = this.S.sample(this.rng, 'T_hold_post', (s) => Math.hypot(s.x - bomb.x, s.y - bomb.y) < 1300,
-        { sharpen: 1.4, avoid: taken, minDist: 220, weight: (s) => 1 / (1 + Math.hypot(s.x - p.x, s.y - p.y) / 400) });
-      m.post = spot; if (spot) taken.push(spot);
-      m.dirty = true;
-    }
-  }
-
   // CT delay smoke on the approach the Ts are using (measured CT smoke spots, e.g. B upper tunnel, long doors)
   _delaySmoke(site) {
     const w = this.w, mem = w.memory[this.team];
@@ -254,13 +236,14 @@ export class RuleBrain {
       R.staging.set(pid, this.ct ? this.ct.staging(p, bomb.site) : null);
       this.mind(pid).dirty = true;
     }
+    this.pp.initCT(R);   // [postplant] the path field from the bomb, who went in, the defuser
   }
 
   _retakeGroup() {
     const w = this.w, R = this.plan.retake;
     const alive = this.pids.map((pid) => w.byPid.get(pid)).filter((p) => p && p.alive);
     if (!alive.length) return;
-    const need = this._defuseNeed(alive);
+    const need = this.pp.need(R, alive);   // [postplant] path / the retakers' measured speed + defuse time
     const left = w.timeLeft();
     // [team-decisions] save or retake: decided at the plant, at every change of the alive counts (scoreboard) and when
     // the time left falls below the team's defuse need, sampled from what pro CT teams chose in the same situation
@@ -273,17 +256,9 @@ export class RuleBrain {
       R.pSave = pSave;
       if (pSave != null && this.rng() < pSave) R.save = true;
     }
-    if (!R.go) {
-      const ready = alive.every((p) => {
-        const s = R.staging.get(p.pid);
-        return !s || Math.hypot(p.x - s.x, p.y - s.y) < 160 || Math.hypot(p.x - R.x, p.y - R.y) < 900;
-      });
-      if (ready || left < need.time + 7) R.go = true;
-    }
-    // defuser: kit holder first, then the closest
-    alive.sort((a, b) => (b.has_defuser - a.has_defuser) || (Math.hypot(a.x - R.x, a.y - R.y) - Math.hypot(b.x - R.x, b.y - R.y)));
-    R.defuser = alive[0].pid;
-    R.needTime = need.time;
+    // [postplant] going in (approach hazard), who goes for the bomb, the defuse start (postplant.js)
+    this.pp.track();
+    this.pp.tickCT(R, alive, DECIDE_EVERY / 64);
   }
 
   // [team-decisions] T save before the plant (measured, see _planT)
@@ -301,18 +276,6 @@ export class RuleBrain {
     const pSave = tSaveProb(doc, info.nMates, info.nEnemies, info.left, dmin, info.bomb.state === 'carried' ? 1 : 0, hp / Math.max(1, info.mates.length));
     P.pSave = pSave;
     if (pSave != null && this.rng() < pSave) P.save = true;
-  }
-
-  // the fastest possible defuse for the team: travel + defuse time of the best candidate
-  _defuseNeed(alive) {
-    const w = this.w, R = this.plan.retake;
-    let best = { time: Infinity, pid: null };
-    for (const p of alive) {
-      const travel = Math.hypot(p.x - R.x, p.y - R.y) * 1.25 / SPEED;
-      const t = travel + (p.has_defuser ? w.rules.defuseKit : w.rules.defuseNoKit);
-      if (t < best.time) best = { time: t, pid: p.pid };
-    }
-    return best;
   }
 
   // ------------------------------------------------------------------ situation (knowledge-limited)
@@ -410,22 +373,15 @@ export class RuleBrain {
     // (decide.js tSaveProb, data/stats/retake.json t_model); pick, don't average, and keep it
     if (P.phase !== 'planted' && !P.save) this._tSaveDecision(info);
     if (P.save && P.phase !== 'planted') {
-      if (!m.saveSpot) m.saveSpot = w.nav.nearest(-760 + (this.rng() - 0.5) * 600, -700 + (this.rng() - 0.5) * 200, null, 300);
+      // [postplant] the last position of the pro saver whose position was nearest (postplant.json t_save)
+      if (!m.saveSpot) m.saveSpot = this.pp.tSaveSpot(p) || { x: p.x, y: p.y, z: p.z, ai: p.ai };
       return { intent: 'fall_back', goal: m.saveSpot, mode: 'run', save: true };
     }
     if (P.phase === 'planted') {
       // [team-decisions] a CT known on the bomb (< 1.5 s, < 140 u: a defuse seen or heard): the plan's goal is the bomb
       m.stopDefuse = info.fresh.some((e) => e.age < 1.5 && Math.hypot(e.x - b.x, e.y - b.y) < 140);
-      // last seconds and nobody on the bomb: get out of the blast (C4 kills within ~1,700 u at 100 HP + armor)
-      if (info.left < 7 && !m.stopDefuse && Math.hypot(p.x - b.x, p.y - b.y) < 1900) {
-        if (!m.escape) m.escape = this._saveSpot(p, info);
-        if (m.escape) return { intent: 'fall_back', goal: m.escape, mode: 'run', save: true };
-      }
-      const spot = m.lurkPost && w.t < m.postDepart ? m.lurkPost : (m.post || { x: b.x, y: b.y, z: b.z });
-      const d = Math.hypot(p.x - spot.x, p.y - spot.y);
-      if (m.stopDefuse) return { intent: 'push', goal: { x: b.x, y: b.y, z: b.z }, mode: 'run' };
-      if (d > 80) return { intent: 'rotate', goal: spot, mode: d > 700 ? 'run' : 'walk' };
-      return { intent: 'hold', goal: spot, holdYaw: spot.yaw, mode: 'walk' };
+      // [postplant] the copied post-plant track, the measured departure and the copied escape (postplant.js)
+      return this.pp.planT(p, m, info);
     }
     // [t-plans] the route copied from a pro (tplan.js): steps with his timing, the commit, the plant
     if (m.detour && b.state !== 'dropped') { m.detour = false; this.tplan.resync(p, m); }
@@ -438,30 +394,13 @@ export class RuleBrain {
     const w = this.w, P = this.plan, b = info.bomb;
     if (P.retake) {
       const R = P.retake;
-      const dB = Math.hypot(p.x - R.x, p.y - R.y);
       if (m.save) return { intent: 'fall_back', goal: m.save, mode: 'run', save: true };
-      if (R.defuser === p.pid && R.go) {
-        const left = info.left;
-        const need = p.has_defuser ? w.rules.defuseKit : w.rules.defuseNoKit;
-        const threatNear = info.fresh.some((e) => e.age < 1.2 && Math.hypot(e.x - R.x, e.y - R.y) < 1100);
-        // clear before defusing: every living T accounted for (info < 5 s and > 1500 u from the bomb), or the
-        // clock forces it (left < defuse time + 4 s); a T seen near the bomb in the last 1.2 s always stops it
-        const mem = w.memory[this.team];
-        const unknown = [...mem.enemies.values()].filter((e) => !e.dead && (e.source === 'none' || w.t - e.t > 5 || Math.hypot(e.x - R.x, e.y - R.y) < 1500)).length;
-        const safe = !threatNear && (unknown === 0 || info.nEnemies === 0);
-        const forced = left < need + 4;
-        if (dB < 400 && (safe || forced)) return { intent: 'defuse', goal: { x: R.x, y: R.y, z: R.z }, action: 'defuse', mode: 'run', force: left < need + 1.5 };
-        return { intent: 'push', goal: { x: R.x, y: R.y, z: R.z }, mode: dB < 700 ? 'walk' : 'run' };
-      }
-      if (R.save && !(R.defuser === p.pid && dB < 120)) {
+      // [postplant] a saving team (retake.json) saves unless he is defusing; else staging, going in and the defuse
+      if (R.save && !m.defuse) {
         if (!m.save) m.save = this._saveSpot(p, info);
         if (m.save) return { intent: 'fall_back', goal: m.save, mode: 'run', save: true };
       }
-      if (R.go) return { intent: 'push', goal: { x: R.x, y: R.y, z: R.z }, mode: dB < 700 ? 'walk' : 'run', stopDist: 220 };
-      const s = R.staging.get(p.pid);
-      if (!s) return { intent: 'push', goal: { x: R.x, y: R.y, z: R.z }, mode: dB < 700 ? 'walk' : 'run', stopDist: 220 };   // [ct-plans] straight in
-      if (Math.hypot(p.x - s.x, p.y - s.y) > 120) return { intent: 'rotate', goal: s, mode: 'run' };
-      return { intent: 'hold', goal: s, look: { x: R.x, y: R.y, z: R.z }, mode: 'walk' };
+      return this.pp.planCT(p, m, info, R);
     }
     if (this.ct) this.ct.plan(p, m);   // [ct-plans] arrival at the copied station (leaving it: ctplan.js tick)
     // rotation on information
@@ -569,7 +508,7 @@ export class RuleBrain {
     if (this.team === 'T') return info.bomb.state !== 'planted' && info.left < 12;
     const R = this.plan.retake;
     if (!R || info.bomb.state !== 'planted') return false;
-    const need = Math.hypot(p.x - R.x, p.y - R.y) * 1.25 / SPEED + (p.has_defuser ? w.rules.defuseKit : w.rules.defuseNoKit);
+    const need = this.pp.need(R, [p]).time;   // [postplant] his path / the measured speed + defuse time
     return info.left < need + 2;
   }
 
@@ -722,7 +661,7 @@ export class RuleBrain {
     const w = this.w, P = this.plan || {};
     return {
       brain: 'rules', plan: P.kind === 'T' ? { name: P.name, site: P.site, arrive: Math.round(P.arrive * 10) / 10, phase: P.phase, entered: P.entered != null ? Math.round(P.entered * 10) / 10 : null, switched: !!P.switched, save: !!P.save, p_save: P.pSave != null ? Math.round(P.pSave * 1000) / 1000 : null }
-        : P.kind === 'CT' ? { phase: P.phase, rotated: P.rotated, setup: this.ct ? this.ct.stats.library : null, rotations: this.ct ? this.ct.stats.rotations.length : 0, retake: P.retake ? { site: P.retake.site, go: P.retake.go, defuser: P.retake.defuser, save: !!P.retake.save, p_save: P.retake.pSave != null ? Math.round(P.retake.pSave * 1000) / 1000 : null } : null } : null,
+        : P.kind === 'CT' ? { phase: P.phase, rotated: P.rotated, setup: this.ct ? this.ct.stats.library : null, rotations: this.ct ? this.ct.stats.rotations.length : 0, retake: P.retake ? { site: P.retake.site, going: P.retake.going ? P.retake.going.size : 0, defuser: P.retake.defuser, save: !!P.retake.save, p_save: P.retake.pSave != null ? Math.round(P.retake.pSave * 1000) / 1000 : null } : null } : null,
       win_prob: this.winProb(),
     };
   }

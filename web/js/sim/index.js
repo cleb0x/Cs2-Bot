@@ -29,6 +29,7 @@ import { attachRoundEconomy } from './economy.js';   // [economy hook]
 import { makeGait } from './gait.js';
 import { makeCtPlans } from './ctplan.js';   // [ct-plans]
 import { prepareTPlans } from './tplan.js';   // [t-plans]
+import { makePostplant } from './postplant.js';   // [postplant]
 
 export { DT, TICK_HZ };
 export const BRAINS = ['rules', 'learned'];
@@ -44,6 +45,7 @@ const FILES = {
   movement: 'data/stats/movement.json',
   ctplans: 'data/stats/ctplans.json',   // [ct-plans]
   tplans: 'data/stats/tplans.json',   // [t-plans]
+  postplant: 'data/stats/postplant.json',   // [postplant]
 };
 
 // Build a fetch-like function from an injected file reader (Node): readFile(path) -> Promise<Buffer|Uint8Array>.
@@ -118,6 +120,9 @@ export async function loadContext(opts = {}) {
   ctx.belief = makeBelief(ctx.spots, nav);
   // [t-plans] the T plan library copied from pro rounds (cs2bot/stats/build_tplans.py); the rule brain's T side needs it
   ctx.tplans = prepareTPlans(await getJSON('tplans'), ctx);
+  // [postplant] the post-plant, retake and defuse layer measured from pro rounds (cs2bot/stats/build_postplant.py); the
+  // rule brain needs it after the plant
+  ctx.postplant = makePostplant(await getJSON('postplant'));
   return ctx;
 }
 
