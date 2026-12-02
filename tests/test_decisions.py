@@ -127,3 +127,28 @@ def test_exported_model_and_comms_files():
     assert C.CALL_DELAY_S == q["delay_s"] == round((q["onset_median_s"] - 1 / 16) * 16) / 16
     tr = comms["by_split"]["train"]
     assert tr["seen"]["n"] > 1000 and tr["seen"]["onset"]["excess_by_4s"] > 0.15
+
+
+def test_retake_model_file():
+    from cs2bot.stats import build_retake as BR
+    doc = json.loads((C.ROOT / "web" / "data" / "stats" / "retake.json").read_text())
+    w = np.array(doc["model"]["coef"])
+    assert doc["model"]["features"] == BR.FEATURES and len(w) == len(BR.FEATURES)
+    for e in doc["examples"]:
+        p = 1 / (1 + np.exp(-(BR.features([e["n_ct"]], [e["n_t"]], [e["slack"]], [e["hp_mean"]])[0] @ w)))
+        assert abs(p - e["p_save"]) < 1e-6
+    # fitted on train, better than the base rate on val + test; more Ts alive -> more saves, more slack -> fewer
+    ev = doc["eval"]["val+test"]
+    assert ev["log_loss"] < ev["log_loss_base_rate"]
+    assert w[BR.FEATURES.index("n_t")] > 0 and w[BR.FEATURES.index("slack_10")] < 0
+
+
+@data
+def test_retake_decision_points():
+    from cs2bot.brain import rounddata as R
+    from cs2bot.stats import build_retake as BR
+    pts = [q for rd in R.load_match("2762714ec0") for q in BR.round_points(rd)]
+    assert len(pts) > 10
+    for q in pts:
+        assert q["n_ct"] >= 1 and q["n_t"] >= 1 and 1.0 <= q["left"] <= 40.0 and q["save"] in (0, 1)
+        assert abs(q["slack"] - (q["left"] - q["need"])) < 1e-2

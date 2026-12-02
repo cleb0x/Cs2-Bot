@@ -10,11 +10,11 @@
 // TeamMemory.view), the scoreboard, the team's own players and the bomb as the team can know it. Never the true
 // enemy positions.
 
-import { makeDuel, findPeekSpot, findCoverSpot, likelyAngle, appearancePoint, sigmoid, logit } from './tactics.js';
+import { makeDuel, findPeekSpot, findCoverSpot, likelyAngle, appearancePoint, sigmoid } from './tactics.js';
 import { R2D, wrap180 } from './geom.js';
 import { quantileFn } from './rng.js';
 import { UtilityPlanner } from './utility.js';
-import { makeDecider, RecentEvents, intentProbs, sampleIntent } from './decide.js';   // [team-decisions]
+import { makeDecider, RecentEvents, intentProbs, sampleIntent, tradeTarget, retakeSaveProb } from './decide.js';   // [team-decisions]
 
 export const INTENTS = ['hold', 'peek', 'push', 'fall_back', 'rotate', 'plant', 'defuse'];
 
@@ -481,13 +481,16 @@ export class RuleBrain {
     if (!alive.length) return;
     const need = this._defuseNeed(alive);
     const left = w.timeLeft();
-    // save or retake: decided once per change of the alive counts, P(save) = sigmoid(25 x (0.2 - odds))
-    const sig = alive.length + ':' + w.memory[this.team].enemiesAlive;
+    // [team-decisions] save or retake: decided at the plant, at every change of the alive counts (scoreboard) and when
+    // the time left falls below the team's defuse need, sampled from what pro CT teams chose in the same situation
+    // (decide.js retakeSaveProb, data/stats/retake.json, the same decision points); pick, don't average
+    const sig = alive.length + ':' + w.memory[this.team].enemiesAlive + ':' + (left - need.time < 0);
     if (!R.save && R.sig !== sig) {
       R.sig = sig;
-      const odds = this._retakeWinP({ mates: alive, nEnemies: w.memory[this.team].enemiesAlive });
-      R.odds = odds;
-      if (this.rng() < sigmoid(25 * (0.2 - odds))) R.save = true;
+      let hp = 0; for (const q of alive) hp += q.hp;
+      const pSave = retakeSaveProb(w.ctx.retake, alive.length, w.memory[this.team].enemiesAlive, left - need.time, hp / alive.length);
+      R.pSave = pSave;
+      if (pSave != null && this.rng() < pSave) R.save = true;
     }
     if (!R.go) {
       const ready = alive.every((p) => {
@@ -592,16 +595,6 @@ export class RuleBrain {
       if (s > bs) { bs = s; best = q; }
     }
     return best;
-  }
-
-  // Heuristic retake odds from 'effective players' (0.25 + 0.75 x HP/100 each; enemy HP = 100 minus the damage
-  // the team dealt): logit = 1.2 x (eff_us - eff_them) - 0.5. 3v3 -> 0.38, 2v3 -> 0.15, 1v2 -> 0.15, 1v3 -> 0.05.
-  _retakeWinP(info) {
-    const w = this.w, mem = w.memory[this.team];
-    if (info.nEnemies === 0) return 0.95;
-    let us = 0; for (const q of info.mates) us += 0.25 + 0.75 * Math.min(1, q.hp / 100);
-    let them = 0; for (const e of mem.enemies.values()) if (!e.dead) them += 0.25 + 0.75 * Math.min(1, w.knownEnemyHp(this.team, e.pid) / 100);
-    return sigmoid(1.2 * (us - them) - 0.5);
   }
 
   _survive(p, info) {
@@ -726,12 +719,6 @@ export class RuleBrain {
       const R = P.retake;
       const dB = Math.hypot(p.x - R.x, p.y - R.y);
       if (m.save) return { intent: 'fall_back', goal: m.save, mode: 'run', save: true };
-      // [team-decisions] nobody can reach the bomb and defuse it in the time left: the retake is over, save the weapon
-      // (a feasibility rule of the plan; it was a +4 fall-back score in the former hand-set table)
-      if (R.needTime != null && info.left < R.needTime + 0.5 && !(R.defuser === p.pid && p.defusing)) {
-        m.save = this._saveSpot(p, info);
-        if (m.save) return { intent: 'fall_back', goal: m.save, mode: 'run', save: true };
-      }
       if (R.defuser === p.pid && R.go) {
         const left = info.left;
         const need = p.has_defuser ? w.rules.defuseKit : w.rules.defuseNoKit;
@@ -824,7 +811,7 @@ export class RuleBrain {
       }
       case 'peek': {
         if (keepPeek) { cmd.peek = body.cmd.peek; cmd.look = body.cmd.look; break; }
-        const tgt = (m.trade && w.t < m.trade.until && m.trade.killer != null && w.memory[this.team].enemies.get(m.trade.killer)) || th;
+        const tgt = tradeTarget(w, m, info.view) || th;   // [team-decisions] the killer as this player knows him
         if (tgt) {
           const wide = !!(m.trade && w.t < m.trade.until) || p.hp > 60;
           const kind = p.hp <= 40 || info.enCat === 'sniper' ? 'jiggle' : wide ? 'wide' : 'jiggle';
@@ -1036,7 +1023,7 @@ export class RuleBrain {
     const w = this.w, P = this.plan || {};
     return {
       brain: 'rules', plan: P.kind === 'T' ? { name: P.name, site: P.site, arrive: Math.round(P.arrive * 10) / 10, phase: P.phase }
-        : P.kind === 'CT' ? { phase: P.phase, rotated: P.rotated, retake: P.retake ? { site: P.retake.site, go: P.retake.go, defuser: P.retake.defuser, save: !!P.retake.save, odds: P.retake.odds != null ? Math.round(P.retake.odds * 1000) / 1000 : null } : null } : null,
+        : P.kind === 'CT' ? { phase: P.phase, rotated: P.rotated, retake: P.retake ? { site: P.retake.site, go: P.retake.go, defuser: P.retake.defuser, save: !!P.retake.save, p_save: P.retake.pSave != null ? Math.round(P.retake.pSave * 1000) / 1000 : null } : null } : null,
       win_prob: this.winProb(),
     };
   }

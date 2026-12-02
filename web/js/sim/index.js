@@ -34,7 +34,7 @@ const FILES = {
   combat: 'data/stats/combat.json', heatmaps: 'data/stats/heatmaps.json',
   model: 'data/brain/model.json', scenarios: 'data/scenarios/', proRef: 'data/sim/pro_reference.json',
   utility: 'data/stats/utility.json',
-  decisions: 'data/brain/decisions.json',
+  decisions: 'data/brain/decisions.json', retake: 'data/stats/retake.json',
 };
 
 // Build a fetch-like function from an injected file reader (Node): readFile(path) -> Promise<Buffer|Uint8Array>.
@@ -77,6 +77,9 @@ export async function loadContext(opts = {}) {
   // follows its plan's intents only
   let decisions = opts.decisions ?? null;
   if (!decisions) { try { const r = await f(base + FILES.decisions); if (r.ok) decisions = await r.json(); } catch { decisions = null; } }
+  // [team-decisions] optional: the measured CT save-or-retake choice (cs2bot/stats/build_retake.py)
+  let retake = opts.retake ?? null;
+  if (!retake) { try { const r = await f(base + FILES.retake); if (r.ok) retake = await r.json(); } catch { retake = null; } }
   let los = opts.los;
   if (!los) {
     const r = await f(base + FILES.geometry);
@@ -89,7 +92,7 @@ export async function loadContext(opts = {}) {
     base, fetch: f, map, nav, los, weapons, constants, combat, heatmaps,
     cb: makeCombat(weapons, combat), mv: makeMovement(constants, combat),
     duel: makeDuel(combat), arrival: arrivalSampler(combat.times), human: makeHumanModel(combat),
-    knowledge: KNOWLEDGE, brainModel: opts.brainModel || null, proRef, utility, decisions,
+    knowledge: KNOWLEDGE, brainModel: opts.brainModel || null, proRef, utility, decisions, retake,
   };
   ctx.spots = buildSpots({ nav, map, heatmaps });
   ctx.belief = makeBelief(ctx.spots, nav);

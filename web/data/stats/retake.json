@@ -1,0 +1,494 @@
+{
+ "version": 1,
+ "source": "cs2bot/stats/build_retake.py",
+ "definitions": "    python -m cs2bot.stats.build_retake [--jobs 2]\n\nThe rule brain's CTs decide, after the plant and again whenever the alive counts change or the time runs short, whether the team goes for\nthe bomb or saves its weapons. This replaces the former hand-set rule (P(save) = sigmoid(25 x (0.2 - odds)) with a\nheuristic win estimate) by what pros chose in the same situation.\n\nDecision points: every pro round with a plant (the 40 annotated matches, rounds usable by cs2bot.brain.rounddata), at\nthe plant, at every later change of the alive counts and when the slack (below) changes sign, while the bomb is\nplanted, with at least one CT and one T alive and at least 1 s on the bomb timer.\n\nInputs (what the CT team knows; the same definitions as rulebrain.js _retakeGroup / _defuseNeed): CTs alive, Ts\nalive (scoreboard), bomb time left, the team's defuse need = the minimum over living CTs of straight distance to the\nbomb x 1.25 / 225 u/s + defuse time (5 s with a kit, 10 s without), slack = time left - need, the CTs' mean HP.\n\nLabel (what the team did until the round ended): RETAKE if a CT alive at the decision came within 800 u of the bomb\nor at least 600 u closer to it than he was at the decision (about 2.7 s of running toward it) before the round ended;\notherwise SAVE. Fights are not used: a decision point is a death, and saving CTs are also hunted.\n\nModel: logistic regression on [1, n_ct, n_t, slack/10, min(slack, 0)/10, mean HP/100], fitted on the train split\n(Newton, L2 1e-2), reported on val + test (log-loss vs the base rate, calibration by decile). The simulator samples\nthe save once per decision point (pick, don't average) and keeps it.",
+ "constants": {
+  "approach_u": 800.0,
+  "close_u": 600.0,
+  "speed": 225.0,
+  "path_k": 1.25,
+  "kit_s": 5.0,
+  "nokit_s": 10.0
+ },
+ "model": {
+  "kind": "logistic",
+  "target": "save",
+  "features": [
+   "bias",
+   "n_ct",
+   "n_t",
+   "slack_10",
+   "late_10",
+   "hp_mean"
+  ],
+  "coef": [
+   -1.59439,
+   -0.61663,
+   1.16358,
+   -0.82338,
+   -1.14266,
+   -0.68898
+  ],
+  "fitted_on": "train"
+ },
+ "eval": {
+  "train": {
+   "n": 1077,
+   "saves": 332,
+   "save_rate": 0.3083,
+   "log_loss": 0.3886,
+   "log_loss_base_rate": 0.6177,
+   "accuracy": 0.8208
+  },
+  "val+test": {
+   "n": 244,
+   "saves": 70,
+   "save_rate": 0.2869,
+   "log_loss": 0.3737,
+   "log_loss_base_rate": 0.6004,
+   "accuracy": 0.8115
+  }
+ },
+ "calibration": [
+  {
+   "pred": 0.012,
+   "obs": 0.0,
+   "n": 133
+  },
+  {
+   "pred": 0.033,
+   "obs": 0.015,
+   "n": 133
+  },
+  {
+   "pred": 0.058,
+   "obs": 0.03,
+   "n": 133
+  },
+  {
+   "pred": 0.093,
+   "obs": 0.068,
+   "n": 132
+  },
+  {
+   "pred": 0.138,
+   "obs": 0.15,
+   "n": 133
+  },
+  {
+   "pred": 0.214,
+   "obs": 0.218,
+   "n": 133
+  },
+  {
+   "pred": 0.341,
+   "obs": 0.432,
+   "n": 132
+  },
+  {
+   "pred": 0.51,
+   "obs": 0.561,
+   "n": 132
+  },
+  {
+   "pred": 0.703,
+   "obs": 0.737,
+   "n": 133
+  },
+  {
+   "pred": 0.902,
+   "obs": 0.827,
+   "n": 133
+  }
+ ],
+ "observed_train": {
+  "1v1": {
+   "slack 0-10": {
+    "n": 25,
+    "save": 0.0
+   },
+   "slack<0": {
+    "n": 16,
+    "save": 0.312
+   },
+   "slack>=10": {
+    "n": 39,
+    "save": 0.051
+   }
+  },
+  "1v2": {
+   "slack 0-10": {
+    "n": 23,
+    "save": 0.261
+   },
+   "slack<0": {
+    "n": 18,
+    "save": 0.722
+   },
+   "slack>=10": {
+    "n": 60,
+    "save": 0.167
+   }
+  },
+  "1v3": {
+   "slack 0-10": {
+    "n": 12,
+    "save": 0.667
+   },
+   "slack<0": {
+    "n": 23,
+    "save": 0.87
+   },
+   "slack>=10": {
+    "n": 39,
+    "save": 0.333
+   }
+  },
+  "1v4": {
+   "slack 0-10": {
+    "n": 10,
+    "save": 0.7
+   },
+   "slack<0": {
+    "n": 22,
+    "save": 0.773
+   },
+   "slack>=10": {
+    "n": 29,
+    "save": 0.621
+   }
+  },
+  "1v5": {
+   "slack 0-10": {
+    "n": 5,
+    "save": 0.8
+   },
+   "slack<0": {
+    "n": 8,
+    "save": 0.75
+   },
+   "slack>=10": {
+    "n": 13,
+    "save": 0.846
+   }
+  },
+  "2v1": {
+   "slack 0-10": {
+    "n": 12,
+    "save": 0.0
+   },
+   "slack<0": {
+    "n": 6,
+    "save": 0.167
+   },
+   "slack>=10": {
+    "n": 38,
+    "save": 0.0
+   }
+  },
+  "2v2": {
+   "slack 0-10": {
+    "n": 12,
+    "save": 0.083
+   },
+   "slack<0": {
+    "n": 14,
+    "save": 0.714
+   },
+   "slack>=10": {
+    "n": 65,
+    "save": 0.031
+   }
+  },
+  "2v3": {
+   "slack 0-10": {
+    "n": 6,
+    "save": 0.333
+   },
+   "slack<0": {
+    "n": 23,
+    "save": 0.783
+   },
+   "slack>=10": {
+    "n": 66,
+    "save": 0.076
+   }
+  },
+  "2v4": {
+   "slack 0-10": {
+    "n": 9,
+    "save": 0.556
+   },
+   "slack<0": {
+    "n": 24,
+    "save": 0.875
+   },
+   "slack>=10": {
+    "n": 40,
+    "save": 0.475
+   }
+  },
+  "2v5": {
+   "slack 0-10": {
+    "n": 2,
+    "save": 0.0
+   },
+   "slack<0": {
+    "n": 8,
+    "save": 0.875
+   },
+   "slack>=10": {
+    "n": 23,
+    "save": 0.609
+   }
+  },
+  "3v1": {
+   "slack 0-10": {
+    "n": 6,
+    "save": 0.0
+   },
+   "slack<0": {
+    "n": 2,
+    "save": 0.5
+   },
+   "slack>=10": {
+    "n": 23,
+    "save": 0.0
+   }
+  },
+  "3v2": {
+   "slack 0-10": {
+    "n": 3,
+    "save": 0.0
+   },
+   "slack<0": {
+    "n": 4,
+    "save": 0.75
+   },
+   "slack>=10": {
+    "n": 37,
+    "save": 0.0
+   }
+  },
+  "3v3": {
+   "slack 0-10": {
+    "n": 4,
+    "save": 0.5
+   },
+   "slack<0": {
+    "n": 7,
+    "save": 0.857
+   },
+   "slack>=10": {
+    "n": 43,
+    "save": 0.07
+   }
+  },
+  "3v4": {
+   "slack 0-10": {
+    "n": 6,
+    "save": 0.667
+   },
+   "slack<0": {
+    "n": 15,
+    "save": 0.867
+   },
+   "slack>=10": {
+    "n": 39,
+    "save": 0.333
+   }
+  },
+  "3v5": {
+   "slack 0-10": {
+    "n": 3,
+    "save": 0.667
+   },
+   "slack<0": {
+    "n": 8,
+    "save": 0.75
+   },
+   "slack>=10": {
+    "n": 29,
+    "save": 0.414
+   }
+  },
+  "4v1": {
+   "slack 0-10": {
+    "n": 3,
+    "save": 0.0
+   },
+   "slack>=10": {
+    "n": 7,
+    "save": 0.0
+   }
+  },
+  "4v2": {
+   "slack 0-10": {
+    "n": 5,
+    "save": 0.0
+   },
+   "slack<0": {
+    "n": 2,
+    "save": 0.5
+   },
+   "slack>=10": {
+    "n": 14,
+    "save": 0.0
+   }
+  },
+  "4v3": {
+   "slack 0-10": {
+    "n": 1,
+    "save": 0.0
+   },
+   "slack<0": {
+    "n": 4,
+    "save": 0.5
+   },
+   "slack>=10": {
+    "n": 28,
+    "save": 0.036
+   }
+  },
+  "4v4": {
+   "slack 0-10": {
+    "n": 1,
+    "save": 1.0
+   },
+   "slack<0": {
+    "n": 6,
+    "save": 0.667
+   },
+   "slack>=10": {
+    "n": 25,
+    "save": 0.12
+   }
+  },
+  "4v5": {
+   "slack 0-10": {
+    "n": 1,
+    "save": 0.0
+   },
+   "slack<0": {
+    "n": 3,
+    "save": 1.0
+   },
+   "slack>=10": {
+    "n": 15,
+    "save": 0.267
+   }
+  },
+  "5v1": {
+   "slack>=10": {
+    "n": 4,
+    "save": 0.0
+   }
+  },
+  "5v2": {
+   "slack<0": {
+    "n": 1,
+    "save": 1.0
+   },
+   "slack>=10": {
+    "n": 6,
+    "save": 0.0
+   }
+  },
+  "5v3": {
+   "slack<0": {
+    "n": 1,
+    "save": 1.0
+   },
+   "slack>=10": {
+    "n": 11,
+    "save": 0.0
+   }
+  },
+  "5v4": {
+   "slack<0": {
+    "n": 1,
+    "save": 0.0
+   },
+   "slack>=10": {
+    "n": 10,
+    "save": 0.0
+   }
+  },
+  "5v5": {
+   "slack<0": {
+    "n": 1,
+    "save": 0.0
+   },
+   "slack>=10": {
+    "n": 8,
+    "save": 0.125
+   }
+  }
+ },
+ "examples": [
+  {
+   "n_ct": 3,
+   "n_t": 3,
+   "slack": 20.0,
+   "hp_mean": 80.0,
+   "p_save": 0.104193
+  },
+  {
+   "n_ct": 1,
+   "n_t": 3,
+   "slack": 20.0,
+   "hp_mean": 100.0,
+   "p_save": 0.258071
+  },
+  {
+   "n_ct": 1,
+   "n_t": 3,
+   "slack": 2.0,
+   "hp_mean": 100.0,
+   "p_save": 0.604933
+  },
+  {
+   "n_ct": 1,
+   "n_t": 2,
+   "slack": -5.0,
+   "hp_mean": 60.0,
+   "p_save": 0.665026
+  },
+  {
+   "n_ct": 2,
+   "n_t": 1,
+   "slack": 10.0,
+   "hp_mean": 50.0,
+   "p_save": 0.055622
+  },
+  {
+   "n_ct": 1,
+   "n_t": 1,
+   "slack": 15.0,
+   "hp_mean": 10.0,
+   "p_save": 0.086954
+  },
+  {
+   "n_ct": 4,
+   "n_t": 2,
+   "slack": 25.0,
+   "hp_mean": 90.0,
+   "p_save": 0.011982
+  },
+  {
+   "n_ct": 2,
+   "n_t": 4,
+   "slack": 5.0,
+   "hp_mean": 70.0,
+   "p_save": 0.717622
+  }
+ ],
+ "matches": {
+  "train": 30,
+  "val": 5,
+  "test": 5
+ },
+ "seconds": 76.3,
+ "license": "CC BY-NC 4.0 (non-commercial); derived from third-party data, see NOTICE",
+ "attribution": "Pro match data: CounterStrike-Dataset by Anirudhh Ramesh (CC BY-NC 4.0), https://huggingface.co/datasets/ArnieRamesh/CounterStrike-Dataset; map data: awpy-data; Counter-Strike 2 and Dust2 are Valve's."
+}

@@ -8,7 +8,7 @@ import path from 'node:path';
 import crypto from 'node:crypto';
 import assert from 'node:assert/strict';
 import { fileURLToPath } from 'node:url';
-import { makeDecider, rawFromSnapshot, featuresFromRaw, INTENTS } from '../web/js/sim/decide.js';
+import { makeDecider, rawFromSnapshot, featuresFromRaw, INTENTS, retakeSaveProb } from '../web/js/sim/decide.js';
 import { TeamMemory, snapshotView } from '../web/js/brain/knowledge.js';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -44,5 +44,14 @@ for (const [i, c] of fx.cases.entries()) {
     nView++;
   }
 }
+// the measured save-or-retake choice (data/stats/retake.json): JS equals the Python worked examples
+const retake = JSON.parse(fs.readFileSync(path.join(root, 'web', 'data', 'stats', 'retake.json'), 'utf8'));
+let maxR = 0;
+for (const e of retake.examples) {
+  const p = retakeSaveProb(retake, e.n_ct, e.n_t, e.slack, e.hp_mean);
+  maxR = Math.max(maxR, Math.abs(p - e.p_save));
+  assert.ok(Math.abs(p - e.p_save) < 1e-5, `retake ${JSON.stringify(e)}: JS ${p}`);
+}
+console.log(`retake parity: ${retake.examples.length} examples, max |diff| ${maxR.toExponential(2)}`);
 console.log(`decide parity: ${fx.cases.length} decisions (${nContact} in contact), ${fx.names.length} features, max |diff| features ${maxF.toExponential(2)}, probabilities ${maxP.toExponential(2)}; ${nView} view entries equal`);
 console.log('decide parity OK');

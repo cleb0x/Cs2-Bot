@@ -254,6 +254,28 @@ export class RecentEvents {
   }
 }
 
+// The killer of a teammate who just died near this player, if this player knows where he is (his own perception, e.g.
+// the shot he heard, or the call): the target of a trade.
+export function tradeTarget(w, m, view) {
+  if (!m.trade || !(w.t < m.trade.until) || m.trade.killer == null || !view) return null;
+  const e = view.get(m.trade.killer);
+  return e && !e.dead && e.source !== 'none' ? e : null;
+}
+
+// ------------------------------------------------------------------ the CT team's retake or save
+// What pro CT teams chose after the plant in the same situation (cs2bot/stats/build_retake.py ->
+// data/stats/retake.json): P(save) from a logistic fit on the train split of [1, CTs alive, Ts alive, slack / 10,
+// min(slack, 0) / 10, CTs' mean HP / 100], slack = bomb time left - the team's defuse need (rulebrain _defuseNeed).
+// null when the file is missing (the rule brain then always retakes).
+export function retakeSaveProb(doc, nCt, nT, slack, hpMean) {
+  if (!doc || !doc.model || !Array.isArray(doc.model.coef)) return null;
+  const s = Math.max(-20, Math.min(40, slack));
+  const x = [1, nCt, nT, s / 10, Math.min(s, 0) / 10, hpMean / 100];
+  let z = 0;
+  for (let i = 0; i < x.length; i++) z += doc.model.coef[i] * x[i];
+  return 1 / (1 + Math.exp(-z));
+}
+
 // Sample one key of a probability object with the brain's seeded RNG.
 export function sampleIntent(probs, rng) {
   let u = rng(), last = null;
@@ -271,7 +293,7 @@ export function intentProbs(brain, p, m, plan, info) {
   const w = brain.w, D = brain.decider;
   const th = info.threat;
   const view = info.view;
-  const tradeT = m.trade && w.t < m.trade.until && m.trade.killer != null && view ? view.get(m.trade.killer) : null;
+  const tradeT = tradeTarget(w, m, view);
   const hasThreat = !!(th && (th.visible || (th.age < 6 && th.d < 1600)));
   const saveCond = brain.team === 'CT' && info.bomb.state === 'planted';
   const need = p.has_defuser ? w.rules.defuseKit : w.rules.defuseNoKit;
