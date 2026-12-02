@@ -9,6 +9,7 @@ import { fileURLToPath } from 'node:url';
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const readJSON = async (p) => JSON.parse(await fs.readFile(resolve(root, p), 'utf8'));
+let COMMS = null;   // [team-decisions] web/data/stats/comms.json (pro trades), read in main
 const tryJSON = async (p) => { try { return await readJSON(p); } catch { return null; } };
 
 // ---------------------------------------------------------------- thresholds
@@ -190,6 +191,19 @@ function buildRun(file, S, proHeat, combat) {
     if (id) rows.vector('Intent mix', 'Intent mix, declared by the brain', keys, keys.map((k) => id[k] ?? 0), keys.map((k) => ip[k]), 'tv', 'the brain\'s own picks at 8 Hz against pro labels; not like for like, shown for reference', null);
   }
 
+  // [team-decisions] trades (pro: every round of the 40 annotated matches, web/data/stats/comms.json 'trades')
+  const trP = COMMS && COMMS.trades;
+  if (S.trades && trP) {
+    for (const side of ['T', 'CT']) {
+      const g = Object.values(trP).map((q) => q[side]).filter(Boolean);
+      const d = g.reduce((a, q) => a + q.deaths, 0), t = g.reduce((a, q) => a + q.traded, 0);
+      if (d && S.trades[side] && isNum(S.trades[side].rate)) {
+        rows.share('Team play', `Deaths traded within 5 s, ${side}`, S.trades[side].rate, t / d,
+          `the killer is killed by a teammate of the victim within 5 s (bot n ${S.trades[side].deaths} deaths; pro all rounds, n ${d})`, { n: S.trades[side].deaths });
+      }
+    }
+  }
+
   // stuck
   if (S.stuck && isNum(S.stuck.episodes) && rounds) {
     const per100 = (S.stuck.episodes / rounds) * 100;
@@ -360,6 +374,7 @@ The **Pro or bot?** tab plays a ${'25-40'} s clip, drawn with the same \`render.
 const simDir = resolve(root, 'web/data/sim');
 const files = (await fs.readdir(simDir)).filter((f) => /^sim_.*\.json$/.test(f)).sort();
 const proHeat = await readJSON('web/data/stats/heatmaps.json');
+COMMS = await readJSON('web/data/stats/comms.json').catch(() => null);   // [team-decisions] pro trades
 const combat = await readJSON('web/data/stats/combat.json');
 const order = (r) => (r.brains.T === 'rules' && r.brains.CT === 'rules' ? 0 : r.brains.T === 'learned' && r.brains.CT === 'learned' ? 1 : 2);
 const runs = [];
