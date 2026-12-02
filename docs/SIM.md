@@ -1,6 +1,6 @@
 # Simulator
 
-A deterministic 64 Hz top-down Dust2 simulator in which bots play full rounds with only the knowledge their team could have. Everything they do is built from measured pro numbers (`combat.json`, `heatmaps.json`, `utility.json`), the game files (`weapons.json`, `constants.json`, CS2 convars) and the map pack (`nav.json`, `geometry.bin`, `map.json`). Smokes, flashbangs, HE grenades and molotovs / incendiaries are simulated. It has two brains: the **Pro-stats rule brain** (the default) and the **learned brain** (the smoke-test model of `docs/BRAIN.md`). The simulator core is pure ES modules with no DOM, so it runs both in the browser and in Node 22. The Sandbox UI is built on top of the API below; there is no UI tab in this part.
+A deterministic 64 Hz top-down Dust2 simulator in which bots play full rounds with only the knowledge their team could have. Everything they do is built from measured pro numbers (`combat.json`, `heatmaps.json`, `utility.json`, `aim.json`), the game files (`weapons.json`, `constants.json`, CS2 convars) and the map pack (`nav.json`, `geometry.bin`, `map.json`). Smokes, flashbangs, HE grenades and molotovs / incendiaries are simulated. Bullets are traced from the crosshair against CS2-like hitboxes and the map (`ballistics.js`); the crosshair moves by a controller measured from the pros' view angles (`aim.js`). It has two brains: the **Pro-stats rule brain** (the default) and the **learned brain** (the smoke-test model of `docs/BRAIN.md`). The simulator core is pure ES modules with no DOM, so it runs both in the browser and in Node 22. The Sandbox UI is built on top of the API below; there is no UI tab in this part.
 
 ```
 node tools/simulate.mjs --scenario full_round_rifles --rounds 100 --seed 1 --out web/data/sim/sim_rules.json   # 75 s
@@ -9,6 +9,10 @@ node tools/simulate.mjs --scenario full_round_rifles --rounds 4 --seed 1 --brain
 node tools/simulate.mjs --scenario full_round_rifles --rounds 4 --seed 1 --brainT learned --brainCT rules \
     --out web/data/sim/sim_learnedT_vs_rulesCT.json                              # 55 s
 node tests/sim_engine.mjs                                                         # 21 tests, about 20 s
+node tests/sim_aim.mjs                                                            # 8 aim / ballistics tests, about 2 s
+/home/user/cs2-venv/bin/python -m cs2bot.stats.build_aim                         # web/data/stats/aim.json (20 s from the cache, 2.5 min cold)
+node tools/aim_ballistics.mjs --recoil-check                                      # recoil axis grid on pro sprays (--fit: replay settings and hitbox search, 4 min)
+/home/user/cs2-venv/bin/python tools/aim_figure.py                               # docs/img/sim_aim_calibration.png
 NODE_PATH=/opt/node22/lib/node_modules node tests/sim_browser.mjs                # the core in headless Chromium
 NODE_PATH=/opt/node22/lib/node_modules node tools/sim_stills.mjs --scenario full_round_rifles --seed 4 \
     --times 12,36.3,50.8,68.2 --trail 12 --out docs/img/sim_round.png             # radar stills
@@ -45,10 +49,12 @@ The second round (seed 24, "B rush") starts with CT HE grenades on the T approac
 | `web/js/sim/world.js` | World state, the 64 Hz tick, perception, firing, damage, bomb, round end, events |
 | `web/js/sim/nav.js` | Nav mesh: point → area lookup, heights, A* with a funnel, keep-on-nav movement, reachability |
 | `web/js/sim/movement.js` | CS ground movement (friction, acceleration, mode speeds) |
-| `web/js/sim/combat.js` | Hit chance, hitgroups, the CS damage and armor formula, trigger pulls, reload proxies |
+| `web/js/sim/combat.js` | The CS damage and armor formula, trigger-pull lengths, reload proxies (no hit chance: bullets are traced) |
+| `web/js/sim/ballistics.js` | Player hitboxes (19 capsules), CS weapon inaccuracy / spread / recoil, shot ray tracing against hitboxes and the BVH map (the canonical shot model, API in docs/CONTRACTS.md) |
+| `web/js/sim/aim.js` | The crosshair controller of an engagement: onset delay, flick, pre-aimed adjustment, corrections, tracking noise and lag, recoil compensation (parameters from `aim.json`) |
 | `web/js/sim/grenades.js` | Flashbang, HE and molotov / incendiary rules: throws, blindness, damage, fires, extinguishing, team knowledge of fires and detonations |
 | `web/js/sim/utility.js` | The rule brain's grenade use (lineups from `utility.json`) |
-| `web/js/sim/body.js` | Human execution: reaction, flicks, tracking, trigger discipline, counter-strafe, steering, peeks, weapon switching |
+| `web/js/sim/body.js` | Human execution: reaction, the engaged crosshair (through `aim.js`), trigger discipline, counter-strafe, steering, peeks, weapon switching |
 | `web/js/sim/rulebrain.js` | The Pro-stats brain (strategic and reactive layers) |
 | `web/js/sim/learnedbrain.js` | Adapter around `brain.decide()` |
 | `web/js/sim/tactics.js` | Duel odds, arrival-time sampler, peek, cover and likely-angle search |
@@ -61,6 +67,9 @@ The second round (seed 24, "B rush") starts with CT HE grenades on the T approac
 | `tools/sim_pro_reference.py` | Pro round outcomes per buy type, written to `web/data/sim/pro_reference.json` |
 | `cs2bot/stats/build_utility.py` | Pro grenade usage and grenade rules measured from the 40 annotated matches, written to `web/data/stats/utility.json` |
 | `cs2bot/stats/build_behaviour.py` | Pro view, movement and grenade reactions at 64 Hz (the grenade-reaction parameters and the "Movement and view" reference), written to `web/data/stats/behaviour.json` |
+| `cs2bot/stats/build_aim.py`, `aim_measure.py` | The pros' aim mechanism measured from the 64 Hz view angles of the 40 annotated matches, written to `web/data/stats/aim.json`; runs `tools/aim_ballistics.mjs` |
+| `tools/aim_ballistics.mjs` | Replays every recorded pro gun shot through `ballistics.js` (Monte Carlo over the spread) and compares with the recorded `player_hurt`; the result is the `ballistics` block of `aim.json` |
+| `tools/aim_figure.py` | `docs/img/sim_aim_calibration.png` (ballistic calibration, crosshair error at the first shot, hit rate by bullet) |
 | `tools/sim_compare.mjs`, `tools/sim_timeline.mjs` | Realism targets of runner summaries (outcomes, reach, reaction, pulls, heatmap correlations); deaths by phase and alive counts at the plant against pro numbers |
 
 **Tick order** (`World.step`, dt = 1/64 s):
@@ -73,8 +82,8 @@ The second round (seed 24, "B rush") starts with CT HE grenades on the T approac
    - both team memories update every tick.
 4. Brains decide.
 5. Bodies run: aim, steering and trigger.
-6. Movement physics and nav containment.
-7. Actions: reload, weapon switch, plant and defuse, fire, bomb pickup.
+6. Movement physics and nav containment; then the weapon state of every player advances (accuracy penalty recovery, recoil index, aim-punch decay; `ballistics.js` `GunState`).
+7. Actions: reload, weapon switch, plant and defuse, fire (a traced bullet), bomb pickup.
 8. The bomb clock runs.
 9. Round end is checked.
 10. Recorder hooks run.
@@ -210,17 +219,19 @@ Measured in the tests:
 
 ### Combat (`combat.js`, `world.fire`)
 
+A shot is a bullet: it leaves the eye along the crosshair, plus the aim punch of the recoil, plus the CS spread draw, and the first hitbox or wall on that ray decides what happens (`ballistics.js`, below). There is no hit-probability table and no drawn hitgroup in the shot path any more: `combat.json` `hit_prob` and the headshot shares are validation targets (Results).
+
 | Rule | Value | Source |
 |---|---|---|
 | Fire rate, magazine, reserve | `cycle_time`, `clip`, `reserve` | `weapons.json` |
 | Reload time | Community CS2 values per weapon (AK 2.43 s, M4 3.07 s, AWP 3.67 s, USP-S 2.17 s, ...); category fallback | No game-file source (`weapons.json` and `constants.json` have none). Unverified proxy. |
-| Per-shot P(hit) | `hit_prob[category][standing or moving][distance bin]`; a null bin takes the nearest non-null bin | `combat.json`. "Moving" means speed > 34% of max speed, as in the measurement. |
-| Spray decay | Shot k of a trigger pull × `sprayFactor(k)` (1 for k ≤ 3, then −7% per shot, floor 0.4), divided by its expectation over the measured pull-length mix at that distance. This keeps the table mean and moves hits toward the first bullets. | Shape is an assumption; mean from `combat.json` |
-| Aim error | P(hit) is full while the error ≤ target half-width (atan 14/d) + 1.5°, then falls linearly to 0 over 6° more. The error is the 3-D angle between the view and the aim point (z + 52, ducking z + 36). | The measured population had the target within a 10° cone |
-| Hit needs LOS | Eye to aim point, or eye to head; a smoke on the line blocks the shot | `los.js` |
-| Hitgroup | Head with the measured head share of hurts (rifle 20.6%, pistol 33.4%, sniper 14.7%, SMG 22.9%); otherwise chest 45%, stomach 20%, arms 15%, legs 20% | `combat.json` `hs_detail`. The body split is an assumption (no measurement). |
-| Damage | `damage × range_mod^(d/500) × mult`; mult is head = `hs_mult` (4.0; M4A1-S 3.475), stomach 1.25, chest and arms 1.0, legs 0.75 | `weapons.json`; CS2 multipliers |
+| The bullet | Eye (64.06 above the feet, 46.04 crouched) along the view + bullet punch + spread, traced against the 19 hitbox capsules of every other living player and the map mesh (BVH); the first hit wins | `ballistics.js` `traceShot` |
+| Smokes | Do not stop bullets (as in CS2); they stop vision, so a bot shoots into a smoke only at a target it still sees | CS2 |
+| Penetration | Out of scope: a wall or box stops every bullet (pros' wallbang hurts are excluded from the validation) | Gap |
+| Hitgroup | The group of the capsule hit: head, neck, chest, stomach, arm, leg | Hitboxes below |
+| Damage | `damage × range_mod^(d/500) × mult`; mult is head = `hs_mult` (4.0; M4A1-S 3.475), stomach 1.25, chest, neck and arms 1.0, legs 0.75; d = the bullet's travel distance | `weapons.json`; CS2 multipliers. The neck multiplier is checked on pro hurts (an M4A4 neck hit at 520 u did 22 health + 4 armor, as a chest hit). |
 | Armor | If armored (head only with a helmet, never legs): health = dmg × armor_ratio / 2, armor −= (dmg − health) × 0.5; if that exceeds the armor, health = dmg − armor / 0.5 | `CCSPlayer::OnTakeDamage` |
+| Friendly fire | A bullet that hits a teammate does 0.33 of the damage; bodies hold the trigger while a teammate is on the line of fire in front of the target (CS2 shows a friendly-fire warning on the crosshair) | `ff_damage_reduction_bullets` 0.33 (gamemode_competitive.cfg) |
 
 Test cases:
 
@@ -229,27 +240,94 @@ Test cases:
 - An AWP chest shot kills an armored player at 200 to 3,000 u.
 - A USP-S chest shot at 500 u on 100 armor: 16 health and 7 armor.
 - Legs ignore armor (AK: 27).
-- Stomach × 1.25 (AK: 45).
+- Stomach × 1.25 (AK: 45); neck = chest.
 
-### Body (`body.js`): human-like execution, parameters from `combat.json`
+### Ballistics (`ballistics.js`)
 
-**Reaction.** When an enemy appears, the yaw error to him is computed.
+The canonical shot model: the simulator's bullets and the replay of recorded pro shots (`tools/aim_ballistics.mjs`) both go through it. API in docs/CONTRACTS.md ("Simulator").
 
-- **Already aimed (< 5°):** the reaction time RT is drawn from `reaction_ms.quantiles_given_aimed_at_appearance`. The player starts tracking after min(0.55 RT, 0.16 s).
-- **Flick needed:**
-  - one uniform u draws both the time to aim T_aim (`time_to_aim_ms.quantiles_when_not_already_aimed`) and RT (`quantiles_given_flick_needed`), so fast players flick and shoot fast;
-  - the flick takes D = 0.07 + 0.035 log2(1 + amplitude / 4°) s (Fitts-style; 0.18 s for 30°);
-  - it starts after a perception delay T_aim − s*·D, where s* is the fraction of a minimum-jerk movement at which the error falls below 5°;
-  - the first shot comes at max(RT, T_aim) at the earliest.
-- **Quantile functions** are linear between the measured p10 to p90. The tails go to 0.6 × p10 and to the 99th percentile of `reaction_ms.samples` (1.5 s for the time to aim).
-- **Decision time:** the measured reaction includes the mechanical delays the body simulates on top of the drawn RT (2-tick perception, the last aim correction, the counter-strafe stop), so the drawn RT is the measured quantile minus 40 ms (floored at 0.6 × p10). Calibration: with it the simulated reaction given aimed / flick is 281 / 375 ms (pro 281 / 359); without it 313 / 406 ms.
-- The trigger pull, and with it the counter-strafe, is planned as soon as the enemy is noticed (before: 0.12 s before RT), so stopping overlaps the reaction instead of adding to it.
+**Hitboxes.** 19 capsules per player (head, neck, 4 spine segments, pelvis, upper / lower arms, hands, upper / lower legs, ankles), placed from the player's position, yaw and duck amount (standing and crouched poses, interpolated).
+
+| Item | Value | Source |
+|---|---|---|
+| Surface area of each capsule | head 361.39, neck 185.04, spine_0..3 686.12 / 727.64 / 802.49 / 691.15, pelvis 693.66, upper leg 791.94, lower leg 626.05, ankle 232.77, upper arm 369.07, lower arm 301.71, hand 117.78 / 119.81 u² | CS2 values datamined by Ansimist (2023, "CS2 vs CS:GO hitbox surface area" spreadsheet) |
+| Radii, centres, axes (rifle-holding pose) | Head r 4.2 at 66 above the feet, chest r 5.8-6.3, legs r 4.3-5.0, arms r 2.0-3.3; each capsule's length is solved from its cited area, L = (A − 4πr²) / (2πr) | **Proxies** (no public CS2 dump): proportions of the 72-unit player. The standing top of the head is at 72.8, the crouched one at 54.8 (CS2 hulls 72 / 54). |
+| Fitted placements | Upper chest (spine_3) at 59 (anatomical guess 53), spine_2 at 52 (48), spine_1 counted as chest (CS:GO's hitgroup of that bone is not documented) | **Fitted** to 57,322 recorded pro shots (the population before the loader fix of PR #16; 59,433 now) by the hitgroup log-likelihood (`aim_ballistics.mjs --fit`, greedy search over the head, neck, chest heights, the arms' offset and the spine_1 group, each capsule keeping its cited area) |
+| Eye height | 64.06 standing, 46.04 crouched | CS:GO `VEC_VIEW` / `VEC_DUCK_VIEW` (CS2 keeps the 72 / 54 hulls); proxy for CS2. The sim world moves the eye with the duck state. |
+
+**Inaccuracy and spread** (CS `GetInaccuracy` / `FX_FireBullets` rules, every value from `weapons.vdata`):
+
+| Item | Rule | Source |
+|---|---|---|
+| Base inaccuracy | `inaccuracy_stand` or `inaccuracy_crouch` (the `_alt` value scoped / silencer on) | `weapons.json` (weapons.vdata `m_flInaccuracyStand/Crouch`, two-mode) |
+| Fire penalty | + `inaccuracy_fire` per bullet, decaying to the base with `recovery_time_stand/crouch` (×10 per recovery time), the recovery time ramping to the `_final` value between the recovery transition bullets | weapons.vdata `m_flInaccuracyFire`, `m_flRecoveryTime*`, `m_nRecoveryTransition*Bullet` |
+| Movement | + `inaccuracy_move` × k, k = 0 below 34% of the max speed, 1 at 95%, raised to the power 0.25 when not walking | CS:GO `GetInaccuracy`; the exponent is a **proxy** (checked on moving pro shots: power 1 scores worse) |
+| Air | + `inaccuracy_jump` when not on the ground | weapons.vdata (the sim does not jump) |
+| Draw | Radius uniform in [0, inaccuracy] at a uniform angle, plus a second draw uniform in [0, `spread`] | CS `FX_FireBullets` |
+| Snipers | Scoped = the `_alt` values (AWP 0.002 instead of 0.081 rad standing) | weapons.vdata `m_nZoomLevels` and two-mode fields |
+
+**Recoil.** Each bullet adds an aim-punch impulse from the weapon's recoil table: angle `recoil_angle` ± `recoil_angle_variance`, magnitude `recoil_magnitude` ± `recoil_magnitude_variance`, generated with the weapon's `recoil_seed` by Valve's uniform random stream (the CS:GO generator; full-auto weapons blend each draw with the previous one, 0.55). The punch decays (CS:GO `DecayAimPunchAngle`: exponential 8 / s, linear 18 °/s, velocity decay 4.5 / s); the first 4 bullets are suppressed to 0.75-1; the bullet leaves at eye + punch × 2 (`weapon_recoil_scale`). These CS:GO constants are not in CS2's convars, so they are **proxies**. The CS2 spray patterns themselves are not public, so the table is a reconstruction. The recoil index relaxes with the accuracy penalty once the weapon is ready (proxy rule).
+
+The kick is scaled per axis by factors **fitted** on 15,248 recorded pro rifle spray shots (bullets 2+ of a pull, hit + hitgroup log-likelihood over a 6 × 3 grid, `aim_ballistics.mjs --recoil-check`): vertical × 0.9, sideways × 0.5. Re-checked after the loader fix on 15,628 spray shots with a 5 × 3 grid around that point (vertical × 0.8-1.2, sideways × 0-2 relative to it): the chosen point is still the best by both log-likelihoods. On those shots the replay predicts 13.1% hits against 14.5% recorded (head share of hits 10.6 against 9.0%); with about the unscaled table (relative × 1.1 / × 2) 11.6% (head share 12.8%). The sideways pattern of the CS:GO generator is not where the CS2 bullets went (the pros' horizontal eye movement is uncorrelated with it, r² = 0).
+
+### Ballistics validation: recorded pro shots replayed
+
+`tools/aim_ballistics.mjs` takes every gun shot of the 40 annotated matches (803 rounds) with an enemy within 25° (76,306 shots), places every player near the line of fire with his recorded position, yaw and duck amount, rebuilds the shooter's weapon state (accuracy penalty, recoil index, punch) from his shot history, casts 48 bullets from the recorded eye along the recorded view with the spread model, and compares the predicted hit / hitgroup with the recorded `player_hurt` of that shot. Replay settings (they describe how the 64 Hz record relates to the real shot, they are not part of the bots' model; chosen by `--fit` on the log-likelihood): the view of the shot tick with a sub-tick moment between the previous and the shot tick, victims 4 ticks back (lag compensation), an extra 0.3° angular and 8 u positional noise for what the record cannot show. Population: an alive enemy within 10° of the view (head or chest reference), no wallbang hurt: 59,433 shots.
+
+| Population | Shots | Predicted hit rate | Recorded | Head share of hits, predicted / recorded |
+|---|---|---|---|---|
+| All | 59,433 | 13.9% | 14.9% | 11.7 / 12.7% |
+| Annotated-visible target in the cone (the `combat.json` population) | 27,725 | 24.5% | 22.6% | 12.1 / 9.3% |
+| Enemy in the cone, not annotated visible | 31,708 | 4.5% | 8.1% | 10.0 / 20.9% |
+| Val + test matches only | 13,099 | 15.2% | 15.2% | 11.7 / 12.9% |
+| Rifles / pistols / SMGs / snipers | 42,564 / 11,403 / 3,719 / 1,737 | 12.8 / 16.9 / 18.7 / 8.6% | 14.0 / 13.3 / 23.6 / 29.2% | |
+
+By distance (standing shooter; predicted / recorded hit rate per shot):
+
+| Distance (u) | 0-500 | 500-1000 | 1000-1500 | 1500-2000 | 2000-3000 |
+|---|---|---|---|---|---|
+| Rifle, standing | 25.0 / 24.4% | 17.2 / 18.7% | 12.4 / 13.7% | 5.6 / 7.2% | 2.1 / 5.0% |
+| Rifle, moving | 15.8 / 13.3% | 7.7 / 7.1% | 3.9 / 4.4% | 1.6 / 2.9% | 1.0 / 2.5% |
+| Pistol, standing | 28.3 / 19.2% | 21.3 / 16.0% | 14.9 / 12.3% | 11.3 / 8.3% | 4.0 / 6.5% |
+
+By bullet of a rifle pull (predicted / recorded): 1st 12.3 / 12.5%, 2nd 15.5 / 16.7%, 3rd-4th 14.7 / 16.8%, 5th-7th 11.8 / 13.0%, 8th-12th 8.8 / 8.9%, 13th+ 5.3 / 7.7%. Hitgroups of the hits, predicted / recorded: chest 45.8 / 54.5%, arm 25.6 / 12.9%, head 11.7 / 12.7%, stomach 7.8 / 14.2%, leg 9.1 / 5.0%, neck 0 / 0.8%. Reliability (shots grouped by predicted P(hit)): 0-2% → 5.7% recorded, 10-25% → 14.3%, 25-50% → 31.1%, 50-75% → 50.6%, 75-90% → 55.9%.
+
+What this says:
+
+- Rifles, which decide the simulated rounds, are within 1-2 points per distance bin up to 1,500 u and per bullet of a spray; the model is a little too hard beyond 1,500 u.
+- The arms are hit twice as often as recorded and the stomach half as often: the arm capsules of the proxy pose sit too far in front of the torso (arms take the chest multiplier, so damage is affected only through the 1.25 stomach multiplier).
+- Pistols are too easy (16.9 against 13.3%), SMGs and above all snipers too hard (8.6 against 29.2%). The sniper gap is most likely the scope state and timing at the shot (pros unscope right after the shot, and the 64 Hz record cannot tell a quick-scope's sub-tick moment); the simulated rounds have no AWPs.
+- 3,256 recorded hurts come from shots with no enemy within 10° of the recorded view (the replay explains 34 of them); 39% of the hits outside the annotated cone are headshots. These are fast flick shots whose sub-tick view the 64 Hz record cannot show, and very close targets; they are a part of the pros' headshots that no model on the recorded view can reproduce.
+
+### Aim (`aim.js`): the crosshair mechanism measured from pro view angles
+
+`cs2bot/stats/build_aim.py` measures, for every appearance in the 40 annotated matches (an enemy becomes visible in `visibility.parquet` after ≥ 0.5 s unseen, the rule of `combat.json`; 21,425 appearances in 803 rounds), the angular error between the pro's crosshair and the enemy's head (66 above the feet, 18 lower crouched) and chest (48) over 1.5 s at 64 Hz. Submovements are detected on the speed of the view toward the target (> 60 °/s for 2 ticks starts one; its onset is traced back to 20 °/s; it ends below 20% of its peak). The bots' crosshair runs the controller below; each step plays the measured distribution, nothing in it is a hit or outcome probability.
+
+| Step | Bot | Measured (aim.json) |
+|---|---|---|
+| 1. Onset delay | A flick-needed appearance (yaw error ≥ 5°) draws (onset delay, first shot after the flick's end) jointly from one of 600 pro flick engagements with a shot | Onset p10 / p50 / p90 78 / 219 / 453 ms; shot after the flick's end −31 / 31 / 469 ms; first shot 250 / 422 / 953 ms after the appearance (2,068 engagements; Spearman of onset and post-flick delay −0.08) |
+| 1b. Already turning | A crosshair that is already turning toward the enemy faster than 60 °/s at the appearance keeps going: no onset delay | 16.8% of the pros' 6,791 flick-needed appearances (`flick.appearance_cases`); 53.6% start a detected flick after the appearance, 26.7% show no submovement (the error closes slowly or the target walks into the crosshair; first shot p50 328 ms against 391 ms after a detected flick) |
+| 2. Primary flick | Minimum-jerk movement; duration D = 0.083 + 0.011 log2(1 + A) s × lognormal(0.363); endpoint gain along the movement and perpendicular scatter from the amplitude table (the tracking noise at the end is removed in quadrature) | 5,401 flicks: amplitude p50 22°; gain 0.87 / 0.81 / 0.76 / 0.69 / 0.51 (sd 0.19-0.55) and perpendicular sd 1.34 / 1.94 / 2.44 / 3.38 / 3.70° at A = 8 / 14 / 29 / 52 / 113°; D from peak speed (1.875 A / v_peak) |
+| 2b. Already aimed | Offset ≤ 5° from the aim point: one small adjustment with the measured gain; its scatter is measured in units at the target (about constant over distance) and converted at the target's distance | 7,752 appearances: gain 0.81-0.89, along-scatter 16-24 u, across 11-12 u at the first shot (A = 0.6 to 4.2°) |
+| 3. Corrections | After the measured gap, a corrective submovement if the error left exceeds the player's threshold, drawn from the measured share of flicks corrected by error left; gain N(0.68, 0.40) | Share corrected 11% at < 1° error, 28% at 3-5°, 45% at 5-8°, 62-63% at 12-40° (50% at 8.5°); gap p50 188 ms |
+| 4. Tracking | Ornstein-Uhlenbeck noise, sd by distance, τ 0.14 s, and a lag of 0.025 s × the target's angular speed | 9,543 tracking runs (505,560 ticks): sd 1.08 / 1.03 / 0.91 / 0.75 / 0.56 / 0.50° at 240 / 479 / 804 / 1,200 / 1,769 / 2,421 u; lag-1 autocorrelation 0.895; lag 0.025 s |
+| 5. Aim point | The measured crosshair height at the first shot: head centre − 7.3 u (standing target), + 2.2 u (crouched); the head or the chest centre instead when that point is behind cover and they are not (map mesh, checked when the target is picked and every 8 ticks; a change re-aims with a corrective submovement) | 4,292 / 562 first shots with the crosshair horizontally on the body: aim height p25 / p50 / p75 52.0 / 58.7 / 63.6 u on standing targets |
+| 6. Recoil | The eye is pulled down by 0.91 × the bullet punch (vertical), not sideways | Rifle bullets 2+ at a visible enemy: eye vertical error = 0.80 + 0.91 × modelled kick (r² 0.63, 31,183 shots); horizontal slope 0.02 (r² 0) |
+
+The first shot of an engagement goes at the flick's end plus the measured delay; already aimed, at the measured reaction given aimed (`combat.json`, minus the 40 ms mechanical delay, as before). A later trigger pull waits until no submovement is in progress (the crosshair has settled). The tap / burst / spray choice, its lengths and the counter-strafe stay as before (Trigger discipline).
+
+### Body (`body.js`): human-like execution, parameters from `combat.json` and `aim.json`
+
+**Reaction.** When an enemy appears, the yaw error to him (aim point z + 52) is computed.
+
+- **Already aimed (< 5°):** the decision time RT is drawn from `reaction_ms.quantiles_given_aimed_at_appearance` minus the 40 ms mechanical delay the body adds (2-tick perception, the stop; floored at 0.6 × p10; quantile functions linear between p10 and p90, tails to 0.6 × p10 and the 99th percentile of the samples). The player notices the enemy after min(0.55 RT, 0.16 s): the crosshair makes the measured pre-aimed adjustment (Aim, step 2b) and the first shot goes at RT.
+- **Flick needed:** onset delay and post-flick delay are one joint pro sample (Aim, step 1), unless the crosshair is already turning toward the enemy (step 1b). The reaction (appearance to first shot) emerges from onset + flick duration + post-flick delay + the stop.
+- The trigger pull, and with it the counter-strafe, is planned as soon as the enemy is noticed, so stopping overlaps the reaction instead of adding to it.
 
 **Aim.**
 
-- A flick is a minimum-jerk curve toward the moving target, overshooting by N(4%, 5%) of the amplitude (clipped to −8% … 20%).
-- Then a critically damped tracking spring takes over (ω = 22 rad/s, up to 900°/s), with tremor (Ornstein-Uhlenbeck, sd 0.3°, τ 0.15 s). This produces the micro-corrections.
-- Without a target the crosshair moves with a softer spring (ω = 15 rad/s, up to 540°/s; was 9) toward the brain's look target; a 30° change is within 5° after about 0.22 s. Turning away from a flash, and for 0.3 s the turn back, use the tracking spring (pros: 90% of the turn in p50 0.20 s, peak p50 883°/s).
+- **Engaged:** the crosshair is the aim point on the target (step 5) plus the controller's offset (`aim.js`, steps 1-4) minus the recoil compensation (step 6). The bullets then go where that crosshair, the aim punch and the spread put them.
+- Without a target the crosshair moves with a critically damped spring (ω = 15 rad/s, up to 540°/s) toward the brain's look target; a 30° change is within 5° after about 0.22 s. Turning away from a flash, and for 0.3 s the turn back, use ω = 22 rad/s, up to 900°/s (pros: 90% of the turn in p50 0.20 s, peak p50 883°/s). Idle looking and grenade reactions belong to the behaviour model (Grenade reactions).
 - For 1 s after losing a target, the player keeps aiming at its last seen position.
 - After a hit by an unseen attacker, the player turns to the attacker's position as the team knows it (shot sound).
 
@@ -257,8 +335,9 @@ Test cases:
 
 - Each trigger pull is a tap, a burst (2-4) or a spray (5 + geometric), drawn from `burst[category]` at the target distance.
 - The spray-length mean is solved from `overall.mean_shots_per_run`: rifle 8.4, pistol 5.7, SMG 10.1.
-- A pull starts when the error is below max(2.5 × the fire threshold, 12°). The first shot needs the error ≤ max(2.2°, half-width + 1.5°); later shots of a burst or spray go out at `cycle_time` while the error is ≤ max(2.5 × that threshold, 6°) (the hit chance falls with the error).
-- A burst or spray cut by the target's death or loss of sight goes on for 2-3 more bullets (2, +1 with P 0.5: about 0.2-0.3 s to react at 600 rpm), never beyond the planned pull length. Both rules are calibrations toward the measured rifle pull shares (see Results).
+- The first shot of an engagement goes at the measured time (above); a later pull waits until no submovement of the crosshair is in progress (the crosshair has settled); the bullets of a burst or spray go out at `cycle_time` wherever the crosshair is. There is no error threshold any more: a miss is a bullet that missed.
+- A teammate on the line of fire in front of the target holds the trigger (`rayPlayers` against the teammates' hitboxes).
+- A burst or spray cut by the target's death or loss of sight goes on for 2-3 more bullets (2, +1 with P 0.5: about 0.2-0.3 s to react at 600 rpm), never beyond the planned pull length (a calibration toward the measured rifle pull shares; open issue).
 - Between pulls the player waits `recovery_time_stand` × U(0.7, 1.3) (sprays × U(0.5, 1)). Snipers take one shot per pull.
 
 **Counter-strafe.**
@@ -526,6 +605,10 @@ Round i uses seed `seed + i`. The definitions mirror the pro measurements, so th
                  share_fired_within_1_5s_given_not_prefired, samples[<=500] },
   time_to_aim_ms: { share_already_aimed_at_appearance, quantiles_when_not_already_aimed, share_not_aimed_within_1_5s },
   hit_prob: { <cat>: { bins, standing[5], moving[5], n_standing, n_moving, overall } },
+  aim: { head_error_deg_first_shot, ..._given_aimed, ..._given_flick, head_error_deg_later_shots, head_error_deg_first_shot_hits,
+         aim_height_first_shot_standing_target, aim_height_first_shot_crouched_target,
+         head_error_deg_first_shot_by_distance: [{ lo, hi, p10..p90, n, hit_rate }], rifle_hit_rate_by_shot_index: [{ shots, n, hit_rate }],
+         hurt_hitgroups: { <cat>: { n, head, neck, chest, stomach, arm, leg } }, ttk_s: {p10..p90, n}, n_shots, n_first },
   counter_strafe: { share_under_34pct_max_speed, by_category: {<cat>: {n, share_under_34pct_max_speed}} },
   shots_per_kill, hs_rate: { <cat>: {rate, kills} },
   burst: { <cat>: { bins, tap[5], burst[5], spray[5], n[5], overall: {n_runs, tap, burst, spray, mean_shots_per_run} } },
@@ -557,6 +640,8 @@ Definitions:
 - **Time to aim:** the first tick with a yaw error < 5°.
 - **Trigger pulls:** a gap of more than 1.5 cycle times ends a pull. The distance is that of the first shot with a target.
 - **Moving:** speed > 34% of max speed.
+- **Hit table** (`hit_prob`): shots with the target within 10° of the crosshair (to his feet + 48), the population of `combat.json`; a hit is a bullet that hurt an enemy. Before the traced bullets every shot at a target counted.
+- **Aim block** (`aim`): the definitions of `aim.json` `shots`: the crosshair's angle to the target's head centre at each shot at him, `first` = the first shot after his appearance (within 1.5 s, not a pre-fire), aim height = the crosshair's height above his feet at his distance (only where the crosshair is horizontally within 16 u of his axis); hitgroups of bullet `hurt`s on enemies; TTK = first shot of the engagement to the kill by the same player within 1.5 s of the appearance. `reference.aim` holds the pro numbers (`aim.json`), `reference.hurt_head_share` the head share of all pro bullet hurts (`combat.json` `hs_detail`).
 - **Duels:** first damage between two players followed by a kill within 4 s.
 - **Grenades:** detonations per round by the thrower's side (`smoke`, `flash`, `he`, `molotov` events, as `utility.json` counts detonations); blinds of at least 0.1 s; damage to enemies only (HE `hurt`s and fire ticks).
 - **Behaviour:** the 64 Hz definitions of `behaviour.json` applied to the simulated trajectories (`recorder.js` `behaviourTracker` / `behaviourMetrics`, mirroring `build_behaviour.py`; listed under "Movement, view and grenade reactions" below). `turned` in the curves is the share of players who turned ≥ 60° away (`out` for molotov / HE: out of reach at the landing). `attachRecorder(world, { behaviour: false })` turns the tracker off.
@@ -661,11 +746,65 @@ Reading it:
 
 ## Results: rule brain on `full_round_rifles`
 
-`sim_rules.json` is the committed 100-round run (seeds 1-100, intent labels on); on it the current code gives T 47%, plants 77%. A 100-round win rate has a standard error of about 5 points, so each before/after comparison uses more rounds: 300 rounds (seeds 1-300) for the behaviour pass, and 1,200 rounds (seeds 20001-21200, `--no-labels`) for the previous pass (main `5b5a62e` against its result; there the code before that pass gave a T win rate of 56.1 ± 1.4%, and the 51% of the earlier `sim_rules.json` was a favourable draw of seeds 1-100). The comparison group is the pro **full-buy** rounds (both teams with at least 4 players with armor and a rifle or sniper); pro durations and plant times are live time, so they include tactical pauses (17% of full-buy rounds last more than 120 s).
+`sim_rules.json` is the committed 100-round run (seeds 1-100, intent labels on). A 100-round win rate has a standard error of about 5 points, so each before/after comparison uses more rounds: 300 rounds for the aim pass (seeds 1-100 and 20001-20200) and for the behaviour pass (seeds 1-300), and 1,200 rounds (seeds 20001-21200, `--no-labels`) for the earlier pass (main `5b5a62e` against its result; there the code before that pass gave a T win rate of 56.1 ± 1.4%, and the 51% of the earlier `sim_rules.json` was a favourable draw of seeds 1-100). The comparison group is the pro **full-buy** rounds (both teams with at least 4 players with armor and a rifle or sniper); pro durations and plant times are live time, so they include tactical pauses (17% of full-buy rounds last more than 120 s).
+
+### Aim and ballistics pass: before / after
+
+"Before" = main `235fd48` (the behaviour pass merged; hit-probability table, drawn hitgroups, Fitts flick with a tracking spring; main `c1c6eec` adds the Pros vs bots drivers, which do not change normal play); "after" = this branch (measured aim controller, traced bullets, with the behaviour pass). Values are 100 rounds (seeds 1-100) · 300 rounds (seeds 1-100 and 20001-20200 pooled; all with the same recorder, the before runs and the 200 extra after runs with `--no-labels`). On 300 rounds a win rate has a standard error of about 2.9 points. Pro = full-buy rounds (outcomes) or all rounds (`combat.json`, `aim.json`).
+
+| Measure | Before | After | Pro |
+|---|---|---|---|
+| T win | 47.0 · 50.7% | 48.0 · 50.0% | 50.8% |
+| Plant rate | 77.0 · 75.0% | 72.0 · 67.0% | 56.9% |
+| `ct_killed` / `t_killed` | 14 / 16 · 13.3 / 16.7% | 12 / 13 · 11.7 / 15.0% | 31.0 / 32.4% |
+| `bomb_exploded` / `bomb_defused` / `time_ran_out` | 33 / 32 / 5 · 37.3 / 25.3 / 7.3% | 36 / 24 / 15 · 38.3 / 17.0 / 18.0% | 19.8 / 11.3 / 5.5% |
+| Kills per round | 6.56 · 6.32 | 5.98 · 5.91 | 6.69 |
+| Deaths per round before the plant, T / CT | 2.33 / 2.26 · 2.39 / 2.25 | 2.38 / 1.86 · 2.47 / 1.93 | 3.02 / 2.42 |
+| Shots per kill | 14.9 · 14.6 | 27.2 · 27.9 | 16.7 (all rounds; rifles 19.5) |
+| Rifle headshot kills | 57.1 · 57.5% | 38.8 · 40.1% | 54.0% |
+| Head share of rifle bullet hurts | (drawn: 20.6%) | 13.0% (300 rounds) | 20.6% of all hurts; 12.7% of the hits the replay can see |
+| Rifle P(hit), standing, 0-500 / 500-1000 / 1000-1500 / 1500-2000 u | 30.6 / 27.7 / 23.4 / 17.8% · 30.7 / 29.5 / 22.9 / 16.7% | 31.0 / 17.8 / 13.0 / 12.3% · 29.1 / 18.4 / 13.6 / 13.5% | 28.1 / 26.1 / 21.4 / 18.8% |
+| Rifle P(hit), moving, 0-500 / 500-1000 / 1000-1500 u | 20.2 / 11.0 / 7.3% · 17.5 / 11.0 / 8.4% | 19.7 / 9.0 / 0.7% · 21.9 / 7.3 / 2.8% | 15.7 / 10.0 / 8.1% |
+| Rifle P(hit) overall (target within 10° of the crosshair) | 24.9 · 25.3% | 18.7 · 18.3% | 22.5% |
+| Reaction p10 / p25 / p50 / p75 / p90 (ms) | 141 / 203 / 297 / 484 / 750 · 135 / 208 / 302 / 479 / 755 | 141 / 219 / 328 / 500 / 859 · 130 / 214 / 333 / 522 / 854 | 141 / 234 / 297 / 406 / 641 |
+| Reaction p50 given aimed / flick (ms) | 266 / 344 · 276 / 344 | 297 / 391 · 292 / 391 | 281 / 359 |
+| Time to aim p50, not already aimed (ms) | 156 · 156 | 188 · 188 | 281 |
+| Already aimed at appearance | 53.1 · 54.1% | 54.7 · 55.7% | 65.3% |
+| Duel won by the player who stands, against a moving one | 0.683 · 0.687 | 0.726 · 0.757 | 0.734 |
+| Duel won by the player who dealt the first damage | 0.778 · 0.749 | 0.876 · 0.867 | 0.84 |
+| Kill distance p50 (u) | 648 · 636 | 563 · 597 | |
+| Rifle pulls tap / spray, shots per pull | 23.0 / 35.6%, 3.99 · 23.4 / 34.4%, 3.88 | 21.4 / 38.9%, 4.21 · 21.7 / 38.6%, 4.19 | 33.5 / 36.9%, 4.32 |
+| Counter-strafe (shots below 34% of max speed) | 88.1 · 88.2% | 89.2 · 89.4% | 81.3% |
+
+The simulated aim against the pros (after, 100 rounds of `sim_rules.json`; the first two rows pool 300 rounds; pro = `aim.json`):
+
+| Measure | Bot | Pro |
+|---|---|---|
+| Rifle hit rate by bullet of the pull, 1 / 2 / 3-4 / 5-7 / 8-12 / 13+ | 21.3 / 20.1 / 18.5 / 15.9 / 10.6 / 6.9% (target within 10° of the crosshair) | 12.5 / 16.7 / 16.8 / 13.0 / 8.9 / 7.7% (an enemy within 10° of the recorded view) |
+| Hitgroups of rifle bullet hurts: head / chest / stomach / arm / leg | 13.0 / 51.1 / 6.0 / 24.0 / 5.9% | 12.7 / 54.5 / 14.2 / 12.9 / 5.0% (hits of the replay population); 20.6% head over all rifle hurts |
+| Crosshair error to the head at the first shot, p10 / p25 / p50 / p75 / p90 (°) | 0.58 / 1.11 / 2.50 / 6.15 / 16.69 | 0.46 / 0.84 / 1.73 / 4.19 / 11.51 |
+| ... already aimed | 0.48 / 0.87 / 1.63 / 3.63 / 8.48 | 0.38 / 0.70 / 1.29 / 2.49 / 4.83 |
+| ... after a flick | 0.92 / 1.92 / 4.51 / 10.59 / 23.24 | 0.76 / 1.54 / 3.96 / 11.86 / 25.26 |
+| ... later shots (includes the pull-down against the recoil) | 1.26 / 2.48 / 4.95 / 8.78 / 16.79 | 0.85 / 1.61 / 3.42 / 7.49 / 13.25 |
+| ... first shots that hit | 0.37 / 0.68 / 1.34 / 2.76 / 4.80 | 0.35 / 0.61 / 1.04 / 1.82 / 3.33 |
+| First-shot error p50 at 0-500 / 500-1000 / 1000-1500 / 1500-2000 / 2000-3000 u (°) | 4.27 / 2.10 / 1.63 / 0.92 / 0.96 | 3.89 / 1.71 / 1.08 / 0.75 / 0.59 |
+| First-shot hit rate by the same distances | 30.8 / 20.4 / 14.3 / 10.8 / 8.2% | 15.3 / 14.1 / 13.4 / 16.4 / 19.3% |
+| Aim height at the first shot on a standing target, p10 / p25 / p50 / p75 / p90 (u above the feet) | 40.4 / 50.2 / 58.0 / 66.1 / 76.1 | 42.4 / 52.0 / 58.7 / 63.6 / 68.1 |
+| Time to kill, p10 / p25 / p50 / p75 / p90 (s) | 0.11 / 0.28 / 0.44 / 0.66 / 0.95 | 0.09 / 0.19 / 0.30 / 0.55 / 0.81 |
+
+![Ballistic calibration and simulated aim](img/sim_aim_calibration.png)
+
+Left: every recorded pro shot with an enemy within 10° replayed through `ballistics.js` (dashed) against what happened (solid). Middle: the angle between the crosshair and the enemy's head at the first shot of an engagement, pro and bot, by distance. Right: rifle hit rate by bullet of the trigger pull.
+
+Reading the tables:
+
+- **What the mechanism gets right.** The aim height (median 58.0 against 58.7 u), the error after a flick (4.5° against 4.0° median, the same tails), the head share of the hits the replay can see (13.0 against 12.7%), the shape of the hit rate over a spray, the rifle hit rate at 0-500 u (29-31 against 28%), and two duel statistics that the hit table did not get: the player who deals the first damage now wins 87-88% (pro 84%; before 75-78%) and a standing player beats a moving one 73-76% (pro 73%; before 68-69%). The T win rate is 48 / 50.0 ± 2.9% (before 47 / 50.7 ± 2.9%; pro 50.8%): no change beyond noise.
+- **Where it is off.** The crosshair is about 1.3-1.6× farther from the head at the first shot than a pro's beyond 500 u (median 2.50° against 1.73° overall; already aimed 1.63° against 1.29°), so at 500-2,000 u rifle hits fall from the table's 17-30% to 12-18% per shot (pro 19-26%), and fights happen closer (first damage p50 556-616 against 668-684 u before). Pros' first-shot error is smaller than their own tracking noise would give: they pull the trigger when the crosshair is on the target (see Known gaps). Fewer heads: 39-40% of rifle kills are headshots against 54%; the head share of hurts matches the pro hits that the replay can explain (13%), but 20% of the pros' gun hurts come from shots with no enemy within 10° of the recorded view (39% heads), which no model on the 64 Hz record reproduces. Together: 27-28 shots per kill against 17 (rifles 19.5), slower kills (TTK p50 0.44 against 0.30 s), fewer kills per round (5.9-6.0 against 6.3-6.6 before, 6.7 pro), CTs die less before the plant (1.9 against 2.3 before, 2.4 pro), more rounds run out of time (15-18% against 5-7% before, 5.5% pro), and the reaction p50 rises from 297-302 to 328-333 ms (pro 297; flick 391 against 344 before, 359 pro).
+- **Scorecard** (rules run): 30 close / 39 off / 39 far of 108 metrics (main: 31 / 25 / 41 of 97). On the rows main has, 27 close / 34 off / 36 far; the 11 new Aim rows are 3 close / 5 off / 3 far. Rows that moved to worse: time-outs, round duration, CT deaths before the plant, the hit table by distance, the rifle headshot rate, CT kills heatmap; to better: already aimed, time to aim, the standing-vs-moving duel, CT reach and arrival times, CT deaths after the plant.
 
 ### Before / after: behaviour pass (grenade reactions, crosshair placement)
 
-"Before" = main `d97f53e` (sim code unchanged since), "after" = this branch; 300 rounds each (seeds 1-300, three runs of 100, the same seeds on both sides), the same recorder on both sides. A 300-round win rate has a standard error of 2.9 points. Pro = full-buy rounds; blinded per flash from `utility.json` `flash.per_flash.full_buy` (the corrected 6-match rates); thrower self-blinds from `behaviour.json` (flash_duration states, all rounds).
+"Before" = main `d97f53e` (sim code unchanged since), "after" = the behaviour branch (with the hit table, before the aim pass); 300 rounds each (seeds 1-300, three runs of 100, the same seeds on both sides), the same recorder on both sides. A 300-round win rate has a standard error of 2.9 points. Pro = full-buy rounds; blinded per flash from `utility.json` `flash.per_flash.full_buy` (the corrected 6-match rates); thrower self-blinds from `behaviour.json` (flash_duration states, all rounds).
 
 | Measure | Before | After | Pro |
 |---|---|---|---|
@@ -810,7 +949,7 @@ The image also shows the CT team's enemy belief from memory, centred on where th
 
 | Brains | Cost |
 |---|---|
-| Rules, 10 bots | 0.11-0.12 ms per tick (target < 0.3 ms), including the recorder; about 0.8% of real time (0.064 before grenades and appearance points) |
+| Rules, 10 bots | 0.23 ms per tick with the traced bullets and the aim controller against 0.21 for main `c1c6eec`, measured side by side (10 rounds, seeds 500-509, `--no-labels`, the runner with its recorder, on a machine shared with other jobs, load about 4); `tests/sim_engine.mjs` measures 0.18 ms/tick at that load (target < 0.5 ms) |
 | Learned, both teams | 3.2-3.5 ms per tick; `decide()` 12-13 ms per call |
 | Learned T, rule CT | 1.7-1.9 ms per tick |
 
@@ -825,7 +964,7 @@ There are 21 tests, all passing:
 3. Nav paths: A* + funnel paths (200 random paths all found; T → CT spawn path ≤ 1.6 × the straight line).
 4. Spawns, plant spots and all scenario positions are on the mesh.
 5. LOS integration: walls, Long A open, FOV, smoke blocking.
-6. Damage cases.
+6. Damage cases (and the neck multiplier; the hit-chance table is gone).
 7. Molotov: the burn hits of the first second are 1, 2, 3, 4, 5 HP with the thrower as attacker and weapon 46 / 48, armor untouched; the fire ends 7.0 s (T) / 5.5 s (CT) after it starts; nobody 400 u away is hurt.
 8. Extinguishing: a smoke popping 60 u or 110 u from the origin ends the fire 0.28 s later (`extinguished`), one at 180 u does not; a molotov landing in a smoke goes out at once.
 9. Flash: 500 u in front at eye height gives 5.355 × band × (1 − 500/3000) s for yaw offsets 0 / 65 / 80 / 180° (bands 1 / 0.7 / 0.4 / 0.2); the thrower behind it is blinded too; a blinded player has no seen pairs; a flash behind a wall (Long A) does nothing; the state carries the pop in the render shape.
@@ -842,30 +981,47 @@ There are 21 tests, all passing:
 20. Every scenario loads, runs 15 s and returns renderer-ready state (with `molotovs` and `flashes`), belief maps that sum to 1, and intent probabilities that sum to 1.
 21. Performance.
 
+**Aim and ballistics** (`node tests/sim_aim.mjs`, 8 tests):
+
+1. Hitboxes: standing / crouched heights (top of the head 72.8 / 54.8, feet at 0), every capsule keeps its cited CS2 surface area, yaw rotates the body about z.
+2. Rays: at head height the head is hit, from the front at chest height the arm (rifle pose), from behind the chest / stomach / leg; beside or above the body nothing; a crouched target's head is 18 lower; the nearer of two players is hit; the shooter never hits himself.
+3. Spread: the inaccuracy of AK-47, M4A4, USP-S and AWP standing / crouching / running equals the weapons.vdata values, and the mean radius of 20,000 draws is inaccuracy / 2 (± 2%); no movement inaccuracy below 34% of the max speed; scoped AWP < 0.2 × unscoped.
+4. Recoil: over an AK spray the kick grows (no punch on the first bullet, > 3° after 10), the fire penalty accumulates bullet by bullet, and 1 s later punch, penalty and recoil index have recovered.
+5. Walls: T spawn → CT spawn is blocked by the map, the same shot without the map hits; Long A is open.
+6. Pro shots: the example shots of `aim.json` (a rifle headshot, chest and leg hits, three clear misses) are reproduced by `traceShot` with the recorded view and the rebuilt weapon state (P(hit) ≥ 0.8 with the recorded hitgroup most likely, or ≤ 0.2 for misses); the annotated-visible calibration is within 15%.
+7. Aim controller: the mean flick gain at 20° and the median flick duration follow `aim.json`; the crosshair path starts at the offset and the flick ends at (0.871 − 0.09) × D; the pre-aimed adjustment has the measured gain.
+8. Simulator: `combat.js` has no hit-chance or hitgroup draw; the same seed gives the same shots, hits and hurts; every bullet hurt carries a hitbox hitgroup.
+
 **Browser check** (`NODE_PATH=/opt/node22/lib/node_modules node tests/sim_browser.mjs`): the core runs in headless Chromium from a static server. It loads the assets over HTTP (270 ms), runs 40 s of a rule-brain round (0.14 ms per tick), draws the state with `render.js`, switches T to the learned brain mid-round (1.9 ms per tick) and checks the belief map and intents. It fails on any console or page error.
 
 ## Known gaps
 
-- **Outcomes:** the Ts plant too often (78-79% against 57%) and lose too few players before the plant (2.2-2.4 against 3.0), so elimination wins are too rare (`t_killed` 13% against 32%) and bomb outcomes too frequent. The first 20 s are too quiet (T deaths 0.16 against 0.49 per round), trades are rare, and the CTs' kill-to-death ratio before the plant is 0.98 against 1.25. On 1,200 rounds the T win rate is 56.3 ± 1.4% (56.1% before this pass), above the 45-55% band; the committed 100 rounds show 54%.
+- **Outcomes:** the Ts plant too often (67-72% against 57%) and lose too few players before the plant (2.4-2.5 against 3.0), so elimination wins are too rare (`t_killed` 13-15% against 32%) and bomb outcomes and time-outs too frequent (time ran out 15-18% against 5.5%, up from 5-7% with the hit table: fights last longer, see the aim gaps). The first 20 s are too quiet, trades are rare. T win 48% on the committed seeds, 50.0 ± 2.9% on 300 rounds.
 - **Pistol round:** T-sided (75% against 49%); its loadout has no flashes, HE or molotovs (the pistol-round buys were not measured).
 - **Grenades:**
   - A grenade flies on a ballistic arc to its landing point, but the landing point is still chosen, not thrown: the measured lineup point (with the measured scatter) or a point in line of sight. Bounces and wall throws are not simulated, so an arc can pass through geometry. Lineups need the thrower near the measured release point.
   - Proxies without a file or data source: the 0.5 s throw preparation, the direct-throw scatter, the fire spread speed, the linear flash fade with the 0.7 blind threshold and the 1.2 s minimum, the chest-only × 0.15 partial flash, the throw sound radius (1100 u), the 125 u extinguish radius taken from the measured 50% point.
   - Flashes reach about half as many enemies as pro flashes (0.35-0.42 against 0.74-0.87 per flash, see Results); their blind durations now match. Smokes and flashes are thrown less than by pros (no flash-peeks, few mid-round smokes). Decoys are not simulated. Fire does not block vision.
   - Grenades in flight are in `w.nades.renderState().projectiles`, but `sim.state()` (`index.js`, being changed in parallel) does not pass them on yet, so the Sandbox does not draw them; the stills do.
+  - The learned brain throws no grenades.
 - **Grenade reactions:**
   - Pro enemies who never had the reconstructed projectile in view still turned away 76% of the time (n 267, placebo 7%). This holds at every distance from the thrower (71-89% between 0 and 2,500 u), so the throw sound alone does not explain it. The likely cause is that real flashes bounce off walls into view where the no-bounce arc stays hidden. The bots have no such channel, so enemies turn only when they see the arc. The "never" bin of the curve is not like for like either: a player who turns away before the projectile comes into view never sees it.
   - The call channel pools all teammates. Pro teammates who watched the throw turn away 39% of the time and those who did not see it 85%; the bots turn 66% and 82%.
   - The reaction-delay distribution is wide (σ 1.49). The fit is too flat for flashes seen 1.25 s or more (0.47 fitted against 0.59 observed, n 59). The thrower fit predicts 73.5%, the bots turn 83% (n 396): the bots' view after the throw differs from the pros' view at the release, where the pro predicted blind was measured.
   - The molotov / HE step is a straight line away from the landing point, without a path search, and there is no crouch or jump.
 - **Movement and view:** the bots are calmer than pros, not wigglier. They stand still 65% of the time against 20%, reverse their view 0.09 against 0.25 times per calm second, reverse their steps 0.035 against 0.29 times per moving second, and make 6.6 against 10.9 big turns per minute. The biggest missing cause is turns to heard enemies (about 1.9 against 4.7 per minute). As a result, bots in reach of an HE are moving 25-31% of the time against 56%, and CT HE damage is 39 against 22 per round.
-  - The learned brain throws no grenades.
-- **No wallbangs:** penetration is ignored, and a shot needs LOS to the aim point or the head. HE needs LOS from the explosion to the body centre.
-- **Hit model:** it is the measured per-shot table, not ballistics. Spray patterns, first-shot inaccuracy, crouching and target movement only act through the table and the aim error. The body hitgroup split (chest, stomach, arms, legs) is an assumption. Aim punch and tagging are not modelled (both were tried and did not change the duel statistics).
+- **No wallbangs:** penetration is out of scope: a wall or box stops every bullet. HE needs LOS from the explosion to the body centre.
+- **Aim and ballistics** (measured mechanism; validation in Results and "Ballistics validation"):
+  - **Trigger on target.** The first-shot crosshair error is 1.1-1.6× the pros' (median 2.50° against 1.73°; already aimed 1.63° against 1.29°; at 1,000-1,500 u 1.63° against 1.08°). Pros fire their first shot closer to the head than their own tracking noise and pre-aimed scatter would put it: the trigger is pulled when the crosshair is on the target, while the bot fires at the measured time wherever the crosshair is. Mechanism to add: measure in `aim.json` the trigger hazard as a function of the crosshair error in units at the target (first shots per tick at error e over the ticks spent at e during the ready window, already-aimed and post-flick appearances), and let the body pull the trigger on each tick with that relative rate once the measured decision time has come; refit the decision-time distribution so that the realized reaction keeps matching.
+  - **Headshots.** 39-40% of rifle kills are headshots (pro 54%), 13% of rifle hurts are on the head (pro 20.6% of all hurts, 12.7% of the hurts the replay can explain). 20% of the pros' gun hurts (39% of them heads) come from shots with no enemy within 10° of the recorded 64 Hz view: flick shots whose sub-tick view is not recorded, and very close targets. No model on the recorded view reproduces them yet; a sub-tick flick model (the shot fired during the flick at the moment the crosshair crosses the head, measured from the hurt positions of those shots) would be the next step.
+  - **Consequences:** 27-28 shots per kill against 17 (rifles 19.5), TTK p50 0.44 against 0.30 s, kills per round 5.9-6.0 against 6.7, reaction p50 328-333 against 297 ms (flick 391 against 359: the joint pro timing sample is from detected flicks, which are slower than the 27% of flick-needed pro appearances without a detected submovement).
+  - **Proxies in the ballistics:** hitbox radii, centres and axes (areas are cited, the pose is not; the arms are hit 2× too often and the stomach 0.5× in the replay), the CS:GO recoil constants and recoil-table generator (axis scales fitted), the movement-inaccuracy exponent 0.25, the recoil index relaxation, the eye heights. Snipers are 3× too hard in the replay (scope state at the shot; no AWPs in the simulated rounds); pistols 1.3× too easy, SMGs 0.8×.
+  - **Proxies in the controller:** the quantile functions' tails (0.6 × p10 and p90 + (p90 − p75)) beyond the measured p10-p90; the OU noise is isotropic (pros' vertical noise is 85-90% of the horizontal); the flick endpoint scatter is in degrees pooled over distances (the pre-aimed scatter is in units); the 'already turning' case uses the bot's idle spring velocity.
+  - **Not modelled:** tagging (slowdown on hit), jumping and air inaccuracy in the sim (the body never jumps), crouch-spraying (the body never ducks to shoot), the Glock / FAMAS burst modes, shotguns' pellets (one bullet per shot).
 - **Unverified proxies:** reload and deploy times, the defuse range (62 u), the smoke flight time and the bomb pickup radius have no game-file source.
 - **Jumps:** players walk rises up to 36 u. Bigger rises (≤ 66 u) and gaps (≤ 200 u) are taken only as planned hops without a jump arc or its time cost. Ladders do not exist on Dust2.
 - **Sound:** hearing is exact (no direction error, as in the brain's knowledge rules). The plant, defuse and throw sounds use the step radius (1100 u).
-- **Body:** already aimed at appearance 0.52-0.53 against 0.65: holders are aimed at 72-82% of their appearances, moving players at about 45% (they aim at the most likely visible enemy spot, not at corners about to open). Flicks reach the target faster than pro flicks (time to aim p50 172 ms against 281 ms). Rifle taps are below the pro share (24% against 34%) and close-range sprays still short (41-45% against 65%).
+- **Body:** already aimed at appearance 0.55-0.56 against 0.65: holders are aimed at 72-82% of their appearances, moving players at about 45% (they aim at the most likely visible enemy spot, not at corners about to open). Time to aim p50 188 ms against 281 ms. Rifle taps are below the pro share (21-22% against 34%). Still hand-set or calibrated in the engagement path: the spray tail after a kill (2 bullets + 1 with P 0.5), the counter-strafe skip chance, the tap / burst / spray shares by distance (`combat.json` burst table), the ADAD strafe chance between pulls. Measured replacements: the spray tail = the measured reaction delay to a kill or loss of sight × the cycle time; the counter-strafe = the measured time from the stop input to the shot (the speed at the shot then emerges from friction); the pull length = keep firing while the traced crosshair + recoil stays within the target and stop after the measured reaction to a kill / loss; the strafes = the measured strafe timing of pros between pulls (`speeds`, view and velocity reversals).
 - **Rule brain:** peeks and pushes are rarer than in the pro labels (1.8% and 3.1% against 4.7% and 4.6%). There is no jump-peek, boost, fake or mid-round call beyond rotations and the regroup.
 - **Heuristic outputs:** `win_prob`, `survive` and the retake odds are heuristics, not learned.
 - **Learned brain:** the model is a smoke test, so its decisions are weak.
