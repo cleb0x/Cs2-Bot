@@ -120,7 +120,9 @@ Owned by the brain part and documented in `docs/BRAIN.md`. No dependencies; work
 import { loadBrain, shotSound } from './brain/index.js'
 const brain = await loadBrain('data/brain/model.json')   // Node: loadBrain(null, { json: parsedModelJson })
 const memory = brain.newTeamMemory('T')                  // what a team knows about its enemies (one per team)
-memory.update(world, seenPairs, sounds)                  // call every tick
+memory.update(world, seenPairs, sounds, hurts)           // call every tick; hurts = [{ attacker, victim, dmg }] since the last call
+memory.view(pid)                                         // Map(enemy pid -> what THIS player knows: own perception + calls)
+memory.knownHp(enemyPid, viewerPid)                      // 100 - damage known (the team's called damage + the viewer's own)
 const out = brain.decide(world, memory)                  // ~8 times per second; decide(world, memory, { sample: true, rng })
 // out.players[pid] = { intent: { hold: p, ... }, intent_pick, move: { dir_deg, speed, mode, cls, probs },
 //                      look_yaw, look_probs, survive }          (living players of memory.side only)
@@ -134,6 +136,14 @@ const out = brain.decide(world, memory)                  // ~8 times per second;
 
 `seenPairs` = list of `[observer_pid, target_pid]` pairs where the target is visible to the observer (field of view + line of sight + smokes). `brain.computeSeenPairs(world, los, smokes)` computes them with the rule the model was trained with (`los` from `web/js/los.js`, `smokes` = active smoke centres `[{x,y,z}]`).
 `sounds` = list of `{ pid, x, y, z, kind: 'step' | 'shot' }`. `brain.footstepSounds(world)` gives this tick's footsteps; `shotSound(player)` the sound of a gun shot (call when a player fires a weapon for which `brain.isShotWeapon(weapon_id)` is true).
+
+`hurts` = health damage between opposite teams since the last update, `dmg` capped at the victim's HP (the shooter sees it at once; the team after the call delay).
+
+**Memory snapshot** (`memory.snapshot()`, also `state().debug.teams[T|CT].memory` in the simulator) = `{ side, t, enemies_alive, call_delay, enemies: [{ pid, x, y, z, t, source: 'none'|'seen'|'heard', dead, seen_by: [own pids who see him now], dmg }], direct: [{ obs, pid, x, y, z, t, source }], dmg_pending: [{ obs, pid, dmg }] }`.
+- `enemies` is the team's CALLED knowledge: an observation of any teammate appears `call_delay` seconds (`K.call_delay_s`, measured, docs/BRAIN.md) after it was made, with the time it was made; `dmg` = damage the team dealt that has been called.
+- `direct` is each own player's own perception (seen or heard by HIM), known to him at once; `dmg_pending` = damage a player dealt that his team does not know yet.
+- `view(pid)` / `snapshotView(snapshot, pid)` (knowledge.js; `snapshot_view` in Python): per enemy the newer of his `direct` entry and the called entry (direct on a tie), with `{ seen_now, via: 'self'|'team', hp }`.
+- `TeamMemory(side, callDelay)`: `callDelay = 0` gives the former instant team memory.
 
 Outputs: `move.dir_deg` is an absolute world direction (CS2 yaw convention, `null` for `stop`), `move.speed` a nominal speed (weapon max speed x 1 / 0.52 / 0.34 for run / walk / crouch, 0 for stop), `move.probs` the 49 class probabilities (class `dir * 3 + mode`, dir k = k * 22.5 deg, mode run/walk/crouch; 48 = stop). `look_yaw` is the chosen 11.25-deg bin centre in [-180, 180). `survive` = P(alive in 5 s). `enemy_belief` is a probability distribution over the 64x64 heatmap cells (sums to 1; 32x32 model output spread evenly over 2x2 fine cells).
 
@@ -152,7 +162,7 @@ sim.state({ belief, sightLines, paths }); sim.summary(); sim.events(); sim.on('e
 ```
 - Time: 64 ticks/s; `state().t` is the round time in seconds since freeze end (as in CONTRACTS "Time").
 - `state()` fields `players` (with the replay `flags` bitmask, 64 = flashed, and `weapon` short name), `smokes`, `molotovs` (`{ x, y, z, r, t_left, team }`), `flashes` (a pop for 0.5 s: `{ x, y, z, r, dur, t_left }`), `bomb`, `events` (render effects with `age`/`ttl`) and `overlays.paths` are directly drawable with `render.js` `view.draw(state)`. Players also carry `flash` (remaining blind seconds), `utility` (`{ smoke, flash, he, molotov }` left) and `throwing` (kind or null).
-- `state().debug.players[pid]` = `{ intent, intent_pick, intent_probs: { hold, peek, push, fall_back, rotate, plant, defuse }, move_target, look_yaw, survive, sees: [pids], heard: [pids], path, brain, body }`.
+- `state().debug.players[pid]` = `{ intent, intent_pick, intent_probs: { hold, peek, push, fall_back, rotate, plant, defuse }, move_target, look_yaw, survive, sees: [pids], heard: [pids], path, brain, body }`; the rule brain adds `decision` (`'measured'`: sampled from the measured model in contact, `'plan'`: the plan's intent) and `model_probs` (the measured model's unmasked distribution).
 - `state().debug.teams[T|CT]` = `{ brain, plan, win_prob, enemy_belief (Float32Array(4096) on the heatmap grid, sums to 1; only with { belief: true } for the rule brain), memory (TeamMemory snapshot), smoke (learned brain: true for a smoke-test model) }`.
 - **Events** (`sim.on('event')`, `sim.events()`): the replay vocabulary `kill, hurt, fire, smoke, smoke_end, flash, he, molotov, molotov_end, plant, defuse, explode, bomb_drop, bomb_pickup`, plus `round_end { winner: 'T'|'CT', reason }`.
   - Every event carries `t` (round time, s), `tick` and `f = t × 16` (fractional 16 Hz replay frame).
@@ -205,8 +215,9 @@ g.bulletPunch() -> { pitch, yaw } (deg added to the eye angles); weaponMode(weap
 - `utility` counts grenades per kind (`molotov` is the molotov for T and the incendiary for CT; `incendiary` is accepted as an alias); counts are clamped to 4 in total, 2 flashes and 1 of each other kind.
 
 **Runner summaries** (`web/data/sim/*.json`, written by `tools/simulate.mjs`, each < 3 MB):
-- `{ version: 1, kind: 'cs2bot-sim-summary', scenario, brains, seed, rounds, perf, outcomes, deaths_per_round, rounds_list, heatmaps, kills, kills_columns, engagement_dist, reaction_ms, time_to_aim_ms, hit_prob, aim, counter_strafe, shots_per_kill, hs_rate, burst, duels, times, intents, stuck, utility, reference }`.
+- `{ version: 1, kind: 'cs2bot-sim-summary', scenario, brains, seed, rounds, perf, outcomes, deaths_per_round, trades, rounds_list, heatmaps, kills, kills_columns, engagement_dist, reaction_ms, time_to_aim_ms, hit_prob, aim, counter_strafe, shots_per_kill, hs_rate, burst, duels, times, intents, stuck, utility, reference }`.
 - `aim` (crosshair error at the shots, aim height, hitgroups of bullet hurts, rifle hit rate by bullet of the pull, time to kill) uses the definitions of `web/data/stats/aim.json`; `reference.aim` holds the pro numbers in the same layout.
+- `trades` = `{ window_s: 5, T | CT: { deaths, traded, rate } }`: deaths (opposite-team kills) whose killer is killed by a teammate of the victim within 5 s, by victim side (the definition of `comms.json` `trades`).
 - `utility` (grenades per round by side and kind, blinds per flash, grenade damage to enemies per round) uses the definitions of `web/data/stats/utility.json`; `reference.utility` holds the pro numbers in the same layout.
 - `heatmaps` uses the grid, keys (`{T,CT}_pos_{0_20,20_45,45_75,75_plus,post}`, `{T,CT}_{deaths,kills}`), smoothing and normalisation of `heatmaps.json`.
 - `reaction_ms`, `time_to_aim_ms`, `hit_prob`, `burst`, `counter_strafe`, `duels` and `times` follow the definitions and layouts of `combat.json`.
@@ -215,12 +226,61 @@ g.bulletPunch() -> { pitch, yaw } (deg added to the eye angles); weaponMode(weap
 
 **Pro utility** (`web/data/stats/utility.json`, written by `python -m cs2bot.stats.build_utility`): grenade usage per side and phase, loadouts, lineups (landing point, release place, timing, frequency), flash / HE / molotov rules measured from the 40 annotated matches. Schema and method: docs/SIM.md "Pro utility". The simulator loads it if present (grenade rules fall back to the same constants; without it the rule brain throws no flashes, HE or molotovs).
 
+**Callouts** (`web/data/stats/comms.json`, written by `python -m cs2bot.stats.build_comms`): `{ version, source, matches, definitions, call: { onset_median_s, quantiles_s, delay_s, method }, by_split: { train | val+test: { n_events, n_control, n_death, <case>: { n, resp | onset: { excess_by_4s, delay_s: { p10..p90 }, curve: { t_s, F, S_event, S_control } } }, damage: { <distance band>: { undamaged | damaged_1_49 | damaged_50_plus: { n, hold, peek, push, fall_back, rotate } }, push_by_time_since_damage, own_hp_x_enemy_damage } } }, trades: { train | val+test: { T | CT: { deaths, traded, rate } } } }`. Cases: `seen`, `seen_T`, `seen_CT`, `heard`, `seen_observer_alive`, `seen_observer_died_within_1s`, `seen_near_<1500u`, `seen_far_>=1500u`, `death_call`. Method: docs/SIM.md "Callouts".
+
+**Measured decisions** (`web/data/brain/decisions.json`, written by `python -m cs2bot.brain.decisions export`; read by `web/js/sim/decide.js`, loaded by `loadContext` if present): `{ format: "cs2bot-decisions", version: 1, feature_version, intents, feature_names, fourier_freqs, bounds, sites: { A, B: [x, y] }, contact: { age_s, dist, hurt_s, mate_death_s, mate_death_dist }, recent: { ... radii and windows }, call_delay_s, norm: { mean, std }, inputs: [feature indices the model reads] | null (all), dropped_inputs: [names], layers: [{ shape: [out, in], act: 'relu'|'linear', W, b: { dtype: 'f32', data: base64 little-endian } }], params, trained_on, metrics: { val | test: { <model>: { n, accuracy, log_loss, brier, macro_f1, ece } } }, source, license, attribution }`. The features are defined once in `cs2bot/brain/decisions.py` `build()` and mirrored by `decide.js` `featuresFromRaw()` (tests/decide_parity.mjs).
+
+**Measured save or retake** (`web/data/stats/retake.json`, written by `python -m cs2bot.stats.build_retake`; read by `decide.js` `retakeSaveProb` / `tSaveProb`, loaded by `loadContext` if present): `{ version, source, definitions, constants: { approach_u, close_u, speed, path_k, kit_s, nokit_s }, model: { kind: 'logistic', target: 'save', features: ['bias', 'n_ct', 'n_t', 'slack_10', 'late_10', 'hp_mean'], coef, fitted_on }, eval: { train | val+test: { n, saves, save_rate, log_loss, log_loss_base_rate, accuracy } }, calibration: [{ pred, obs, n }], observed_train: { '<n_ct>v<n_t>': { <slack band>: { n, save } } }, examples: [{ n_ct, n_t, slack, hp_mean, p_save }], t_model: { kind, target, features: ['bias', 'n_t', 'n_ct', 'left_10', 'site_dist_1000', 'bomb_carried', 'hp_mean'], coef, fitted_on, window_s, sites: { A, B: [x, y] }, eval, examples }, matches, license, attribution }` (`t_model`: the T side before the plant). P(save) = sigmoid(coef · [1, n_ct, n_t, s / 10, min(s, 0) / 10, hp_mean / 100]) with s = clip(slack, -20, 40) s, slack = bomb time left - the CT team's defuse need. Method: docs/SIM.md "Save or retake".
+
 **Pro aim** (`web/data/stats/aim.json`, written by `python -m cs2bot.stats.build_aim`, which runs `node tools/aim_ballistics.mjs`): the pros' aim mechanism measured from the 64 Hz view angles of the 40 annotated matches and the ballistic validation. Top-level keys: `version, kind: 'cs2bot-aim', matches, rounds, geometry` (eye / head / chest heights shared with `ballistics.js`), `appearances, reaction_delay_s, flick` (amplitudes, duration laws, `endpoint_table`, `joint_timing.samples` [onset, post-flick delay], `appearance_cases`), `aimed_adjust, corrections` (trigger curve, `trigger_by_end_error_given_shot`, gap, gain), `tracking_ou` (within-run sd by distance), `tracking_noise` (the second-order noise process: omega, zeta, sd per axis by distance, fit and check), `tracking` (lag law), `shots` (crosshair error at shots, by distance, aim heights), `aim_point` (offsets from the head centre), `trigger` (readiness lognormals, knots and coefficients of the pull hazard, val + test check), `repull` (the next-pull hazard), `pulls` (`continuation` knots and coefficients, `release_after_kill_s`, `release_after_loss_of_sight_s`, `stop_to_shot`, `strafes_between_pulls`, `pulls_by_distance`), `spray_pulldown_rifle, ttk_s, shots_per_kill, ballistics` (`calibration` tables incl. `by_kill`, `recoil_compensation`, `flick_shots`, `examples` for tests, `replay` settings, `model`), `notes` (definitions). The per-match cache is `$CS2_PROCESSED/stats/aim_v2/` (killing shots kept). Method: docs/SIM.md "Aim" and "Ballistics validation". `aim.js` reads it; without it the simulator does not load.
 
 **Pro outcome reference** (`web/data/sim/pro_reference.json`, written by `tools/sim_pro_reference.py`):
 - `{ version, source, definition, groups: { all | full_buy | other: { rounds, t_win, reasons, plant_rate, site_split, duration, plant_t, share_over_120s } } }`.
 - `duration` and `plant_t` are quantile dicts in seconds of live time (freeze end → event).
 - The rule brain reads `full_buy.plant_t` / `other.plant_t` to time T executes; if the file is missing it falls back to `combat.json` `times`.
+
+**Economy** (`web/data/stats/economy.json`, written by `python -m cs2bot.stats.build_economy`; method and numbers in docs/SIM.md "Economy"). The simulator loads it if present (`ctx.economy`); without it a match buys nothing beyond the kept weapons and nobody picks up a gun. Saves are not read from it: the simulator's save decisions are the team models of `retake.json` (docs/SIM.md "Saves: one mechanism per decision").
+```json
+{ "version": 1, "kind": "cs2bot-economy", "source": "...",
+  "rules": { "convars": { "<name>": 0 }, "buy_sides": { "<item id>": ["T", "CT"] }, "round_end_money": { "<rule>": { "n": 0, "match": 0, "share": 0 } },
+             "kill_awards": { "<weapon name>": { "n": 0, "match": 0, "share": 0 } }, "bomb_awards": {}, "half_start_money": {}, "max_money_seen": 16000 },
+  "classes": { "names": ["pistol", "eco", "force", "full"], "borders": [7250, 14450], "kde": {}, "hltv_convention": {} },
+  "team_buy": { "classes": ["eco", "force", "full"], "features": [], "mean": [], "std": [], "weights": [[]], "l2": 0, "eval": { "val": {}, "test": {} } },
+  "baskets": { "columns": ["cls", "money", "held", "awper", "prim", "sec", "armor", "kit", "smoke", "flash", "he", "molotov", "decoy", "armor0", "helmet0", "kit0", "prim0",
+                           "smoke_fe", "flash_fe", "he_fe", "molotov_fe", "decoy_fe", "armor_fe", "kit_fe"],
+               "rows": { "T": [[]], "CT": [[]] }, "bandwidth": 300, "min_n": 30, "eval": {} },
+  "drops": { "features": [], "mean": [], "std": [], "logit_weights": [], "logit_bias": 0, "weapons": { "T_other": { "<item id>": 0 } }, "donor": { "rank_1": { "n": 0, "share": 0 } }, "rate": {}, "eval": {} },
+  "saves": { "features": [], "mean": [], "std": [], "logit_weights": [], "logit_bias": 0, "defaults": { "money": 0, "team_money": 0, "own_level": 0 }, "eval": {} },
+  "pickups": { "features": [], "mean": [], "std": [], "logit_weights": [], "logit_bias": 0, "radius_u": 128, "dz_u": 64, "sample_hz": 8, "window_s": 1,
+               "train_share_by_category": {}, "pickups_per_round": 0, "eval": {} },
+  "reference": { "...": "the same block as pro_reference.json economy" }, "meta": {} }
+```
+- Logistic models: `P = softmax(W z + b)` (team buy, classes in `classes` order) or `sigmoid(logit_weights . z + logit_bias)` (drops, saves, pickups), with `z = (x - mean) / std` over `features` in order.
+- `baskets.rows[side]` are the train player buys (one array per buy, columns as listed; `cls` indexes `classes.names`, item ids from `weapons.json`); `*_fe` is what the pro held at freeze end (grenade counts, armor 0 none / 1 kevlar / 2 with helmet, kit), the loadout the simulator completes.
+- `drops.candidates`, `pickups.radius_u` / `dz_u` / `sample_hz` / `window_s` define the situations the models were fitted on; the simulator uses the same definitions.
+- `saves` (the per-player save hazard) is measured and kept for the comparison with `retake.json` (`save_models.json`); the simulator does not read it.
+
+**Save model comparison** (`web/data/stats/save_models.json`, written by `python -m cs2bot.stats.compare_saves`; not read by the simulator): `{ version, source, definitions, dropped_alive_mismatch, points, result: { per_player: { '<val+test|train>|<CT_post|T_pre>|<A|B>': { n, events, predicted_economy, predicted_retake, logloss_economy, logloss_retake, logloss_base_rate } }, per_team: { '<split>|<ctx>|C': { ... } }, coverage: { CT_pre|CT_post|T_pre|T_post: { points, economy_save_starts, economy_predicted, t_pre_outside_window } }, double_counting: { CT_pre|T_pre_before_window: { economy_save_starts, later_team_point_and_did_not_go, later_team_point_and_went, no_later_team_point } } }, seconds, license, attribution }`. Labels: A = the economy hazard's outcome label, B = the behaviour label of build_retake.py per player, C = per team. Method: docs/SIM.md "Saves: one mechanism per decision".
+
+**Full matches** (`web/js/sim/match.js`, `web/js/sim/economy.js`):
+```js
+import { Match } from './sim/match.js';
+const m = new Match(sim, { seed, maxOvertimes: 8, brains: { A: 'rules', B: 'rules' } });   // team A = pids 0-4, starts as T
+m.playRound();   // buy phase -> round in the sim -> rewards; returns the round record
+m.play();        // until a team wins; m.summary() = { seed, over, winner: 'A'|'B'|null, score: { A, B }, rounds, awpers }
+m.prepareRound(); m.loadRound(); /* sim.step(...) until the round is over */ m.finishRound();   // step-wise (Sandbox)
+m.scoreboard();  // { round, half, score, sides, over, winner, teams: { A|B: { name, side, score, loss_level, next_loss_bonus, players: [{ pid, name, money, awper, inv }] } } }
+```
+- A round's scenario is a normal scenario (`players[]` with the bought loadout, `spawn: "random"`) plus `economy: { money: { pid: money at freeze end }, cls: { T, CT }, level_next: { T, CT } }`; `finishRound()` pays the rewards from `money`, the in-round economy (dropped guns, pickups) reads none of it.
+- Round record (`m.history[i]`, `finishRound()`): `{ n, round, half: { half, ot, start, label }, seed, sides: { A, B }, winner_side, winner_team, reason, duration, plant, score_before, score_after, teams: { A|B: { side, cls, cls_value, value, probs, drops: [{ from, to, weapon, p }], loss_level_paid, survivors, players: [{ pid, name, awper, money_start, spent, bought: [item id | 'kevlar' | 'vesthelm' | 'helmet' | 'kit'], received_from, dropped_to, money_freeze_end, value, primary, armor, helmet, kit, alive, reward: { team, kills, bomb, ct_bonus }, money_end, kill_list }] } }, saves: [{ team, p, planted }] (the teams' save decisions of the round, retake.json: CT after the plant, T before it), pickups: [{ pid, id, from, own, t, p }], kills }`. `cls` is the class the team chose, `cls_value` the class of the equipment it ended up with (the one compared with pros).
+
+**Match summary** (`web/data/sim/sim_match.json`, written by `tools/simulate_match.mjs`): a runner summary (`kind: 'cs2bot-sim-summary'`, the fields above) of the rounds in which both teams bought full, with `reference` = the pro full-buy group, plus:
+- `match: { matches, seed, rounds, full_buy_rounds, list: [{ seed, winner, score, rounds }] }`;
+- `economy: { rounds, team_rounds, class_mix: { T|CT: { pistol|second|third|later|overtime: { n, pistol, eco, force, full } } }, class_mix_by_round_of_half: { T|CT: [{ round, n, pistol, eco, force, full }] }, matchup: { "<own>_vs_<enemy>": { win, n } }, pistol_conversion: { share, n }, pistol_t_win: { share, n }, eco_vs_full_win, force_vs_full_win, money_start, money_freeze_end (quantiles), save: { survivors_per_lost_round, share_of_players, by_side: { T, CT }, n, team_saves_per_round, team_saves_per_round_by_side: { T, CT }, survivors_by_side_and_reason: { '<side>_<reason>': { rounds, survivors_per_lost_round } } }, drops_per_team_round, pickups_per_round, rounds_per_match: { p10..p90, mean, n, overtime_share }, t_win_by_half: { first|second|overtime: { t_win, n } }, kill_awards_per_team_round, equipment_value: { pistol|eco|force|full: quantiles }, intent_vs_value, match_winners }`;
+- `reference.economy`: the pro numbers with the same definitions over all rounds of the 40 matches (`pro_reference.json` `economy`);
+- `rounds_list_match` with `rounds_list_match_columns` (`seed, n, A_side, A_class, B_class, A_value, B_value, winner_team, reason, duration`).
+
+`pro_reference.json` also has `economy` (written by `tools/sim_pro_reference.py`, or `--economy-only`): the block above for the pros, plus `class_borders` and `definition`.
 
 ## Scorecard: `web/data/sim/scorecard.json`
 Written by `node tools/scorecard.mjs` (method and thresholds in `docs/SCORECARD.md`, which the same script generates). One entry per `web/data/sim/sim_*.json`.
@@ -232,7 +292,7 @@ Written by `node tools/scorecard.mjs` (method and thresholds in `docs/SCORECARD.
                              "measure": "pts|rel|tv|pearson|count", "status": "close|off|far|n/a", "sev": 0, "note": "" } ] } ] }
 ```
 - `share` values are 0-1 (`diff` in points); `quantiles` are `{p10..p90}`; `vector` rows add `labels[]` with `bot[]`/`pro[]` (distributions are normalised); `heatmap` rows have `key`, `pearson`, `intersection` (`diff` = r) and refer to `heatmaps.maps[key]` of the run's file and of `data/stats/heatmaps.json`. `sev` = difference / "off" threshold (1.0 = border of far).
-- Simulated replays for the blind test: `web/data/sim_replays/` (replay format v1 plus `seed` in `index.json`), written by `tools/export_sim_replays.mjs`.
+- Simulated replays for the blind test: `web/data/sim_replays/` (replay format v1 plus `seed` in `index.json`), written by `tools/export_sim_replays.mjs`. By default each is a round of a simulated match: `index.json` rows add `source: 'match'`, `match_round` (1-based), `buy: { T, CT }` (team classes) and `score` (before the round); `round_idx` is the 0-based round number of the match.
 - Blind-test clips: `web/data/blindtest/`, written by `tools/export_blindtest.py` from `web/data/replays/` and `web/data/sim_replays/` (rerun it after either changes). Both sources sit in one folder under opaque ids: `index.json` is `[{id, file, duration}]` (no source, seed or split), `cNNNN.json` is replay format v1 without `match_id`, `round_idx`, `start_tick`, `winner`, `reason`, `places` and the per-track `place`, whitespace-padded to a multiple of 64 KB, and `answers.json` (`{id: {src, match_id, round_idx, winner, reason, duration, seed?}}`) is fetched by the tab only after a guess. The two sources have the same number of clips, so a uniform pick is a fair coin. Tells that remain: the round length (`n`), play style, and anyone who opens `answers.json` by hand. `window.cs2Blind` (test hook that exposes the answer) exists only with `?test=1` in the page URL.
 
 ## Pros vs bots: `web/js/sim/recorded.js`, `web/data/pvb/`

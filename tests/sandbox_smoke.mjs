@@ -5,7 +5,9 @@
 // 3. edit mode: drag a player (snap, refuse off-map), add and remove players, bomb, export / import, autosave
 // 4. learned brain on a team: runs a few seconds, smoke-test badge shown
 // 5. phone width: no horizontal overflow; storage-less browser works
-// With --shots it also writes docs/img/sandbox_round.png, sandbox_ten_hp.png, sandbox_mobile.png (deviceScaleFactor 2).
+// 7. Full match mode: scoreboard, buy phase, money breakdown, next round (click and automatic), phone width
+// With --shots it also writes docs/img/sandbox_round.png, sandbox_ten_hp.png, sandbox_mobile.png, sandbox_match.png,
+// sandbox_match_mobile.png (deviceScaleFactor 2).
 import { createRequire } from 'node:module';
 import { spawn } from 'node:child_process';
 import { createServer } from 'node:net';
@@ -99,9 +101,16 @@ try {
     const b100 = await bars(page);
     check('HP slider changes the intent bars', Math.abs(b10.hold - b100.hold) > 0.03 || Math.abs(b10.fall_back - b100.fall_back) > 0.03, `hold ${b10.hold}->${b100.hold}, fall_back ${b10.fall_back}->${b100.fall_back}`);
     await setRange(page, '#sandbox .ask-hp', 10);
+    // [team-decisions] the choices are measured (docs/SIM.md): more time makes the pros' hold more likely, and little time
+    // left raises the team's measured save chance (retake.json), shown in the team plan
+    const pSave = () => page.evaluate(() => { const r = cs2Sandbox.sim.state().debug.teams.CT.plan.retake; return r ? r.p_save : null; });
+    const p15 = await pSave();
+    await setRange(page, '#sandbox .ask-left', 35); await waitFrames(page, 4);
+    const b35 = await bars(page);
+    check('bomb-time slider changes the bars (more time: hold more)', b35.hold > b10.hold + 0.05, `hold ${b10.hold} -> ${b35.hold}`);
     await setRange(page, '#sandbox .ask-left', 5); await waitFrames(page, 4);
-    const bT = await bars(page);
-    check('bomb-time slider changes the bars (little time left: fall back / save)', bT.fall_back > 0.5 && bT.fall_back > b10.fall_back + 0.3, `fall_back ${b10.fall_back} -> ${bT.fall_back}`);
+    const p5 = await pSave();
+    check('little time left raises the team\'s measured save chance', p5 != null && p15 != null && p5 > p15 + 0.2, `p_save ${p15} -> ${p5}`);
     const paused = await page.evaluate(() => ({ playing: cs2Sandbox.S.playing, tick: cs2Sandbox.sim.world.tick }));
     check('asking does not run the round', !paused.playing && paused.tick <= 2, `tick ${paused.tick}`);
     if (shotsDir) {
@@ -305,6 +314,70 @@ try {
       await page.evaluate(() => { cs2Sandbox.S.sim.step(64 * 10); cs2Sandbox.select(0); cs2Sandbox.S.dirty = true; window.scrollTo(0, 0); });
       await waitFrames(page, 5);
       await page.screenshot({ path: resolve(shotsDir, 'sandbox_mobile.png'), fullPage: true });
+    }
+    await ctx.close();
+  }
+
+  // ---------------------------------------------------------------- 7. Full match mode (economy)
+  {
+    const { ctx, page } = await open();
+    const hasOpt = await page.evaluate(() => [...document.querySelectorAll('#sandbox .sb-scn option')].some((o) => o.value === '__match'));
+    check('scenario picker offers "Full match (economy)"', hasOpt);
+    await page.selectOption('#sandbox .sb-scn', '__match');
+    await waitFrames(page, 3);
+    const m0 = await page.evaluate(() => {
+      const c = document.querySelector('#sandbox .sb-match');
+      const mp = cs2Sandbox.match;
+      return { card: !c.hidden, active: mp.active, score: c.querySelector('.mm-score') ? c.querySelector('.mm-score').textContent : '', round: c.querySelector('.mm-round') ? c.querySelector('.mm-round').textContent : '',
+        players: c.querySelectorAll('.mm-p').length, cls: [...c.querySelectorAll('.mm-cls')].map((e) => e.textContent), money: /\$800/.test(c.textContent), n: cs2Sandbox.sim.world.players.length };
+    });
+    check('match mode: scoreboard, round / half, 10 players with money and buys, pistol round', m0.card && m0.active && /0 : 0/.test(m0.score) && /Round 1/.test(m0.round) && /First half/.test(m0.round) && m0.players === 10 && m0.cls.every((c) => /pistol/.test(c)) && m0.money && m0.n === 10, JSON.stringify(m0));
+    // play the round to its end (headless inside the page), then the money breakdown and the next round
+    await page.evaluate(() => { cs2Sandbox.setPlaying(false); cs2Sandbox.sim.run({ until: 'end' }); cs2Sandbox.S.dirty = true; });
+    await waitFrames(page, 3);
+    const m1 = await page.evaluate(() => {
+      const c = document.querySelector('#sandbox .sb-match');
+      return { over: cs2Sandbox.S.over, banner: !document.querySelector('#sandbox .sb-banner').hidden, bannerTxt: document.querySelector('#sandbox .sb-banner').textContent,
+        breakdown: c.querySelectorAll('.mm-br').length, h4: c.querySelector('h4').textContent, score: c.querySelector('.mm-score').textContent, next: document.querySelector('#sandbox .bn-next').textContent };
+    });
+    check('match mode: end of round shows the winner, the score and each player\'s money breakdown', m1.over && m1.banner && /wins round 1/.test(m1.bannerTxt) && m1.breakdown === 10 && /money breakdown/.test(m1.h4) && /(1 : 0|0 : 1)/.test(m1.score) && /Next round/.test(m1.next), JSON.stringify(m1));
+    await page.click('#sandbox .bn-next');
+    await waitFrames(page, 3);
+    const m2 = await page.evaluate(() => {
+      const c = document.querySelector('#sandbox .sb-match');
+      return { over: cs2Sandbox.S.over, round: c.querySelector('.mm-round').textContent, cls: [...c.querySelectorAll('.mm-cls')].map((e) => e.textContent), playing: cs2Sandbox.S.playing, sub: [...c.querySelectorAll('.mm-sub')].map((e) => e.textContent) };
+    });
+    check('match mode: "Next round" starts round 2 with a measured buy decision', !m2.over && /Round 2/.test(m2.round) && m2.cls.every((c) => !/pistol/.test(c)) && m2.sub.some((t) => /%/.test(t)), JSON.stringify(m2));
+    // automatic next round
+    await page.evaluate(() => { document.querySelector('#sandbox .mm-auto').click(); cs2Sandbox.setPlaying(false); cs2Sandbox.sim.run({ until: 'end' }); });
+    await sleep(3200); await waitFrames(page, 2);
+    const m3 = await page.evaluate(() => ({ round: document.querySelector('#sandbox .mm-round').textContent, over: cs2Sandbox.S.over, playing: cs2Sandbox.S.playing }));
+    check('match mode: "Next round automatically" goes on by itself', /Round 3/.test(m3.round) && !m3.over && m3.playing, JSON.stringify(m3));
+    await page.evaluate(() => { document.querySelector('#sandbox .mm-auto').click(); cs2Sandbox.setPlaying(false); });
+    if (shotsDir) {
+      await page.evaluate(() => { cs2Sandbox.sim.step(64 * 30); cs2Sandbox.S.dirty = true; window.scrollTo(0, 0); });
+      await waitFrames(page, 4); await sleep(200);
+      await page.screenshot({ path: resolve(shotsDir, 'sandbox_match.png') });
+    }
+    // the editor stays for single scenarios
+    await page.click('#sandbox .sb-mode [data-mode=edit]'); await waitFrames(page, 2);
+    check('match mode: the editor is not opened during a match', await page.evaluate(() => cs2Sandbox.S.mode === 'run'));
+    // back to a single scenario: the match panel goes away and the round is the scenario's
+    await page.selectOption('#sandbox .sb-scn', 'full_round_rifles'); await waitFrames(page, 3);
+    check('leaving match mode restores the single-round Sandbox', await page.evaluate(() => !cs2Sandbox.match.active && document.querySelector('#sandbox .sb-match').hidden && cs2Sandbox.S.scnName === 'full_round_rifles' && !document.querySelector('#sandbox .bn-replay').hidden));
+    await ctx.close();
+  }
+  {
+    const { ctx, page } = await open({ viewport: { width: 390, height: 844 }, deviceScaleFactor: shotsDir ? 2 : 1, isMobile: true, hasTouch: true });
+    await page.selectOption('#sandbox .sb-scn', '__match'); await waitFrames(page, 3);
+    await page.evaluate(() => { cs2Sandbox.setPlaying(false); cs2Sandbox.sim.run({ until: 'end' }); cs2Sandbox.S.dirty = true; });
+    await waitFrames(page, 3);
+    const ov = await page.evaluate(() => ({ sw: document.documentElement.scrollWidth, cw: document.documentElement.clientWidth }));
+    check('phone width (390 px), match mode: no horizontal overflow', ov.sw <= ov.cw + 1, `scrollWidth ${ov.sw} clientWidth ${ov.cw}`);
+    if (shotsDir) {
+      const y = await page.evaluate(() => { const r = document.querySelector('#sandbox .sb-match').getBoundingClientRect(); return r.top + window.scrollY; });
+      await page.evaluate((yy) => window.scrollTo(0, yy - 8), y); await sleep(200);
+      await page.screenshot({ path: resolve(shotsDir, 'sandbox_match_mobile.png') });
     }
     await ctx.close();
   }

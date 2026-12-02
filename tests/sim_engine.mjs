@@ -344,9 +344,9 @@ await test('bomb: plant 3.125 s, explosion at mp_c4timer 40 s, defuse 5 s with k
 });
 
 // ------------------------------------------------------------------ determinism
-await test('determinism: same seed -> identical round; other seed -> different round', async () => {
-  const run = async (seed) => {
-    const sim = await createSim({ ctx });
+await test('determinism: same seed -> identical round, whatever ran before in the same context; other seed -> different round', async () => {
+  const run = async (seed, c0 = ctx) => {
+    const sim = await createSim({ ctx: c0 });
     sim.loadScenario(await scenario('full_round_rifles'), { seed });
     sim.run();
     const w = sim.world;
@@ -355,6 +355,14 @@ await test('determinism: same seed -> identical round; other seed -> different r
   const a = await run(7), b = await run(7), c = await run(8);
   assert.equal(a, b);
   assert.notEqual(a, c);
+  // no state carried between rounds through the shared context (e.g. a geometry cache whose entries depend on the
+  // exact positions of the round that filled them): seed 17 in a fresh context and after seeds 15 and 16 in another
+  // fresh context is the same round (these seeds differed with the former context-wide appearance-point cache)
+  const fresh = () => loadContext({ base: root + '/web/', fetch: fetchFs });
+  const x = await run(17, await fresh());
+  const ctx3 = await fresh();
+  await run(15, ctx3); await run(16, ctx3);
+  assert.equal(await run(17, ctx3), x, 'seed 17 after seeds 15 and 16 differs from seed 17 alone');
   // the compared rounds include every grenade type
   const types = new Set(JSON.parse(a).ev.map((e) => e.type));
   for (const k of ['smoke', 'flash', 'he', 'molotov', 'molotov_end']) assert.ok(types.has(k), `determinism round without ${k}`);
@@ -429,8 +437,8 @@ await test('no wallhack: targets and fire only at seen enemies; the rule brain r
         if (body.target != null) {
           checks++;
           if (!wd.playerSees(p.pid, body.target)) violations.push(`seed ${seed} t ${wd.t.toFixed(2)}: ${p.pid} targets unseen ${body.target}`);
-          const e = wd.memory[p.team].enemies.get(body.target);
-          if (!e || e.source === 'none') violations.push(`seed ${seed}: target ${body.target} unknown to the team`);
+          const e = wd.memory[p.team].view(p.pid).get(body.target);     // his own knowledge (direct + calls)
+          if (!e || e.source === 'none') violations.push(`seed ${seed}: target ${body.target} unknown to the player`);
         }
       }
     });
@@ -440,6 +448,39 @@ await test('no wallhack: targets and fire only at seen enemies; the rule brain r
   console.log(`     ${checks} target checks, ${reads} enemy-state reads by the rule brain (all while seen); ${fireLearn} fire discoveries, ${nadeHeard} perceived detonations, ${fireReads} known-fire reads (all legitimate)`);
   assert.ok(checks > 1000 && reads > 0 && fireLearn > 0 && nadeHeard > 0);
   assert.deepEqual(violations.slice(0, 5), []);
+});
+
+// ------------------------------------------------------------------ callouts + measured decisions
+await test('callouts: own perception at once, teammates only after the measured delay; measured intent choice in contact', async () => {
+  const sim = await createSim({ ctx });
+  const D = ctx.knowledge.call_delay_s;
+  assert.ok(D > 0.5 && D < 1.5, `call delay ${D}`);
+  let direct = 0, called = 0, early = [], modes = {}, bad = [];
+  for (const seed of quick ? [21] : [21, 22]) {
+    sim.loadScenario(await scenario('full_round_rifles'), { seed });
+    sim.world.hooks.push((wd) => {
+      for (const team of ['T', 'CT']) {
+        const mem = wd.memory[team];
+        for (const e of mem.enemies.values()) {
+          if (e.source !== 'none') { called++; if (wd.t - e.t < D - 1e-6) early.push(`${team} knows ${e.pid} ${(wd.t - e.t).toFixed(3)} s after it was perceived`); }
+          for (const o of e.seen_by) { direct++; const v = mem.view(o).get(e.pid); if (v.t !== wd.t || v.source !== 'seen' || v.via !== 'self') bad.push(`${o} sees ${e.pid} but his view is ${JSON.stringify(v)}`); }
+        }
+      }
+      if (wd.tick % 8) return;
+      for (const b of wd.brainList) for (const pid of b.pids) {
+        const m = b.minds && b.minds.get(pid);
+        if (!m || !m.mode || !wd.byPid.get(pid).alive) continue;
+        modes[m.mode] = (modes[m.mode] || 0) + 1;
+        const s = Object.values(m.probs).reduce((a, v) => a + v, 0);
+        if (Math.abs(s - 1) > 1e-6 || !(m.probs[m.intent] > 0)) bad.push(`${pid} picked ${m.intent} from ${JSON.stringify(m.probs)}`);
+      }
+    });
+    sim.run();
+  }
+  console.log(`     ${direct} direct sightings known at once, ${called} called entries all >= ${D} s old; decisions ${JSON.stringify(modes)}`);
+  assert.deepEqual(early.slice(0, 3), []);
+  assert.deepEqual(bad.slice(0, 3), []);
+  assert.ok(direct > 100 && called > 100 && modes.measured > 50 && modes.plan > 50);
 });
 
 // ------------------------------------------------------------------ grenade reactions (docs/SIM.md "Grenade reactions")

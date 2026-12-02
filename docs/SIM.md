@@ -8,7 +8,7 @@ node tools/simulate.mjs --scenario full_round_rifles --rounds 4 --seed 1 --brain
     --out web/data/sim/sim_learned.json                                          # 95 s
 node tools/simulate.mjs --scenario full_round_rifles --rounds 4 --seed 1 --brainT learned --brainCT rules \
     --out web/data/sim/sim_learnedT_vs_rulesCT.json                              # 55 s
-node tests/sim_engine.mjs                                                         # 21 tests, about 20 s
+node tests/sim_engine.mjs                                                         # 22 tests, about 25 s
 node tests/sim_aim.mjs                                                            # 10 aim / trigger / ballistics tests, about 2 s
 /home/user/cs2-venv/bin/python -m cs2bot.stats.build_aim                         # web/data/stats/aim.json (1 min from the cache, 3.5 min cold)
 node tools/aim_ballistics.mjs --recoil-check                                      # recoil axis grid on pro sprays (--fit: replay settings and hitbox search, 4 min)
@@ -18,12 +18,24 @@ NODE_PATH=/opt/node22/lib/node_modules node tools/sim_stills.mjs --scenario full
     --times 12,36.3,50.8,68.2 --trail 12 --out docs/img/sim_round.png             # radar stills
 NODE_PATH=/opt/node22/lib/node_modules node tools/sim_stills.mjs --scenario full_round_rifles --seed 24 \
     --times 12,31.1,66.4,75.5 --trail 12 --out docs/img/sim_round_b.png
-NODE_PATH=/opt/node22/lib/node_modules node tools/sim_stills.mjs --scenario ten_hp_corner --seed 2 \
-    --times 85.1,87,92 --belief CT --thoughts 5 --zoom 650,2330,2.6 --trail 6 --out docs/img/sim_ten_hp.png \
-    --title "10 HP in a corner (ten_hp_corner, seed 2): the CT's intent probabilities (thoughts) and the CT team's enemy belief from memory only"
+NODE_PATH=/opt/node22/lib/node_modules node tools/sim_stills.mjs --scenario ten_hp_corner --seed 4 \
+    --times 85.05,85.2,85.55 --belief CT --thoughts 5 --zoom 650,2330,2.6 --trail 6 --out docs/img/sim_ten_hp.png \
+    --title "10 HP in a corner (ten_hp_corner, seed 4): the CT's measured intent probabilities (thoughts) before and after he sees a T, and the CT team's enemy belief"
 /home/user/cs2-venv/bin/python tools/sim_pro_reference.py                        # web/data/sim/pro_reference.json (3 min)
 /home/user/cs2-venv/bin/python -m cs2bot.stats.build_utility                     # web/data/stats/utility.json (30 s)
 /home/user/cs2-venv/bin/python -m cs2bot.stats.build_behaviour --jobs 4          # web/data/stats/behaviour.json (12 min; 4 s cached)
+/home/user/cs2-venv/bin/python -m cs2bot.stats.build_comms --jobs 2               # web/data/stats/comms.json: callout delay (5 min; 30 s cached)
+/home/user/cs2-venv/bin/python -m cs2bot.brain.decisions build --jobs 2           # decision samples of the 40 matches (6 min)
+/home/user/cs2-venv/bin/python -m cs2bot.brain.decisions dump && node tools/eval_legacy_decisions.mjs   # former hand-set scores on val/test
+/home/user/cs2-venv/bin/python -m cs2bot.brain.decisions brainprobs --tag smoke_v2  # the learned brain's intent head on the same decisions (3 min)
+/home/user/cs2-venv/bin/python -m cs2bot.brain.decisions train --epochs 10        # fit on train, metrics on val/test (1.5 min)
+CS2_DECISIONS_RUN=run_nomotion /home/user/cs2-venv/bin/python -m cs2bot.brain.decisions train --epochs 10 \
+    --drop speed v_toward ducking walking && /home/user/cs2-venv/bin/python -m cs2bot.brain.decisions eval   # the ablation
+/home/user/cs2-venv/bin/python -m cs2bot.brain.decisions export                   # web/data/brain/decisions.json
+/home/user/cs2-venv/bin/python -m cs2bot.brain.decisions figure                   # docs/img/decisions_examples.png
+/home/user/cs2-venv/bin/python -m cs2bot.stats.build_retake --jobs 2             # web/data/stats/retake.json: measured CT / T saves (1 min)
+/home/user/cs2-venv/bin/python -m cs2bot.brain.decide_fixtures && node tests/decide_parity.mjs
+node tools/decisions_report.mjs --rounds 100 --seed 1 [--root <checkout of the 'before' code>] --out report.json   # before/after (also --rounds 200 --seed 101)
 node tools/sim_compare.mjs web/data/sim/sim_rules.json                           # realism targets + heatmap correlations
 node tools/sim_timeline.mjs web/data/sim/sim_rules.json                          # deaths by phase, alive at the plant vs pros
 ```
@@ -64,7 +76,13 @@ The second round (seed 24, "B rush") starts with CT HE grenades on the T approac
 | `web/js/sim/belief.js` | The rule brain's enemy belief map (64×64) |
 | `web/js/sim/recorder.js` | Per-round recorder and multi-round aggregator for the scorecard |
 | `web/js/sim/rng.js`, `geom.js` | Seeded RNG (sfc32 with splitmix seeding, forked streams), geometry helpers |
+| `web/js/sim/economy.js` | CS2 money rules from the game files; the measured team buy, player buys, drops and pickups; in-round economy (dropped guns, pickups) |
+| `web/js/sim/match.js` | A full MR12 match with overtimes: buy phase → round → rewards → next round |
 | `tools/simulate.mjs` | Headless runner |
+| `tools/simulate_match.mjs` | Headless runner of full matches with the economy (`web/data/sim/sim_match.json`) |
+| `cs2bot/stats/build_economy.py`, `econ_extract.py`, `econ_pickups.py` | Money rules checked on the pro data and the pros' buys, drops, saves and pickups, written to `web/data/stats/economy.json` |
+| `cs2bot/stats/compare_saves.py` | The team save models of `retake.json` against the per-player save hazard of `economy.json` on the same held-out decision points (`web/data/stats/save_models.json`) |
+| `tools/sim_economy_figure.py` | `docs/img/sim_economy.png` (buy class mix by round, win rate by buy matchup, pro vs bots) |
 | `tools/sim_stills.mjs` | Radar stills (Node simulation, drawn by `render.js` in headless Chromium) |
 | `tools/sim_pro_reference.py` | Pro round outcomes per buy type, written to `web/data/sim/pro_reference.json` |
 | `cs2bot/stats/build_utility.py` | Pro grenade usage and grenade rules measured from the 40 annotated matches, written to `web/data/stats/utility.json` |
@@ -89,7 +107,7 @@ The second round (seed 24, "B rush") starts with CT HE grenades on the T approac
 7. Actions: reload, weapon switch, plant and defuse, fire (a traced bullet), bomb pickup.
 8. The bomb clock runs.
 9. Round end is checked.
-10. Recorder hooks run.
+10. Recorder hooks run (and the in-round economy of `economy.js`: save decisions after a kill or the plant, pickups at 8 Hz).
 
 Players are processed in pid order. All randomness comes from seeded streams forked per subsystem (setup, combat, body per player, brain per team), so the same seed always gives the same round. This is tested.
 
@@ -174,18 +192,43 @@ By channel: sight 0.174 observed / 0.196 fitted (n 1,615), call 0.552 / 0.504 (n
   - a team knows a fire it threw, a fire one of its players hears (within 1100 u) or sees (LOS from an eye to 24 u above the origin, within 3000 u), and a fire it burns in; `knownFires(team)` is the only way brains and bodies reach fires;
   - detonations are information: a team perceives an enemy flash or HE within 3000 u (the gun-shot radius) or a smoke or molotov within 1100 u, or any of them in LOS within 3000 u (`heardNades(team, since)`); CT rotations use them;
   - incoming grenades are perceived as described in the Avoidance row above.
-- **TeamMemory:** one per team, updated every tick with `memory.update(world, seenPairs, sounds)`.
+- **TeamMemory:** one per team, updated every tick with `memory.update(world, seenPairs, sounds, hurts)` (`hurts` = the `hurt` events since the last update). It has two layers (docs/BRAIN.md "TeamMemory"):
+  - **direct**, per player: what he sees or hears himself, known to him at once;
+  - **called**: what any teammate perceived reaches the team **0.8125 s** later (the measured callout delay, see "Callouts" below), also when the observer died in the meantime.
+  - A player decides with `memory.view(pid)` (the newer of the two per enemy). The team layer (rotations, retakes, grenades, the enemy belief, the learned brain's enemy tokens) reads the called layer.
 - **Extra team knowledge:**
-  - damage the team dealt to each enemy (hit feedback: enemy HP estimate = 100 − damage dealt);
+  - damage the team dealt to each enemy (hit feedback: enemy HP estimate = 100 − damage dealt): the shooter knows it at once, his team after the call delay (`world.knownEnemyHp(team, pid, viewer)`, `memory.knownHp`);
   - the weapon of an enemy once seen;
   - the scoreboard (alive counts);
   - the bomb: Ts always know it; CTs only once it is planted (`world.bombView(team)`).
 - **Who may use what:**
-  - The body only targets and shoots enemies its player sees right now. A shot also needs LOS from the eye to the aim point or the head, and no smoke.
+  - The body only targets and shoots enemies its player sees right now; a hit from an unseen attacker turns him toward the attacker only if he himself knows where the shot came from (his view). A shot also needs LOS from the eye to the aim point or the head, and no smoke.
   - The rule brain reads enemies only through the team memory. It reads an enemy's motion state only while that enemy is seen.
   - The learned brain reads only its features (own team and memory).
   - Brains and bodies reach fires only through `knownFires(team)`; the world's lists of fires and of grenades in flight are not read by brains.
-  - `tests/sim_engine.mjs` checks this. Over 6 full rounds, every body target and shot was at a currently seen enemy; every rule-brain read of an enemy's x, y, z, velocity, yaw, HP, armor or weapon happened while that enemy was seen by the team; no brain read the world's fire or in-flight lists; every fire a team learned of was its own, heard, seen or burning; and every perceived detonation matched the hearing / sight rule: 5,378 target checks, 1,938 enemy reads, 77 fire discoveries, 119 detonations and 124,604 known-fire reads, 0 violations.
+  - `tests/sim_engine.mjs` checks this. Over 6 full rounds, every body target and shot was at a currently seen enemy; every rule-brain read of an enemy's x, y, z, velocity, yaw, HP, armor or weapon happened while that enemy was seen by the team; no brain read the world's fire or in-flight lists; every fire a team learned of was its own, heard, seen or burning; and every perceived detonation matched the hearing / sight rule: 15,115 target checks, 4,310 enemy reads, 79 fire discoveries, 124 perceived detonations and 155,604 known-fire reads, 0 violations (full run on the code merged with the movement pass). The callouts test adds: over 2 full rounds, 5,069 sightings were in the seer's own view at once and all 100,944 entries of the teams' called layers were at least the measured 0.8125 s old.
+
+### Callouts (`cs2bot/stats/build_comms.py` → `web/data/stats/comms.json`)
+
+How fast does what one player perceives reach his teammates? Measured on the 40 annotated matches with the brain's perception rules (seen: frustum + line of sight + smokes; heard: per listener), fitted on the 30 train matches, checked on the 10 val + test matches.
+
+- **Event:** player A sees an enemy E whom nobody on his team saw or heard in the previous 5 s.
+- **Response:** a teammate B who does not perceive E himself and whose view is at least 60° away from the bearing to E's position turns his view to within 30° of that bearing (64 Hz, up to 4 s). B is censored when he starts to perceive E himself, dies, or the round ends. The **onset** is the last tick before the response at which B was still within 10° of his starting angle (it removes his own turning time).
+- **Control:** the same response toward an enemy B's team does not know about at all (no perception from 5 s before to 4 s after), every 2 s, matched on the starting angle (4 bands). Players also turn toward real enemies without being told (pre-aiming likely spots), so only the **excess** over the control is the call: F(τ) = 1 − S_event(τ) / S_control(τ) (Kaplan-Meier survival per band, weighted by the event bands).
+
+| Case (train) | n | Excess response by 4 s | Onset delay p10 / p25 / p50 / p75 / p90 (s) |
+|---|---|---|---|
+| New sighting | 2,322 | 26.4% | 0.19 / 0.44 / **0.91** / 1.81 / 2.53 |
+| by a T / by a CT | 1,254 / 1,068 | 26.2 / 27.6% | p50 0.94 / 0.91 |
+| observer still alive 1 s later / every observer died within 1 s | 1,971 / 351 | 27.0 / 23.1% | p50 0.88 / 1.28 |
+| enemy < 1,500 u / >= 1,500 u from the teammate | 519 / 1,803 | 21.0 / 27.7% | p50 1.63 / 0.88 |
+| after a teammate's death, toward his killer ("he's at X") | 442 | 25.7% | p50 0.75 |
+| enemy only heard by A | 11,717 | 8.6% | p50 1.34 |
+| val + test, new sighting | 699 | 21.8% | p50 1.00 |
+
+- The knowledge model's delay is the train median onset minus the brain's mean wait for its next 8 Hz decision (1/16 s), on the 1/16 s knowledge grid: **0.8125 s**. It applies to every observation, including those of a player who died in the meantime (dead players' last information still spreads, at about the same rate) and to the damage a player dealt (known to him at once).
+- Damage calls: teammates act on an enemy's known damage (push share 8.2 / 10.9 / 13.2% at 500-900 u for an undamaged / 1-49 / 50+ damaged enemy, train; val + test 10.1 / 12.9 / 11.9%; docs/BRAIN.md). Their timing could not be separated from the fight, so damage uses the same delay.
+- Pro trades (a death whose killer is killed by a teammate of the victim within 5 s): T 24.2%, CT 20.4% of deaths (train; val + test 23.9 / 20.7%).
 
 ### Movement (`movement.js`, `nav.js`)
 
@@ -409,7 +452,8 @@ The model fires in 77% of these appearances within the window (the pros did in a
   - The execute throws up to 2 smokes on the strongest measured T smoke spots (`T_util_smoke`) within 1000 u of the site: B doors and window for B, CT cross and under A for A.
   - The carrier plants on a spot drawn from `plant_X` inside the plant zone.
   - A dropped bomb is fetched by the closest T.
-- **T save:** not planted, < 30 s left, ≤ 2 Ts against ≥ 2 more CTs. The Ts hide toward T spawn and hold fire unless shot.
+- **T save** (measured: `build_retake.py` `t_model`, `decide.js` `tSaveProb`): before the plant, from 40 s left on, at every change of the alive counts the team gives up the site with the probability that pro T teams did in the same situation, and keeps it. Pro decision points: 949 train / 205 val + test; a point is labelled SAVE if no plant followed and no T came within 800 u of a bombsite centre or 600 u closer to one before the round ended (pros save at 10% of the train points). Logistic on Ts alive, CTs alive, time left, the closest T's distance to a bombsite centre, bomb carried and the Ts' mean HP (more CTs, less time, farther from a site, no bomb → save): val + test log-loss 0.366 against 0.426 for the base rate. For example 2 Ts against 4 CTs 2,000 u from a site with 25 s left save with 0.59, 3 against 2 at 1,200 u with 20 s left with 0.02. The former hand-set rule (< 30 s, ≤ 2 Ts against ≥ 2 more CTs) is gone. Savers hide toward T spawn and hold fire unless shot. This is the only T save mechanism: the per-player save hazard of `economy.json` scores worse on the same held-out decision points and is not used ("Economy", "Saves: one mechanism per decision").
+- **Stopping a defuse:** after the plant, a CT known on the bomb (< 1.5 s, < 140 u: a defuse seen or heard) makes the bomb the plan's goal for every T (push); in contact the measured model still picks the intent (`e_near_bomb` is one of its inputs).
 - **CT setups:**
   - Zones per CT, for example `A_long, B, A_site, Mid, B` (0.55); three other variants.
   - Two phases: an early spot weighted by the 0-20 s CT positions (aggressive info positions), then at 12-30 s the main spot weighted by the 20-45 s positions. Both come from `CT_hold_pre` in the zone, at least 300 u apart.
@@ -425,11 +469,12 @@ The model fires in 77% of these appearances within the window (the pros did in a
   - **Staging:** each CT goes to a staging point 850 u before the bomb along his path.
   - **Go:** when all CTs are within 160 u of their staging point (or within 900 u of the bomb), or when the clock forces it.
   - **Defuser:** the kit holder closest to the bomb. He defuses when the site is clear, that is every living T is accounted for (information < 5 s old and > 1500 u from the bomb) and none was seen near the bomb in the last 1.2 s, or when time forces it (left < defuse time + 4 s).
-  - **Save or retake:**
-    - decided by the team whenever the alive counts change, with P(save) = sigmoid(25 × (0.2 − odds));
-    - odds = sigmoid(1.2 × (eff_us − eff_them) − 0.5), with eff = Σ(0.25 + 0.75 × HP / 100) and the enemy HP as known to the team;
-    - savers run to a spot at least 1800 u from the bomb and hold fire unless shot;
-    - if a retake is impossible in time, everyone saves.
+  - **Save or retake** (measured: `cs2bot/stats/build_retake.py` → `data/stats/retake.json`, `decide.js` `retakeSaveProb`):
+    - decided by the team at the plant, whenever the alive counts change (scoreboard) and when the time left falls below the team's defuse need; at each such point the team saves with the probability that pro CT teams saved in the same situation, and keeps the save;
+    - the pro decision points are the same (1,077 train / 244 val + test points in rounds with a plant). A point is labelled RETAKE if a CT alive at it came within 800 u of the bomb or 600 u closer to it before the round ended, else SAVE (fights are not used: a decision point is a death, and saving CTs are also hunted). Pros save at 31% of the train points: 1v3 with >= 10 s of slack 33%, with 0-10 s 67%, with negative slack 87%; 2v4 with >= 10 s 48%; 3v3 with >= 10 s 7%; 2v2 with negative slack 71%; 1v1 with negative slack 31%;
+    - model: logistic regression on CTs alive, Ts alive, slack = time left − (straight distance of the closest CT × 1.25 / 225 u/s + 5 s with a kit or 10 s without), its negative part and the CTs' mean HP, fitted on train (coefficients in the file: more Ts and less slack → save; more CTs and more HP → retake). Val + test log-loss 0.374 against 0.600 for the base rate, accuracy 81%;
+    - the former hand-set rule (P(save) = sigmoid(25 × (0.2 − odds)) with heuristic retake odds, and a forced save when the retake was impossible in time) is gone;
+    - savers run to a spot at least 1800 u from the bomb and hold fire unless shot. This is the only CT save mechanism: the per-player save hazard of `economy.json` scores worse on the same held-out decision points and is not used ("Economy", "Saves: one mechanism per decision").
 - **Post-plant (T):**
   - Each T takes a `T_hold_post` spot within 1300 u of the bomb, weighted by distance to him and spaced 220 u apart.
   - A T more than 1600 u away first holds where he is (cutting rotations), then returns to arrive about 12 s before the explosion.
@@ -444,46 +489,50 @@ The model fires in 77% of these appearances within the window (the pros did in a
 - **Post-plant T:** a CT known within 450 u of the bomb (< 1.5 s) or a defuse heard: the closest T with a molotov (else an HE) within 1600 u throws it on the bomb, unless a T fire already burns there.
 - **Retake CT:** a known fire on the bomb is smoked out by the closest CT with a smoke; when the retake goes, every CT with a flash within 2200 u flashes in the next 0-2 s: at a T known near the bomb (pop 70% of the way, 140 u up, with a line of sight to him), else a measured CT flash lineup near the bomb from where he stands, else a pop flash 380 u ahead on his path.
 - **Budget:** a team throws at most round(pro full-buy mean + 0.3) of each kind per round (T: 4 smokes, 6 flashes, 1 HE, 3 molotovs; CT: 4, 4, 3, 4), so it does not throw more than pros do on average.
-- **Blinded:** a blinded player decides at once; fall back is allowed and gets +2.5, push −2, peek −3.
+- **Blinded:** a blinded player decides at once; fall back is possible and his remaining blind time is an input of the measured decision model (no hand-set bonus).
 - **Urgent moves** walk through known fires: the T before the plant with < 12 s left, a retaking CT whose time is short, a forced plan.
 
-**Reactive layer (per player).** Each player decides at 8 Hz, staggered by pid. He decides at once when he sees a new enemy, takes damage, finishes a peek or a teammate dies within 1000 u. Scores for the brain's seven intents (`hold, peek, push, fall_back, rotate, plant, defuse`) are added up, then turned into `intent_probs` with a softmax (temperature 1):
+**Reactive layer (per player): measured decisions** (`decide.js`, `data/brain/decisions.json`, fitted by `cs2bot/brain/decisions.py`). Each player decides at 8 Hz, staggered by pid. The former hand-set additive scores (plan +3, `1.2 + 1.5 logit(P_hold)`, low-HP, enemy-HP, trade, clock and bomb bonuses) are gone. Instead:
 
-| Term | When | Score |
-|---|---|---|
-| Plan | the strategic layer's intent | +3.0 |
-| Masks | peek needs a known threat not in sight (information < 6 s, < 1600 u) or a trade target; push needs a threat or a push plan; fall_back needs an unseen threat, a save or the plan, or (in an open duel) HP ≤ 25 against an enemy above 50, or being outnumbered in sight, or a T in the default spotted at > 900 u; rotate, plant and defuse only when planned | −∞ |
-| Enemy in sight | hold | +1.2 + 1.5 logit(P_hold) |
-| | push | +0.4·adv + 0.8 [enemy HP < 50] − 0.8 [defending] + 1.5 logit(P_peek) |
-| | fall_back | +1.5 logit(1 − P_hold) + 1.2 [HP ≤ 30] − 0.3·adv |
-| | rotate | −2.5 |
-| Fresh unseen threat (< 4 s, < 1600 u) | hold | +1.2 [defending] or +0.4, + 1.2 logit(P_hold) + 0.8 [own AWP] |
-| | peek | +0.3 + 1.5 logit(P_peek) − 0.8 [enemy AWP] − 0.6 [own AWP] + 0.4 [info < 1.5 s] |
-| | peek, information value (info 1-6 s old, < 1200 u) | +2.0 (+0.8 for a T in the default); −2.5 within 4 s of the last peek |
-| | push | +0.4·adv + 1.0 [enemy HP < 50] − 1.0 [defending] − 1.5 [HP ≤ 30] + 0.8 logit(P_peek) |
-| | fall_back | +1.2 [HP ≤ 30] + 0.4·max(0, −adv) − 0.5 |
-| | rotate | −1.5 within 900 u, else −0.3 |
-| T in the default spotted at > 900 u | fall_back +2.0, hold −0.5 | |
-| Trade: a teammate died < 1000 u away in the last 2.5 s, killer known, own HP ≥ 35 | peek +2.2, push +1.0, hold −0.5 | |
-| CT retake impossible in time | fall_back +4, push −2, peek −2, defuse masked | |
-| CT retake, own time is short (left < own travel + defuse + 4 s) | push +1.5, hold −1, fall_back −1 | |
-| CT team chose to save | fall_back +4, push −2, peek −2 | |
-| T, not planted, < 20 s left | push +1.0, hold −0.5 | |
-| T after the plant, defuse heard or seen | push +2.0, peek +2.5, hold −1.5 | |
+1. **Contact gate.** The player has a reason to react when he sees an enemy now, or an enemy in his own view (his perception or a call) is at most 4 s old and 1,600 u away, or he was hit in the last 2 s, or a teammate died within 1,000 u of him in the last 2.5 s. These thresholds are hand-set: they are the triggers of the former score table (`th.age < 4 && th.d < 1600`, the 2 s hit window and the trade trigger of 2.5 s within 1,000 u), listed with their measured replacement in Known gaps. Outside contact the plan's intent stands (its timings are measured, see the strategic layer). In the pro data 48.6% of the player decisions are in contact (train, 4 Hz, 822,187 of 1,692,565). There pros hold 72.2%, peek 7.4%, push 7.3%, fall back 5.9%, rotate 6.8% and plant 0.4%; outside contact they hold 66.8% and rotate 28.8% (the plan's moves).
+2. **What is possible** (the plan supplies the goals; nothing here is a preference): hold always; peek only against a known threat not in sight, or the killer of a teammate who just died nearby when this player knows where the killer is (a shot he heard or the call; an angle to peek); push with a known threat or a push plan; fall back with a known threat, when blind, when the CTs' bomb is planted or when the plan saves; rotate only toward the plan's goal (plan intent rotate or push); plant and defuse only when the plan offers them, and a defuse only if it can finish in the time left.
+3. **What is chosen**: in contact, the intent is sampled from the measured model's distribution restricted to the possible intents (renormalised): what pros chose in the same combination of circumstances. The model sees everything the player knows at that moment, together (85 features are computed; the shipped model reads 81 of them, all but his own current motion, see "Why no own-motion inputs"):
+   - himself: side, HP, armor, helmet, weapon group, bomb, kit, grenades left, scoped, blind time, position (normalised x, y, z, a Fourier code and the distances to both bombsites); computed but not read by the shipped model: speed, velocity toward the nearest known enemy, ducking, walking;
+   - every teammate (HUD): alive count, the nearest one's distance and HP, how many within 500 / 1,000 u, their mean HP;
+   - the enemies in his view: alive count (scoreboard), the man advantage, the nearest and second nearest known enemy (distance, age of the information, seen / heard, seen by him now, known HP, bearing relative to his view, whether it came from a call), known enemies within 1,000 / 2,000 u, how many he sees, the sum of their known HP, the lowest known HP near him, known enemies next to the bomb (a defuse heard or seen);
+   - the clock (round time, time left on the round or the bomb), the bomb as his side knows it (state, site, time since the plant, his distance to it), whether his side is defending;
+   - recent events he saw: a teammate's death near him and how long ago (trade chance), his last kill, the damage he took in the last 3 s and when, smokes within 1,000 u, fires his team knows within 400 u, enemy flashes and HEs his team perceived within 1,500 u in the last 3 s.
+4. **Commitment.** "Pick, don't average": the picked intent is kept for 2 s, the window over which the pros' intent labels describe what they did (docs/BRAIN.md), unless something meaningful changes: a new enemy in his sight, a hit, a finished peek, a teammate's death nearby, the intent becoming impossible, the plan forcing an intent, or the player leaving or entering contact. Outside contact the plan's intent is followed at every decision.
 
-Definitions for the table:
+The thoughts panel shows `intent_probs` (the masked distribution the bot sampled from, or 1 on the plan's intent), plus `decision` (`measured` / `plan`) and `model_probs` (the model's unmasked distribution) in `state().debug`.
 
-- adv = own alive − enemies alive (scoreboard).
-- defending = CT before the plant, or T after it.
-- P_hold = duel(me still, enemy moving); the enemy's motion is observed if he is seen, otherwise assumed moving.
-- P_peek = duel(me moving, enemy still).
-- **duel()** combines the measured tables as independent log-odds: logit P = logit `by_hp[my HP][enemy HP]` + logit `by_weapon[mine_vs_theirs]` + logit `by_motion[...]` (`combat.json` `duels`). The enemy HP is 100 minus the damage the team dealt to him.
+**Why a small MLP.** Gradient-boosted trees would need a new dependency (none is installed and the site has none); torch is already the brain's dependency, and the export and pure-JS forward pass of the learned brain are reused in miniature. Two hidden layers of 128 ReLU units (81-128-128-7, 27,911 parameters) can represent interactions such as "low HP and the enemy damaged and a teammate close"; a multinomial logistic regression on the same inputs (574 parameters, main effects only) is fitted as the control. Cross-entropy without class weights, so the probabilities follow the pros' frequencies, which sampling needs; AdamW, cosine schedule, early stopping on val log-loss; 10 epochs, 72 s of CPU (2 threads) for both models. In JS one decision costs about 54 µs (features 7 µs + forward pass), 10 bots at 8 Hz add about 0.07 ms per tick.
 
-**Picking.** "Pick, don't average": one intent is drawn from the probabilities with the brain's seeded RNG. It is kept for 0.8 s (hold), 1.2 s (peek) or 1.0 s (others), plus U(0, 0.6) s, unless its probability falls below 0.2 or the plan forces it.
+**Why no own-motion inputs.** The player's own speed, velocity toward the enemy, ducking and walking are the output of his previous decisions. For pros they carry real momentum: the same MLP with them fits held-out pros better (test log-loss 0.671 against 0.769). In the simulator they carry the bots' own movement, which was much calmer than the pros' before the movement pass (they stood still 65% of the time against 20%), and fed it back: with them the bots held in 87% of their contact decisions (pros 72%), the model itself gave hold 89% on the simulator's contact situations, and on the code with the aim pass T executes stalled, 24.7% of the rounds ran out of time (pro 5.5%) and T won 44.7%. After the movement pass merged (the bots stand still 32-34% of the time) both models were run again on the same code and seeds (table below): the feedback is smaller (hold in contact 84% with all inputs) but still there, and the shipped model stays closer to the pros on the round-end mix (16 against 25 points), the time-outs (17.7 against 25.7%) and the choice in contact (8 against 12 points). So the shipped model decides from the situation, and the movement gap stays a movement gap. `train --drop` with no names trains the all-inputs model (`CS2_DECISIONS_RUN=run_allinputs`); `decisions.json` `inputs` lists the feature indices a model reads.
+
+**Evaluation** (`python -m cs2bot.brain.decisions train`, `results.json`; the pro's next-2-s intent in contact, held-out matches):
+
+| Model | Val log-loss | Test log-loss | Test accuracy | Test macro-F1 | Test ECE |
+|---|---|---|---|---|---|
+| Constant prior (train frequencies) | 1.062 | 1.051 | 0.698 | 0.117 | 0.024 |
+| Former hand-set scores (`decide_legacy.js`, scored by `tools/eval_legacy_decisions.mjs`) | 1.737 | 1.713 | 0.658 | 0.264 | 0.212 |
+| Learned brain intent head, smoke v1 (main; 99% of val and 83% of test rows) | 0.828 | 0.798 | 0.726 | 0.485 | 0.065 |
+| Learned brain intent head, smoke v2 (this branch) | 0.809 | 0.786 | 0.722 | 0.444 | 0.048 |
+| Main effects only (logistic, the shipped inputs) | 0.876 | 0.863 | 0.706 | 0.308 | 0.015 |
+| **Measured model (MLP, shipped: no own-motion inputs)** | **0.784** | **0.769** | **0.725** | **0.412** | **0.004** |
+| MLP with the own-motion inputs too (not shipped) | 0.686 | 0.671 | 0.751 | 0.543 | 0.008 |
+
+- On the smoke v1 rows alone the shipped MLP scores 0.760 on test (smoke v1 0.798), so the comparison does not depend on the rows. It beats both learned-brain smoke models on log-loss and calibration (the smoke v1 head has a better macro-F1, 0.485 against 0.412: it was trained with class weights, the MLP is not, because the bot samples from it).
+- The former hand-set scores are worse than knowing nothing (log-loss 1.71 against 1.05 for the prior) and badly calibrated (ECE 0.21): they almost never pushed or peeked (0.3-3% where pros push 4-16%) and over-rotated. The situation they needed is rebuilt from the decision features with proxies (the plan's intent from the speed and the bomb, the enemy's weapon and motion, the T default phase), listed in `tools/eval_legacy_decisions.mjs`; their in-sim behaviour is in the before / after tables below.
+- The interactions matter: on the same inputs the MLP beats the main-effects model by 0.09 nats (0.769 against 0.863 on test, 0.784 against 0.876 on val), and it is calibrated (ECE 0.004; the bot samples from it).
+
+![Measured decisions: evaluation and combinations](img/decisions_examples.png)
+
+**Combinations** (val + test pooled; pros vs the mean predicted distribution over the same decisions). With own HP <= 20 against an enemy known to be at HP <= 50, pros with a teammate within 500 u push 16.4% and fall back 9.1% (n 397); alone they push 3.7% and fall back 12.0% (n 640). The shipped model gives push 12.7 vs 8.2% and fall back 5.5 vs 8.9% (the same direction, the push gap about 40% as large); the former hand-set scores pushed 0.6 vs 0.3% and the main-effects model 11.0 vs 7.7%. Healthy (HP > 70) with a teammate close against a damaged enemy pros push 11.4% (model 11.7%) against 5.6% (model 5.1%) when alone against an undamaged one. The what-if (panel i) moves only the teammate of the 961 low-HP decisions against a damaged enemy: the model's push goes from 7.9% (nobody within 1,000 u) to 10.2% (a teammate 300 u away), fall back from 8.6 to 7.1% and peek from 10.5 to 9.6%, so it attributes part of the difference between the pro groups to the teammate's distance itself and the rest to the inputs that come with it (numbers alive, positions, recent deaths, how many enemies he sees). Moving only the known HP of the nearest enemy from 100 to 30 (a "lit for 70" call) raises the model's push by 0.0-1.2 points and lowers its peek by 1.2-1.5 points in each of the four groups own HP <= 20 / > 70 × teammate within 500 u / alone (`results.json` `whatif.enemy_hp`). The damage-call effect measured in the callouts section (push 8.2 → 13.2% at 500-900 u) therefore travels mostly with the fight that caused the damage (recent hits, kills, enemies in sight), which the model sees directly.
 
 **Turning the intent into a body command:**
 
-- hold: stay, or go to the hold spot, walking.
+- hold: go to the plan's hold spot, or, when the measured choice holds while the plan moves on, hold the spot where he chose to hold; walking. The gait's measured shuffle and ducking work around that spot (before the merge with the movement pass such holds had no spot, so 71% of the measured hold ticks stood dead still).
 - peek: a peek spot against the threat, executed with the profile of a pro peek from a similar situation (`gait.js` `peekPlan`, see "Movement"); without `movement.json` the old hand-set choice (a wide swing when trading or healthy, a jiggle at HP ≤ 40 or against an AWP).
 - push: go toward the threat or the plan goal. Walk or run is decided by the measured gait (see "Movement"), not by the brain; the brain's own run / walk choices remain only without `movement.json` (and for the learned brain, whose model outputs the mode).
 - fall_back: a cover spot 140-600 u away, out of LOS of all known threats and toward home.
@@ -498,7 +547,7 @@ Definitions for the table:
 
 The point is kept until there is a reason to change it (before this pass: re-drawn every 1.5-4 s with a 30% chance of taking the second point, and ± 8° random yaw offsets). The reasons are: the team learned something new about the enemies (a new sighting, sound or death in team memory; checked at most every 0.5 s), the point is no longer valid from where the player stands (out of the cone, behind him, closer than 250 u), or, when moving, 3 s since the last check. A new point replaces the current one only if it is at least 1.5× as likely (hysteresis). While waiting for his own info-play flash, a CT looks toward the spot he is about to take (the spot's measured yaw is meant for the spot and often faced a wall from where he waited).
 
-Candidates are the enemy side's measured spots: for T `CT_hold_pre`; for CT the T positions at 20-75 s; after the plant the other side's `*_pos_post`. Remembered enemies are added with weight 3·exp(−age / 6 s). Appearance points depend only on geometry, so they are cached per (enemy cell, player position on a 32 u grid) while no smoke is active (included in the rule-brain cost below).
+Candidates are the enemy side's measured spots: for T `CT_hold_pre`; for CT the T positions at 20-75 s; after the plant the other side's `*_pos_post`. Remembered enemies are added with weight 3·exp(−age / 6 s). Appearance points depend only on geometry, so they are cached per (enemy cell, player position on a 32 u grid) while no smoke is active (included in the rule-brain cost below). The cache lives for one round: an entry holds the point computed from the exact positions of the first query in its cell, so a cache shared across rounds made a round depend on the rounds simulated before it in the same process (fixed; `tests/sim_engine.mjs` determinism test).
 
 **Debug outputs.**
 
@@ -612,6 +661,7 @@ Round i uses seed `seed + i`. The definitions mirror the pro measurements, so th
   outcomes: { t_win, ct_win, reasons: {reason: share}, plant_rate, site_split: {A, B}, duration: {mean, p10..p90, n},
               plant_t: {p10..p90, n}, kills_per_round },
   deaths_per_round: { pre_plant: {T, CT}, post_plant: {T, CT} },
+  trades: { window_s: 5, T: { deaths, traded, rate }, CT: { ... } },   // killer killed by a teammate of the victim within 5 s
   rounds_list: [{ seed, winner, reason, duration, plant_site, plant_t, kills }],
   heatmaps: { grid: {nx:64, ny:64, cell_px:16}, maps: [{ key, group, label, n, values[4096] }] },
   kills: [[round, t, victim_team, vx, vy, ax, ay, weapon, hs, dist]], kills_columns: [...],
@@ -844,9 +894,238 @@ Reading it:
 - **Flashes:** the share who turn away now matches pros for teammates (31.7% against 34.2%) and enemies (18.2% against 19.8%), the turn ends at the pro angle, and blinds have the pro durations: enemies blinded p50 2.83 s against 0.92 s before (pro 2.65 / 3.03 s). The curve rises with the visible time as the pro curve does. It is higher at 1.25 s and more (0.60 against 0.41): mostly teammates who watched their thrower throw, who turn away 66% of the time where pros turn 39%. The fitted call channel does not separate teammates who see the throw from those who do not (pros: 39% against 85%).
 - **Molotov / HE:** the old rule stepped still players out of reach 26-48% of the time, whether or not they had seen the grenade. Now only a perceived grenade makes a still player step away (5-9% get out, pros 13-16%). Bots in reach are moving far less often than pros (25-31% against 56%), and that is the main reason they get out less. Fewer escapes raise the HE damage (next section).
 
+## Economy (`economy.js`, `match.js`, `web/data/stats/economy.json`)
+
+The owner: "do the economy and buys the same way, measure it ... do everything that way." So the money rules come from the game files (checked against every round of the pro data), and every economic choice (the team's buy, each player's purchase, drops, pickups) is drawn from a distribution fitted to what pros chose in the same situation; saves are the measured team decisions of `retake.json` (see "Saves: one mechanism per decision" below). There is no hand-set buy threshold, weight or save rule; the few numbers that are not fitted are listed under "Proxies".
+
+```
+/home/user/cs2-venv/bin/python -m cs2bot.stats.build_economy            # web/data/stats/economy.json (1 min; 2-3 min without the per-match caches)
+/home/user/cs2-venv/bin/python tools/sim_pro_reference.py --economy-only  # the pro economy reference in pro_reference.json (1 min)
+node tools/simulate_match.mjs --matches 40 --seed 1 --workers 2 --out web/data/sim/sim_match.json   # 40 matches, 8-13 min
+/home/user/cs2-venv/bin/python tools/sim_economy_figure.py                # docs/img/sim_economy.png
+node tests/sim_economy.mjs [--quick]                                      # 10 tests (9 with --quick)
+```
+
+`match.js` plays a full match: buy phase → one round in the existing World (the round's scenario carries the bought loadouts) → rewards → next round, with the side swap and overtimes. `economy.js` holds the rules and the measured models; `attachRoundEconomy` adds the in-round part (dropped guns and the measured pickups) to every round, also single-scenario rounds; the money is settled by `finishRound()` from the event log. A match runs in Node and the browser and is deterministic per seed: round n of match s has the seed `1000 s + n + 1`, the buy phase of each team its own fork.
+
+### Money rules (game files)
+
+Sources: `gamemode_competitive.cfg` and `convars.txt` of GameTracking-CS2 (`$CS2BOT_DATA/gt`), `weapons.json` (`price`, `kill_award` from `weapons.vdata`), `items_game.txt` (`used_by_classes`: which side can buy what). `build_economy.py` checks each rule against the money of every player in the 40 annotated matches (`economy.json` `rules`): money after the round minus money on the tick before `round_end`, for every player who did not kill on the last tick.
+
+| Rule | Value | Convar / source | Pro check |
+|---|---|---|---|
+| Start money | $800 | `mp_startmoney 800` | 400 of 400 players at regulation half starts |
+| Max money | $16,000 | `mp_maxmoney 16000` | highest balance seen 16,000 |
+| Win: elimination / time ran out | $3,250 | `cash_team_elimination_bomb_map 3250`, `cash_team_win_by_time_running_out_bomb 3250` | 1,067 / 1,092 (T), 1,059 / 1,106 (CT); time ran out 91 / 108 |
+| Win: bomb exploded / defused | $3,500 | `cash_team_terrorist_win_bomb 3500`, `cash_team_win_by_defusing_bomb 3500` | exploded 581 / 588, defused 366 / 394 |
+| Loss bonus | $1,400 + $500 × level, level 0-4 ($1,400-3,400) | `cash_team_loser_bonus 1400`, `cash_team_loser_bonus_consecutive_rounds 500`, `mp_consecutive_loss_max 4` | levels 0-4: 93.7 / 91.6 / 93.4 / 89.0 / 88.6% of 809 / 862 / 741 / 509 / 492 |
+| Loss bonus after a win | a loss after a loss raises the level by one; **each win lowers it by one** (not to zero) | `mp_consecutive_loss_aversion 1` | included in the level checks above (e.g. 3,400, W, W, loss → 2,400) |
+| Half start | as after one loss: the pistol-round loser gets $1,900 | `mp_starting_losses 1` | level-1 losses after a pistol round |
+| Ts lose after a defuse | loss bonus + $600 each | `cash_team_planted_bomb_but_defused 600` | 481 of 488 |
+| Ts alive when time runs out | no loss bonus | (game rule, no convar) | 27 of 28 |
+| CTs per dead T | + $50 per dead T, win or loss | `cash_team_per_dead_enemy 50` (convars.txt) | measured for CTs only; included in every CT check |
+| Kill award | per weapon, `kill_award` (AWP $100, SMGs and the XM1014 $600 (P90 $300), Nova / MAG-7 / Sawed-Off $900, knife $1,500, rifles / pistols / grenades $300) | `weapons.vdata` `m_nKillAward`, `cash_player_killed_enemy_factor 1` | all kills of every weapon except AWP 586 / 588, M4A1-S 754 / 756 and HE 34 / 38 |
+| Team kill | − $300 | `cash_player_killed_teammate -300` | 11 of 11 |
+| Plant / defuse | + $300 to the player | `cash_player_bomb_planted 300`, `cash_player_bomb_defused 300` | 416 of 416 plants |
+| Shorthanded bonus | not modelled (always 5 v 5) | `cash_team_bonus_shorthanded 1000` | - |
+| Rounds | MR12: first to 13, sides swap after 12; clinch | `mp_maxrounds 24`, `mp_halftime 1`, `mp_match_can_clinch 1` | |
+| Overtime | at 12-12: MR3 (first to 4 of 6), **$12,500**; no swap at the start of an overtime, swap after its 3rd round; repeats (first to 16, 19, ...) | `mp_overtime_maxrounds 6`; the start money is measured (40 of 40 players): the convar default `mp_overtime_startmoney 10000` is overridden by the tournament config | sides checked on the pro match with two overtimes |
+| Buy limits | 1 primary, 1 pistol, kevlar $650, kevlar + helmet $1,000 (helmet alone $350 on full armor), kit $400 (CT), grenades ≤ 4, flashes ≤ 2, one of each other kind | `weapons.json` prices, `ammo_grenade_limit_total 4`, `ammo_grenade_limit_flashbang 2` | helmet-only buys cost exactly $350 in 131 of 169; 7,970 of 7,970 freeze-end grenade sets within the limits; 75% of all own buys are priced exactly (the rest buy and drop or pick up in the spawn) |
+| Death | the dead lose everything and respawn with the default pistol (T Glock, CT USP-S, the pros' loadout choice over `mp_ct_default_secondary weapon_hkp2000`); the best gun falls where he died | `mp_death_drop_gun 1` | |
+| Survivors | keep primary, pistol, armor, helmet, kit and grenades | | |
+| Buy time | the whole buy happens before the round starts (the world has no buy zone) | `mp_buytime 20`, `mp_freezetime 15` | |
+
+Equipment value (the buy class): sum of the `weapons.json` prices of every item held at freeze end (default pistols included), armor $650 / $1,000 with helmet, kit $400.
+
+### Measured models (`cs2bot/stats/build_economy.py`, fitted on the 30 train matches, evaluated on val / test)
+
+Samples: `cs2bot/stats/econ_extract.py` reads, per round and player, money, inventory, armor, helmet and kit at the buy start and at freeze end, kills with the attacker's money before / after, plants and defuses, and the save decision points; `cs2bot/stats/econ_pickups.py` the guns on the ground and the pickups. 40 matches, 1,608 team-rounds, 7,970 player buys.
+
+- **Buy classes.** Team equipment value at freeze end of the train teams (pistol rounds excluded) has three modes (Gaussian KDE, Silverman: $3,400, $10,300, $27,100); the class borders are the two minima, **$7,250 and $14,400**: eco < $7,250 ≤ force / half buy < $14,400 ≤ full buy. The first round of each half is the pistol round. (HLTV's round history uses eco < $5k, semi-eco $5-10k, semi-buy $10-20k, full > $20k; the pro data put the borders between those.)
+- **Team buy class** (`team_buy`): a multinomial logistic regression of [eco, force, full] on the full situation a pro team knows at the buy: its five players' money sorted high to low, the value of the primaries it kept and its kept rifles / AWPs, its loss bonus level and last result, the score, the round of the half (round 2, last round), overtime, and what is public about the enemy: its loss bonus level, last result, survivors and income per player (from the round outcome, the kill feed and the bomb; `publicIncome`). Never the enemy's real money or weapons (a test checks it). L2 strength chosen on val. Val log-loss 0.304 (class prior 0.654), accuracy 85.6% (prior 79.4%); test 0.194 (prior 0.654), 91.6% (prior 79.2%). A money-only model (own money and kept value) has val 0.306 / test 0.247: the enemy facts and the score add nothing on val and 0.05 on test.
+- **Player buys** (`baskets`): the library of the 6,210 train player buys, each with what the pro bought (primary, pistol, armor, kit, grenades), what he held before, and the grenades, armor and kit he held at freeze end; indexed by (side, team class, kept primary category, AWPer). The sim draws one row among the rows of the player's situation that he can afford, weighted by a Gaussian kernel on money at the buy start (bandwidth $300, the best val log-likelihood of 150-2,400 and none), backing off to (class, kept), class, all when fewer than 30 rows match. The primary and pistol are purchases (a kept item is not bought again, a new primary replaces the kept one); the grenades, armor and kit are a loadout: the bot buys what he lacks of the pro's freeze-end loadout, so a survivor who kept grenades buys fewer, as pros do. The side's buy menu (`used_by_classes`) and the grenade limits apply. Eval on the bought primary category × armor: val log-loss 1.15 (1.24 without the money kernel), accuracy 59%; test 0.95 / 66%; median spend error $313 / $286 (without the kernel $511 / $533). The AWPer is the player of the team who held the AWP most often in that half (≥ 2 rounds); in a match he is fixed per team.
+- **Drops** (`drops`): in force and full rounds, every player without a kept primary may receive one from a teammate, with P = logistic(side, full buy, his money, (his money − the side's rifle price − $1,000)², the richest teammate's money, AWPer): val AUC 0.78 (log-loss 0.391 against 0.452 for the base rate), test 0.82; 86 / 54 received against 79 / 63 predicted. (A first version used only players who could not afford rifle + armor; it missed 340 of the 636 primaries pros received without a kept one, most of them by players with $3,800-5,000 who then buy utility.) The weapon is drawn from the dropped primaries of that side and receiver role (T: AK-47 211 of 292, AWP 40; CT: M4A1-S 160, M4A4 65, AWP 25 of 301; AWPers: AWP 54 of 63 (CT) / 35 of 39 (T)); the giver by the measured money rank of givers (richest 39%, second 18%, third 6%, fourth 3%; a weapon kept from the last round 28% and unknown 6%, not modelled), among the teammates who can pay for it and keep a primary for themselves (450 of 463 pro givers hold one at freeze end, 408 a kept one). A giver's own buy is drawn at his money before the drop, as the pro rows record it. Measured received rate: 0.58 (T) / 0.61 (CT) per full-buy team-round, 0 / 0.08 per force buy.
+- **Saves** (`saves`, measured but not used by the simulator, see the next section): a per-player discrete-time hazard. At every kill and at the plant, each living player who is not saving yet starts to save with P = logistic(side × bomb state, time left (round clock or C4), players alive on both sides, HP, the value of his primary, his money, his team's money, the loss bonus his team gets if it loses, the team's buy class). A pro "saved from" the first such point after which his team lost the round, he survived and dealt no more damage. Train: 232 save starts in 24,769 decision points (CT before the plant 137, CT after 66, T before 26, T after 3). Val / test AUC 0.80 / 0.81 (log-loss 0.023 / 0.031 against 0.026 / 0.035 for the base rate); the model over-predicts the rare events (13 / 19 starts against 31 / 28 predicted).
+- **Pickups** (`pickups`): a gun on the ground is a dead player's best gun (`mp_death_drop_gun 1`) at his death position, or a primary a living player lost (a swap). An opportunity is a living player entering 128 u (2-D, |dz| < 64) of a primary on the ground, at 8 Hz; he picks it up within 1 s with P = logistic(the category of what he holds (none, SMG / shotgun / MG / SSG 08, rifle, AWP / auto) and of the gun on the ground, the price difference, side, whether his side can buy it, players alive, round time, bomb planted). Val / test AUC 0.85 / 0.83, 115 / 71 pickups against 97 / 71 predicted; pros pick up 1.05 primaries per round. Shares on train: a player without a primary takes a rifle 56% of the time, a rifler takes another rifle 6% and an AWP 14%, an AWPer takes a rifle 7%. The radius is measured too: dropped guns fly, and at the pickup sample the picker is a median 95 u (88% within 128 u, 131 pickups) from the player_death position; the sim drops the gun at the death position and uses the same radius, so the measured P holds. A swap leaves the old primary where he stands; the new gun keeps its clip and reserve; holding it needs `DEPLOY_S`.
+
+### Saves: one mechanism per decision (`cs2bot/stats/compare_saves.py` → `web/data/stats/save_models.json`)
+
+Two measured save models were built on separate branches: the team models of `retake.json` (`build_retake.py`; "Save or retake" and "T save" in the rule brain: the CT team after the plant, the T team before the plant from 40 s left, one draw per team at each change of the alive counts; label = the team's behaviour, nobody went for the bomb / a site again and no plant followed) and the per-player hazard above (label = an outcome: lost the round, survived, no more damage). Both decided the same saves after the merge. `compare_saves.py` puts them on the **same held-out decision points** (val + test; both fitted on train): the hazard's points (every kill and the plant, each living player) in the contexts both cover, the team model's P(save) standing for each player of the team.
+
+| Decision points (val + test), label | n (events) | retake.json | economy hazard | Base rate |
+|---|---|---|---|---|
+| CT after the plant, per player: he never goes for the bomb again | 402 (64) | **0.367** | 0.512 | 0.445 |
+| T before the plant, ≤ 40 s left, per player: he never goes for a site again, no plant | 293 (13) | **0.183** | 0.229 | 0.183 |
+| CT after the plant, per team: nobody goes (the hazard: all players draw a save) | 218 (50) | **0.362** | 0.989 | 0.554 |
+| T before the plant, per team | 142 (22) | **0.407** | 1.723 | 0.445 |
+| CT after the plant, per player: the economy outcome label | 430 (8) | 0.237 | **0.086** | 0.097 |
+| T before the plant, per player: the economy outcome label | 354 (1) | 0.070 | **0.021** | 0.020 |
+
+(log-loss; predicted events per row, retake / hazard: 58.5 / 11.0, 9.0 / 1.1, 48.2 / 3.3, 10.7 / 0.1, 70.6 / 12.2, 17.1 / 1.4.)
+
+- **What the simulator decides** is the behaviour: whether a bot gives up the bomb or the site and runs to a save spot. On that label the team models win in both contexts, per player and per team; drawn per player, the hazard almost never makes a whole team save (3.3 team saves predicted against 50 on the CT points). The hazard wins only on its own outcome label, which is what the simulator should produce (who survives a lost round with his weapon), not what it chooses.
+- **Double counting outside the overlap.** 116 of the 153 CT save starts the hazard places before the plant (all splits) are players who then did not go for the bomb at the plant, the retake decision; 37 went (they survived without dealing damage, not a save of behaviour). Of the 26 T starts before the 40 s window, 11 did not go at a later point, 5 went, and 10 had no later kill point, where the simulator's window-entry draw decides. A start is the first point after which nothing happened, not when the player chose to save.
+- **So:** saves are the team decisions of `retake.json` only; the in-round economy keeps the dropped guns and the measured pickups; what a survivor keeps emerges from who survives. The hand-set rules (`sigmoid(25 × (0.2 − odds))`, "≤ 2 Ts against ≥ 2 more CTs with < 30 s left") were already gone with the team-decisions merge, so there is no fallback either. Not modelled: a T saving on his own after the plant (pros: 3 starts in 2,664 train points), and a single player saving while his team goes on (the team decision moves everybody).
+- **How often** (`save_models.json` `team_saves_per_round`, build_retake.py's labels over the 803 usable rounds of the 40 matches): a pro CT team saves in 23.0% of rounds and a T team in 8.0%. The match run reports the same rate for the bots (Validation below).
+
+What a bot knows when it decides: own team's money and weapons, the scoreboard (score, enemies alive), the kill feed, the round outcome and the bomb as his team sees it (`world.bombView`). The enemy's money is never read; the team buy uses only what a pro can infer (`tests/sim_economy.mjs` checks it).
+
+### Validation: 40 simulated matches against the 40 pro matches
+
+`web/data/sim/sim_match.json`: 40 matches (seeds 1-40) between rule brains, 906 rounds, 716 s with 2 workers on the shared machine (0.24 ms per tick including the economy and the recorder). The code is this branch merged with main `2270655`: the matches run the measured intent model (`decisions.json`), the measured gait (`movement.json`) and the measured team saves (`retake.json`). Pro: every round of the 40 annotated matches with the same definitions (`pro_reference.json` `economy`, `build_economy.pro_reference_from`); the Scorecard's **Economy** group has the same rows. Two runs of the command gave the same summary (determinism).
+
+![Buy class mix by round, win rate by buy matchup: pro vs bots](img/sim_economy.png)
+
+| Measure | Bots | Pro | Before the merge (888 rounds) |
+|---|---|---|---|
+| Buy class, round 2 of a half, T (eco / force / full) | 16 / 14 / 70% | 29 / 18 / 54% | 19 / 16 / 65% |
+| Buy class, round 2 of a half, CT | 45 / 26 / 29% | 26 / 23 / 51% | 39 / 26 / 35% |
+| Buy class, round 3, T / CT | 6 / 9 / 85% · 17 / 13 / 71% | 6 / 18 / 76% · 12 / 14 / 74% | 6 / 19 / 75% · 8 / 18 / 75% |
+| Buy class, rounds 4-12, T / CT | 6 / 11 / 84% · 6 / 9 / 85% | 10 / 7 / 83% · 7 / 7 / 86% | 5 / 8 / 88% · 6 / 5 / 89% |
+| Eco against full: win rate | 21.3% (n 136) | 12.5% (n 152) | 23.1% |
+| Force against full: win rate | 30.4% (n 168) | 30.1% (n 136) | 29.8% |
+| Pistol round: T win | 71.3% (n 80) | 47.9% (n 73) | 65.0% |
+| Pistol conversion (the pistol winner wins round 2) | 83.8% | 76.7% | 70.0% |
+| Money at the buy start, p10 / p50 / p90 | $2,495 / 4,300 / 8,400 | $2,350 / 4,200 / 7,655 | $2,600 / 4,450 / 8,250 |
+| Money left at freeze end, p10 / p50 / p90 | $100 / 1,300 / 5,200 | $50 / 1,200 / 4,900 | $100 / 1,450 / 5,300 |
+| Team equipment value p50: eco / force / full | $3,900 / 10,025 / 23,650 | $3,050 / 10,900 / 26,350 | $3,825 / 10,175 / 24,000 |
+| Team saves per round, T / CT | 0.066 / 0.316 | 0.080 / 0.230 | (per-player hazard) |
+| Survivors per lost round, T / CT | 0.62 / 0.47 | 0.10 / 0.60 | 0.45 / 0.63 |
+| Rounds ending on time | 14.5% | | 6.1% |
+| Drops per force / full team-round | 0.45 | 0.53 | 0.44 |
+| Weapon pickups per round | 0.77 | 1.04 | 0.69 |
+| Kill awards per team-round | $1,007 | $968 | $974 |
+| Rounds per match, mean (p10-p90); overtime | 22.7 (18-29); 20% of matches | 20.4 (17-23); n 35 | 22.2; 12.5% |
+| T win rate, first / second half | 59.2 / 56.1% | 49.6 / 51.2% | 53.8 / 57.6% |
+| Full-buy rounds inside matches: T win / plant rate | 55.4% / 48.1% (n 520) | 50.8% / 56.9% | 54.7% / 72.8% |
+
+With 80 team-rounds per bucket a share has a standard error of about 5 points (eco against full: 4 points). Pro team saves per round: build_retake.py's labels over the 803 usable rounds (`save_models.json`). Scorecard: the match run has 47 close / 54 off / 34 far of 135 rows; the committed 100-round rules run 35 / 59 / 39 of 133 (main: 37 / 57 / 39).
+
+Reading it:
+
+- **Met:** the buy class mix in rounds 4-12 (within 4 points per class on both sides), force against full (30.4% against 30.1%), the median money at the buy start ($4,300 against $4,200; p10 +6%, p90 +10%), the T team saves per round (0.066 against 0.080), the kill awards per team-round (4% high), the full against full matchup by construction.
+- **Close, not met:** the full-buy equipment value is 10% low ($23,650 against $26,350; eco buys are 28% richer, force buys 8% poorer), money left at freeze end (p50 $1,300 against $1,200, p90 +6%), the round-3 mix (CT eco 17 against 12%, T force 9 against 18%).
+- **Round 2 is skewed by the pistol round.** The bots' Ts win 71% of pistol rounds (pros 48%: the known T-sided pistol round, `pistol_round` scenario 75%). So more CTs are broke in round 2 (45% eco against 26%) and more Ts buy full (70% against 54%). The team buy model gets these situations right on held-out pro rounds (val / test accuracy 86 / 92%); the input distribution is off, not the choice.
+- **T survivors.** 0.62 Ts survive a lost round against 0.10 for pros (0.45 before the merge). They are all time-outs: 131 rounds lost on time with 1.79 Ts alive on average, 0.07 survivors in a defuse, 0 in an elimination. The T team saves are at the pro rate (0.066 against 0.080 per round), so it is not the save choice: the rounds end on time far more often than pro rounds (14.5% of match rounds, 6.1% before the merge, pro full-buy rounds 5.5%), which is main's time-out regression of the measured decisions (no CT rule hunts saving Ts; a carrier in contact plants with the pros' 0.4% per decision; Known gaps, Outcomes). A T who survives keeps his rifle, so the next T eco carries more equipment ($3,900 against $3,050) and wins more often against a full buy (21% against 12.5%).
+- **CT survivors** are 0.47 against 0.60 (0.63 before the merge, when each CT could also save on his own): the CT team saves more often than pros (0.32 against 0.23 per round), but a saving CT team in the bots' rounds is still caught more often (1.14 survivors per round lost to the explosion).
+- **Spending.** Bots leave a little more money at freeze end (p50 $1,300 against $1,200) and their full buys are worth 10% less: in a 6-match check (before the merge) 6% of the players in full-buy teams had no primary (pros 2.4%), while grenades (3.2 against 3.3 per player) and armor ($935 against $943 per player) matched since the basket loadout fix.
+- **Drops and pickups** are 15% and 26% below pro. The drop choice is calibrated on held-out pro rounds (79 / 63 predicted against 86 / 54 received), so the difference is in the situations (fewer bot players without a kept primary next to a rich teammate). Pickups need a gun on the ground within 128 u of a living player: bot rounds have fewer deaths in some phases and guns lie where their owner died rather than where they land.
+- **Rounds per match** are 2.2 higher (22.7 against 20.4) and 20% of the matches go to overtime: two equally strong bot teams play closer matches than real teams of different strength.
+- **Full buys inside matches** keep the single-round picture of the merged code: T win 55.4% (single rounds 52.7%, pro 50.8%; 2.2 points standard error), plants 48.1% (50.7%, pro 56.9%), kills per round 6.83 (6.91), reaction p50 344 ms (344 ms), already aimed 0.576 (0.572), deaths after the plant T 0.57 / CT 0.44 (0.55 / 0.55). The Scorecard lists the rest.
+
+### Single rounds: the economy merged with the measured decisions
+
+The in-round economy runs in single scenarios too; since the save reconciliation it adds only the dropped guns and the measured pickups (and the save spot is chosen from the bomb as the team knows it). "Before" = main `2270655` (aim, movement and the measured decisions and saves, run in a detached worktree of it), "after" = this branch merged with it; `full_round_rifles`, 300 rounds each (seeds 1-300, `tools/simulate.mjs --rounds 300 --seed 1 --no-labels`), the same recorder. Pro = full-buy rounds. The "before" column reproduces main's published numbers exactly.
+
+| Measure | Before (main) | After (merged) | Pro |
+|---|---|---|---|
+| T win | 52.3% | 52.7% | 50.8% |
+| Plant rate | 51.0% | 50.7% | 56.9% |
+| `ct_killed` / `t_killed` | 35.0 / 22.0% | 35.7 / 20.7% | 31.0 / 32.4% |
+| `bomb_exploded` / `bomb_defused` / `time_ran_out` | 17.3 / 8.0 / 17.7% | 17.0 / 7.7 / 19.0% | 19.8 / 11.3 / 5.5% |
+| Kills per round | 6.87 | 6.91 | 6.69 |
+| Deaths per round before the plant, T / CT | 2.83 / 2.98 | 2.81 / 3.01 | 3.02 / 2.42 |
+| Deaths per round after the plant, T / CT | 0.56 / 0.51 | 0.55 / 0.55 | 0.55 / 0.70 |
+| Deaths traded within 5 s, T / CT | 13.0 / 6.1% | 13.1 / 6.5% | 24.2 / 20.4% |
+| Reaction p50 / already aimed | 344 ms / 0.573 | 344 ms / 0.572 | 297 ms / 0.653 |
+| Shots per kill / rifle headshot kills | 27.1 / 38.8% | 27.6 / 39.1% | 16.7 / 54.0% |
+| Still / walk / run share of alive time | 0.323 / 0.255 / 0.354 | 0.324 / 0.254 / 0.354 | 0.195 / 0.228 / 0.476 |
+| Round duration p50 | 115 s | 115 s | 97.5 s |
+| Simulation cost | 0.407 ms per tick | 0.406 ms per tick | |
+
+202 of the 300 rounds are identical tick for tick; in the other 98 a pickup (or the save spot) changed the course, and 21 have another winner. Every difference is within one standard error of a 300-round share (2.9 points; time-outs +1.3 points, 4 rounds). The single-round gaps are main's (Known gaps, Outcomes): time-outs 19% against 5.5% (no CT rule hunts a saving T; the measured plant chance in contact), trades and post-plant CT deaths below pro.
+
+(Before the merge, against the old hand-set save rules on main `2f2513a`, the per-player save hazard had cut time-outs from 15.7 to 5.0%; that comparison no longer applies: main's measured team saves replaced the old rules, and the hazard is not used, see "Saves: one mechanism per decision".)
+
+### Proxies and gaps of the economy
+
+Proxies (no game-file or data source for the exact value):
+
+- The pickup radius (128 u, |dz| < 64) and the 8 Hz check: chosen from the measured distance between the death position and the pickup, and used identically in the measurement and the sim. A dropped gun lies exactly where its owner died (no flight).
+- Where a saving player goes: the existing hide spots of the rule brain (a random spot near T spawn for Ts before the plant, `_saveSpot` anchors ≥ 1,800 u from the bomb as the team knows it otherwise). The decision to save is measured (`retake.json`); the place is not.
+- The basket sampler's back-off size `min_n` = 30 rows (fixed, not tuned; the kernel bandwidth was chosen on val): fewer matching rows of (side, class, kept primary, AWPer) back off to (class, kept primary), class, all.
+- The far-money fallback of the basket sampler: when every Gaussian weight of the affordable rows is below 1e-12 (a money level far from every pro row of the situation), the weights become exp(−|Δmoney| / bandwidth) over the same rows, so the nearest money levels win.
+- The match's safety cap of 8 overtimes (`maxOvertimes`), after which the match ends as a draw; tournaments play on (one of the 40 pro matches has two overtimes).
+- The buy is instant at the start of the round: no movement in the buy time, no buying after freeze end, no buying by a player who drops a weapon and walks back. Decoys are bought (the pro baskets have them) and count in the equipment value, but are not simulated.
+- One AWPer per team, drawn from the match seed and kept for the whole match (pros: the player who held the AWP most often in that half).
+- CT default pistol: USP-S (the pros' loadout choice; the convar default is the P2000, same price).
+
+Gaps:
+
+- **Pistol round and T survivors** (see Validation): round-behaviour gaps of the rule brain (the T-sided pistol round; rounds ending on time, main's regression of the measured decisions) that skew round 2, eco wins and the money left; the economic choices are right for the situations they get. The measured replacements belong to the plan layer: a CT hazard of hunting a saving T and the T execute's plant timing (the T and CT plan passes).
+- **Drops**: 28% of pro drops are a weapon the giver kept from the last round (no money changes hands); the bots pay for every drop. Only primaries are dropped (no pistols, grenades or armor between teammates).
+- **Team buy features** are the public facts a pro can infer from the scoreboard, kill feed and bomb; what pros see of the enemy's weapons during the round (saved rifles seen, an AWP spotted) is not a feature. The enemy-side features add 0.05 log-loss on test and nothing on val.
+- **Saves**: the team decisions of `retake.json` (see "Saves: one mechanism per decision"); a team that decides to save never takes it back, a single player never saves while his team goes on, and a T never saves on his own after the plant (pros: 3 starts in 2,664 train points).
+- **Shorthanded bonus** (`cash_team_bonus_shorthanded 1000`) and disconnect rules are not modelled (always 5 v 5). A team kill (a stray bullet or a grenade) costs $300.
+- **Rounds per match**: the two teams are the same bots, so matches are closer than pro matches; there is no team strength or momentum.
+
 ## Results: rule brain on `full_round_rifles`
 
-`sim_rules.json` is the committed 100-round run (seeds 1-100, intent labels on). A 100-round win rate has a standard error of about 5 points, so each before/after comparison uses more rounds: 300 rounds for the aim pass (seeds 1-100 and 20001-20200) and for the behaviour pass (seeds 1-300), and 1,200 rounds (seeds 20001-21200, `--no-labels`) for the earlier pass (main `5b5a62e` against its result; there the code before that pass gave a T win rate of 56.1 ± 1.4%, and the 51% of the earlier `sim_rules.json` was a favourable draw of seeds 1-100). The comparison group is the pro **full-buy** rounds (both teams with at least 4 players with armor and a rifle or sniper); pro durations and plant times are live time, so they include tactical pauses (17% of full-buy rounds last more than 120 s).
+`sim_rules.json` is the committed 100-round run (seeds 1-100, intent labels on); with the measured decisions merged on top of the movement pass it gives T 54%, plants 43%, deaths traded 13.1 / 6.0% (T / CT), against T 52.3% and plants 51% over seeds 1-300 (seeds 1-100 are a low draw of plants); 300-round comparisons below. A 100-round win rate has a standard error of about 5 points, so each before/after comparison uses more rounds: 300 rounds for the aim pass (seeds 1-100 and 20001-20200) and for the behaviour pass (seeds 1-300), and 1,200 rounds (seeds 20001-21200, `--no-labels`) for the earlier pass (main `5b5a62e` against its result; there the code before that pass gave a T win rate of 56.1 ± 1.4%, and the 51% of the earlier `sim_rules.json` was a favourable draw of seeds 1-100). The comparison group is the pro **full-buy** rounds (both teams with at least 4 players with armor and a rifle or sniper); pro durations and plant times are live time, so they include tactical pauses (17% of full-buy rounds last more than 120 s).
+
+### Before / after: measured decisions, callouts and saves
+
+`tools/decisions_report.mjs`, seeds 1-300 on both sides with the same recorder (a 300-round win rate has a standard error of 2.9 points). Pro = full-buy rounds; trades and intents from all rounds of the 40 matches (`comms.json`, the decision dataset). "Shipped" = the measured model without the player's own motion inputs; "all inputs" (in the earlier tables "with motion") = the same MLP with them (`CS2_DECISIONS_RUN=run_allinputs`, exported with `decisions export --out` and run with `decisions_report.mjs --decisions`; see "Why no own-motion inputs").
+
+**After merging with the movement pass** ("before" = main `1723130`: behaviour, pros vs bots, aim and movement passes; "after" = this branch merged with it, both decision models on the same code and seeds; the movement and shooting rows from `tools/simulate.mjs --rounds 300 --seed 1 --no-labels`, which gives the same outcomes on the same seeds):
+
+| Measure | Before | After, shipped | After, all inputs | Pro |
+|---|---|---|---|---|
+| T win | 56.0 ± 2.9% | 52.3 ± 2.9% | 51.3 ± 2.9% | 50.8% |
+| Plant rate | 75.0% | **51.0%** | 48.7% | 56.9% |
+| `ct_killed` / `t_killed` | 13.0 / 13.3% | **35.0 / 22.0%** | 26.3 / 19.0% | 31.0 / 32.4% |
+| `bomb_exploded` / `bomb_defused` / `time_ran_out` | 43.0 / 19.3 / 11.3% | **17.3 / 8.0** / 17.7% | 25.0 / 4.0 / 25.7% | 19.8 / 11.3 / 5.5% |
+| Round-end mix: distance to the pros' (half the summed absolute differences of the five reasons) | 37.1 points | **16.2** | 25.4 | 0 |
+| Kills per round | 6.23 | 6.87 | 6.60 | 6.69 |
+| Deaths per round before the plant, T / CT | 2.25 / 2.11 | **2.83** / 2.98 | 2.74 / 2.87 | 3.02 / 2.42 |
+| Deaths per round after the plant, T / CT | 1.08 / 0.79 | **0.56 / 0.51** | 0.53 / 0.46 | 0.55 / 0.70 |
+| Deaths traded within 5 s, T / CT | 10.8 / 11.5% | 12.3 / 6.0% | 10.9 / 7.8% | 24.2 / 20.4% |
+| Intents labelled with the pro rules: hold / peek / push / fall back / rotate | 79.5 / 2.7 / 2.9 / 2.0 / 12.3% | 79.9 / 3.1 / 3.3 / 1.2 / 12.1% | 80.5 / 2.7 / 3.0 / 1.4 / 12.1% | 69.4 / 4.4 / 4.3 / 3.3 / 18.1% |
+| Choice in contact: hold / peek / push / fall back / rotate | (scores) | **79.5 / 5.1 / 7.8 / 4.6 / 3.0%** | 84.1 / 4.3 / 5.9 / 3.2 / 2.5% | 72.2 / 7.4 / 7.3 / 5.9 / 6.8% |
+| Choice in contact: distance to the pros' (as above, plant included) | | **7.8 points** | 11.9 | 0 |
+| Decisions taken by the measured model | 0 | 50% (50% follow the plan outside contact) | 49% | |
+| Still / walk / run share of alive time | 0.374 / 0.226 / 0.341 | 0.323 / 0.255 / 0.354 | 0.344 / 0.243 / 0.346 | 0.195 / 0.228 / 0.476 |
+| Holding an area: still / walk / run | 0.508 / 0.208 / 0.196 | 0.435 / 0.250 / 0.215 | 0.453 / 0.242 / 0.206 | 0.449 / 0.130 / 0.265 |
+| Reaction p50 / shots per kill / rifle headshot kills | 328 ms / 28.2 / 40.0% | 344 ms / 27.1 / 38.8% | 344 ms / 29.6 / 38.5% | 297 ms / 16.7 / 54.0% |
+
+- **Which model ships, re-measured on the merged code.** With the movement pass the bots' movement follows the measured pro gait, so the reason for leaving out the own-motion inputs (the bots' too-calm movement fed back into the choice) was measured again. The shipped model is closer to the pros on 10 of the 14 outcome numbers above (plants, both elimination lines, explosions, defuses, time-outs, T deaths before and after the plant, CT deaths after the plant, T trades), the all-inputs model on 4 (T win, both within 1 standard error of pro; kills per round; CT deaths before the plant; CT trades). Its round-end mix is 16 points from the pros' against 25, and its choice in contact 8 points against 12. The feedback has shrunk (hold in contact 87 → 84% with all inputs) but not gone: the bots still stand still a third of their time against a fifth for pros, and a still player in the pro data is a holding player, so with all inputs 26% of the rounds run out of time. The shipped model stays, at the price of a worse fit to held-out pros (test log-loss 0.769 against 0.671).
+- **Toward pro, not at pro.** Against main, the measured decisions move plants 75 → 51% (pro 57%: 6 points short, 2 standard errors of the 300-round rate), elimination wins 13 / 13 → 35 / 22% (31 / 32%), explosions and defuses 43 / 19 → 17 / 8% (20 / 11%), T deaths before and after the plant 2.25 / 1.08 → 2.83 / 0.56 (3.02 / 0.55), and the T win rate 56.0 → 52.3% (50.8%). CTs now die too often before the plant (2.98 against 2.42) and too rarely after it (0.51 against 0.70). In the scorecard (the committed 100-round run, 133 rows) the rules run has 37 close / 57 off / 39 far against 32 / 61 / 38 of 131 on main; 20 rows moved to a better status and 19 to a worse one. The plant-rate row stays far (43% in the 100-round run, a low draw against the 51% of seeds 1-300); explosions, T win, T deaths before and after the plant and the declared intent mix became close; defuses, reaction time, the rifle headshot rate, the counter-strafe share at the shot and the CT death and kill heatmaps got worse.
+- **Regression: time-outs** rise 11.3 → 17.7% (pro 5.5%). In the 53 rounds that ran out of time (each re-run alone with the same seed): 22 (42%) followed a measured T save, and no CT rule hunts saving Ts; in 21 the bomb carrier was offered the plant while in contact for 1,536 decisions in total, where the model's plant probability averaged 0.4% (the pros' plant share in contact), so he fought or held and the site was never planted; at the end the CTs held in 128 of their 148 intents. Both causes sit in the plan layer (the T execute's plant timing, CT behaviour against savers), which the T and CT plan passes replace with measured plans; nothing was tuned here.
+- **Regression: CT trades** fall 11.5 → 6.0% of CT deaths (pro 20.4%). Over seeds 1-100 (the victim's nearest living teammate at his death, true state, a diagnostic): CT deaths after the plant, the best-traded CT deaths before (20%, retakes in a group), halve (85 → 42) because the measured CT save keeps CTs out of lost retakes; the extra CT deaths come before the plant and are isolated: 58% of the CT deaths have no teammate within 1,000 u (49% before) and those are traded 1-2% of the time, while a CT who dies with a teammate within 500 u is traded 23% of the time (26% before). The spacing comes from the hand-set CT setups and info plays, which the CT plan pass replaces. T trades rise 10.8 → 12.3%.
+- **The gait reads the committed intents** (20 rounds, seeds 1-20, the shipped model): every one of the 154 peeks the measured model chose with a peek spot ran a library pro peek profile (`gait.peekPlan`); with no peek spot within 260 u the bot walks toward the threat, as before. A measured hold has a hold spot on 90% of its ticks (the rest are in sight of an enemy, where the engagement drives the body), and on the calm ticks at the spot the measured shuffle runs 90% of the time (plan holds 94%) and the bot is ducked 10% (plan holds 12%). Before the hold spot was given to measured holds, 71% of the measured hold ticks had none and stood dead still.
+- **Intent mix:** the labelled mix barely moved; in contact the bots hold 80% against the pros' 72%.
+
+**Before the movement pass** ("before" = main `2f2513a`: behaviour, pros vs bots and aim passes; "after" = this branch merged with it), the run in which the shipped model was first chosen:
+
+| Measure | Before | After, shipped | After, with motion | Pro |
+|---|---|---|---|---|
+| T win | 51.3 ± 2.9% | 48.3 ± 2.9% | 44.7 ± 2.9% | 50.8% |
+| Plant rate | 70.0% | 50.3% | 51.7% | 56.9% |
+| `ct_killed` / `t_killed` | 14.7 / 14.3% | 29.3 / 26.3% | 25.3 / 21.7% | 31.0 / 32.4% |
+| `bomb_exploded` / `bomb_defused` / `time_ran_out` | 36.7 / 19.0 / 15.3% | 19.0 / 9.0 / 16.3% | 19.3 / 9.0 / 24.7% | 19.8 / 11.3 / 5.5% |
+| Kills per round | 5.96 | 6.83 | 6.54 | 6.69 |
+| Deaths per round before the plant, T / CT | 2.41 / 2.00 | 3.00 / 2.85 | 2.83 / 2.59 | 3.02 / 2.42 |
+| Deaths per round after the plant, T / CT | 0.80 / 0.76 | 0.53 / 0.45 | 0.55 / 0.58 | 0.55 / 0.70 |
+| Deaths traded within 5 s, T / CT | 12.7 / 11.5% | 12.5 / 8.4% | 11.5 / 8.3% | 24.2 / 20.4% |
+| Intents labelled with the pro rules: hold / peek / push / fall back / rotate | 78.0 / 1.8 / 3.1 / 2.2 / 14.3% | 79.5 / 2.4 / 3.1 / 1.5 / 13.3% | 79.7 / 1.9 / 2.9 / 1.7 / 13.5% | 69.4 / 4.4 / 4.3 / 3.3 / 18.1% |
+| Choice in contact: hold / peek / push / fall back / rotate | (scores) | 80.7 / 4.9 / 7.6 / 4.3 / 2.5% | 87.4 / 3.3 / 4.9 / 2.1 / 2.3% | 72.2 / 7.4 / 7.3 / 5.9 / 6.8% |
+| Decisions taken by the measured model | 0 | 44% (56% follow the plan outside contact) | 42% | |
+
+**On the code before the aim pass** ("before" = main `235fd48`):
+
+| Measure | Before | After, shipped | After, with motion | Pro |
+|---|---|---|---|---|
+| T win | 50.7 ± 2.9% | 62.0 ± 2.8% | 50.3 ± 2.9% | 50.8% |
+| Plant rate | 78.7% | 72.3% | 67.0% | 56.9% |
+| `ct_killed` / `t_killed` | 18.3 / 15.3% | 36.7 / 16.3% | 26.0 / 22.3% | 31.0 / 32.4% |
+| `bomb_exploded` / `bomb_defused` / `time_ran_out` | 32.3 / 29.0 / 5.0% | 25.3 / 15.7 / 6.0% | 24.3 / 18.3 / 9.0% | 19.8 / 11.3 / 5.5% |
+| Deaths per round before the plant, T / CT | 2.25 / 2.25 | 2.48 / 3.03 | 2.73 / 2.75 | 3.02 / 2.42 |
+| Deaths per round after the plant, T / CT | 1.09 / 0.81 | 0.88 / 0.73 | 0.95 / 0.60 | 0.55 / 0.70 |
+| Deaths traded within 5 s, T / CT | 14.8 / 14.6% | 18.4 / 10.7% | 11.8 / 9.5% | 24.2 / 20.4% |
+| Choice in contact: hold / peek / push / fall back / rotate | (scores) | 80.0 / 5.1 / 7.4 / 4.7 / 2.7% | 86.8 / 3.6 / 4.9 / 2.1 / 2.6% | 72.2 / 7.4 / 7.3 / 5.9 / 6.8% |
+
+- **Across the three merges** the outcome balance between the two models depends on the fight and movement models underneath: before the aim pass the shipped model was T-sided (62%) and the model with motion inputs balanced it (50.3%); with the aim pass the order flipped (48.3% against 44.7%, time-outs 16% against 25%); with the movement pass both are within noise of the pro T win rate and the shipped model is closer on the round-end mix and the contact choice. Re-run the comparison after any body, aim, movement or plan change.
+- **Trades before the movement pass:** right after a teammate's death within 1,000 u the all-inputs model gave peek 18.5% and push 10% on pro situations but peek 15% / push 6% on the simulator's (166 cases), and the bots picked peek 12% / push 8%: the choice to trade is close to the pros'; the gap is in the situations the bots are in (see the CT spacing above) and in how fast and how well a swing is executed. The former table forced trades with +2.2 peek / +1.0 push.
 
 ### Trigger pass: before / after
 
@@ -1118,25 +1397,26 @@ Positions and timings:
 
 Fights and body (100 rounds, after): rifle P(hit) and counter-strafe are as before (rifle shots below 34% of max speed 88%, pro 86%); rifle headshot kills 58% (pro 54%); kill distance p50 643 u; a still player beats a moving one in 0.69 of the duels (pro 0.73). Time to aim p50 when not already aimed is 172 ms (pro 281 ms): flicks are faster than pro flicks once started.
 
-Other scenarios, 40 rounds each with the rule brain on both sides (seeds 1-40):
+Other scenarios, 40 rounds each with the rule brain on both sides (seeds 1-40, `--no-labels`, the team-decisions branch merged with the movement pass; in brackets main's table, from an older code). Re-run with the economy merged (dropped guns and the measured pickups in every scenario), every scenario gives the same win rate and round-end counts:
 
 | Scenario | Result |
 |---|---|
-| `long_a_duel` | T 47.5%; CT (holder) 52.5% |
-| `mid_control` | T 67.5%; plant 25% |
-| `pistol_round` | T 75% (before 80%) against 49% in the pro 'other' rounds (plants 92.5%); the scenario has no flashes, HE or molotovs |
-| `b_retake_2v3` | The CTs save in most rounds; T 100% |
-| `ten_hp_corner` | T 97.5% |
+| `long_a_duel` | T 45% (47.5%); CT (holder) 55% |
+| `mid_control` | T 62.5% (67.5%); no plant (25%), 1 time-out |
+| `pistol_round` | T 75% (75%) against 49% in the pro 'other' rounds; plants 65% (92.5%), time-outs 12.5%; the scenario has no flashes, HE or molotovs |
+| `b_retake_2v3` | T 100% (100%): the CTs now go for the retake as pros do at 2v3 with time (the measured save chance is about 8%; before they saved in most rounds); 82.5% end with both CTs dead, 17.5% with the explosion |
+| `ten_hp_corner` | T 87.5% (97.5%); 5 defuses in 40 rounds |
 
 ![10 HP in a corner](img/sim_ten_hp.png)
 
-**"10 HP in a corner: hold, peek or fall back?"** (`ten_hp_corner`). The CT now places his crosshair on the appearance point of the Ts he heard, so 0.125 s into the scenario he already sees one of them in all 50 seeds (before this pass he faced along the wall and saw nobody at the start). With an enemy in sight and 10 HP against 100, fall back is open and the duel odds dominate:
+**"10 HP in a corner: hold, peek or fall back?"** (`ten_hp_corner`). The choice is now the measured one (`tools/decisions_report.mjs`, merged code):
 
-- in seed 2 (the image) his thoughts are fall back 1.00 (the team has decided to save: retake odds 0.21, P(save) = sigmoid(25 × (0.2 − 0.21)) ≈ 0.44), survive 0.82;
-- when the team does not save, a typical start is fall back 0.81, hold 0.19, survive 0.57 (in-sight exposure);
-- over 50 seeds his first pick is fall back in 42 and hold in 8; he survives in 1 (by defusing); the rounds end with an explosion (39), the elimination of both CTs (10) or a defuse (1).
+- At the start (bomb planted at A, 15 s left, two Ts heard around the corner, one teammate at CT spawn) the 10 HP CT's thoughts are hold 0.63, peek 0.35, fall back 0.02, push 0.01; nothing is masked (the model's own distribution). His team's measured save chance at this point is 0.14-0.18 (2 CTs against 2 Ts, depending on where the teammate stands).
+- Ask-the-bot sliders (one tick, seed 2): 100 HP gives hold 0.51 / peek 0.48; 50 HP 0.56 / 0.42; 10 HP with 5 s left 0.57 / 0.40; 10 HP with 35 s left 0.76 / 0.22. A healthier player peeks the corner more, more time makes holding more likely; with 5 s left the team's measured save chance rises (0.14 → 0.41 in the Sandbox test), not the individual fall back.
+- As soon as he sees a T (0.125-0.2 s in, the image) a peek is no longer possible and the model gives hold 0.98, push 0.02: he fights from where he stands.
+- Before (the hand-set scores, main `1723130` with the movement pass) his thoughts at 10 HP were fall back 1.00 at every clock setting (hold 0.97 at 100 HP). Over 30 seeds his picks in the first 3 s were fall back 81%, hold 16% before and hold 94%, defuse 3%, push 2%, fall back 1% now; the rounds ended with an explosion 25 → 12 times, the elimination of both CTs 2 → 14 times and a defuse 3 → 4 times. He dies in 26 of 30 rounds in both cases.
 
-The image also shows the CT team's enemy belief from memory, centred on where the Ts were heard. In seed 2 a T clears the corner and wins the duel.
+The image also shows the CT team's enemy belief from memory, centred on where the Ts were heard.
 
 **Learned brain (smoke model)**, 4 rounds with both teams learned (`sim_learned.json`):
 
@@ -1150,7 +1430,7 @@ The image also shows the CT team's enemy belief from memory, centred on where th
 
 | Brains | Cost |
 |---|---|
-| Rules, 10 bots | 0.23 ms per tick with the traced bullets and the aim controller against 0.21 for main `c1c6eec`, measured side by side (10 rounds, seeds 500-509, `--no-labels`, the runner with its recorder, on a machine shared with other jobs, load about 4); `tests/sim_engine.mjs` measures 0.18 ms/tick at that load (target < 0.5 ms) |
+| Rules, 10 bots | 0.23 ms per tick with the traced bullets and the aim controller against 0.21 for main `c1c6eec`, measured side by side (10 rounds, seeds 500-509, `--no-labels`, the runner with its recorder, on a machine shared with other jobs, load about 4); `tests/sim_engine.mjs` measures 0.18 ms/tick at that load (target < 0.5 ms); the measured intent model costs about 54 µs per decision (about 0.07 ms per tick for 10 bots at 8 Hz) |
 | Learned, both teams | 3.2-3.5 ms per tick; `decide()` 12-13 ms per call |
 | Learned T, rule CT | 1.7-1.9 ms per tick |
 
@@ -1158,7 +1438,7 @@ Loading the context (assets, LOS BVH, nav, spots, `utility.json`) takes about 30
 
 ## Tests (`node tests/sim_engine.mjs [--quick]`)
 
-There are 21 tests, all passing:
+There are 22 tests, all passing:
 
 1. Movement: acceleration and stop times against the closed-form Source formulas, mode speeds, counter-strafe.
 2. Nav containment: 10k random steps stay on the mesh and never cross geometry at knee height.
@@ -1173,14 +1453,15 @@ There are 21 tests, all passing:
 11. Plant 200 ticks, explosion at +40 s, defuse 5 s / 10 s, and a defuse restart after moving.
 12. Determinism: the same seed gives the same event log and positions; another seed differs; the compared round contains smokes, flashes, HE and molotovs.
 13. No wallhack, grenades included (see Perception).
-14. Grenade reactions, parameters: `DEFAULT_REACTIONS` equals `behaviour.json` (flash, thrower and dodge fits); the lognormal draws have the fitted median within 10%; the sim's arc and the recorder's (pro) reconstruction are the same and end at the detonation point.
-15. No turn for a flash the player cannot perceive: an enemy flash thrown from behind him to points behind him or out of his view never enters his frustum, and a flash he sees in flight whose pop point is hidden behind a wall cannot blind him; in both cases his yaw stays within 1°.
-16. Seen in flight: with a 0.2 s delay he watches the flash until the lead time, is 120° off at the pop (blind 0.89 s) and back within 20° of his angle 0.28 s after the pop; with a delay longer than the flight he does not turn and is flashed for more than 4 s.
-17. The thrower: he turns from his own flash at the lead time even with a 5 s reaction delay (no perception delay); with a tolerance above the blind he keeps watching; with no LOS to the pop he never turns, even with a negative tolerance; when the brain's look target swings into the known flash 0.3 s before the pop he holds his view away and is not flashed.
-18. Molotov step: a CT facing an incoming molotov that lands 120 u from him steps more than 60 u away before it lands; facing away (cannot see it) he does not move.
-19. Stability: rule-brain CTs holding their spot (holders over 3 seeds, 10 s each with nothing in sight) make at most 3 yaw reversals (pros: 0.25 yaw reversals per calm second). With the measured gait they tap their keys as pros do, so their steps are bounded by the pro numbers instead: back-and-forth steps at most 1.5 × the pro rate (1.45 taps per s, 60% of lateral taps reversing) and within 2 × the pro hold radius (35 u) of the spot; without `movement.json`, no back-and-forth steps and less than 40 u of drift.
-20. Every scenario loads, runs 15 s and returns renderer-ready state (with `molotovs` and `flashes`), belief maps that sum to 1, and intent probabilities that sum to 1.
-21. Performance.
+14. Callouts and measured decisions: over full rounds every enemy a player sees is in his own view at once (`via: 'self'`), every entry of the team's called layer is at least the measured 0.8125 s old, and every measured pick has a probability > 0 in a distribution that sums to 1; both decision modes occur (`measured` in contact, `plan` otherwise).
+15. Grenade reactions, parameters: `DEFAULT_REACTIONS` equals `behaviour.json` (flash, thrower and dodge fits); the lognormal draws have the fitted median within 10%; the sim's arc and the recorder's (pro) reconstruction are the same and end at the detonation point.
+16. No turn for a flash the player cannot perceive: an enemy flash thrown from behind him to points behind him or out of his view never enters his frustum, and a flash he sees in flight whose pop point is hidden behind a wall cannot blind him; in both cases his yaw stays within 1°.
+17. Seen in flight: with a 0.2 s delay he watches the flash until the lead time, is 120° off at the pop (blind 0.89 s) and back within 20° of his angle 0.28 s after the pop; with a delay longer than the flight he does not turn and is flashed for more than 4 s.
+18. The thrower: he turns from his own flash at the lead time even with a 5 s reaction delay (no perception delay); with a tolerance above the blind he keeps watching; with no LOS to the pop he never turns, even with a negative tolerance; when the brain's look target swings into the known flash 0.3 s before the pop he holds his view away and is not flashed.
+19. Molotov step: a CT facing an incoming molotov that lands 120 u from him steps more than 60 u away before it lands; facing away (cannot see it) he does not move.
+20. Stability: rule-brain CTs holding their spot (holders over 3 seeds, 10 s each with nothing in sight) make at most 3 yaw reversals (pros: 0.25 yaw reversals per calm second). With the measured gait they tap their keys as pros do, so their steps are bounded by the pro numbers instead: back-and-forth steps at most 1.5 × the pro rate (1.45 taps per s, 60% of lateral taps reversing) and within 2 × the pro hold radius (35 u) of the spot; without `movement.json`, no back-and-forth steps and less than 40 u of drift.
+21. Every scenario loads, runs 15 s and returns renderer-ready state (with `molotovs` and `flashes`), belief maps that sum to 1, and intent probabilities that sum to 1.
+22. Performance.
 
 **Movement** (`node tests/sim_movement.mjs`, 11 tests): `movement.json` loads with plausible parameters (walk model better than the constant on val/test; the hold, stop and post-kill blocks the bots draw from are the train fits); d_eff comes from the team memory only (teleporting an enemy the team does not know about changes nothing; a heard enemy sets it); a teammate's sighting, own contact and time pressure lower the stealth drive; the team contact age is exact when nobody evaluates the walk choice between a sighting and the read; shaped paths keep their end points, are never shorter than the funnel path and every leg into or out of a pushed corner is walkable along the chain; peek plans are deterministic and varied; full rounds with the gait are deterministic; holders (CTs, seeds 1-10, first 25 s) tap their keys within 0.2 of the pros' press share at 0.8-2.5 presses per s, stay in the held area, attempt to duck at 0.7-1.3 × the measured rate and are ducked 0.25-1.5 × the pros' share (about half: Known gaps); after a kill the re-position follows the measured distance and direction; the physics matches the pros' acceleration from standstill; the path-window rule.
 
@@ -1199,12 +1480,26 @@ There are 21 tests, all passing:
 
 `python -m pytest tests/test_aim_engaged.py`: the analytic statistics of the noise process against simulation, its exact discretization, the reversal count, the sub-tick minimum, the knots and the key-wish direction.
 
+**Economy and matches** (`node tests/sim_economy.mjs [--quick]`, 10 tests, 9 with `--quick`):
+
+1. Round rewards by reason (3,250 / 3,500), + $600 for Ts after a defuse, nothing for Ts alive at the time-out, + $50 per dead T for CTs.
+2. The loss bonus ladder 1,900 / 2,400 / 2,900 / 3,400 / 3,400 after a half start, one step down per win (3,400, W, W → 2,400), the pistol-round loser after a won pistol round gets 1,400.
+3. Kill awards per weapon (AK-47 300, AWP 100, MP9 600, Nova 900, knife 1,500, HE 300, ...), − $300 for a team kill, plant and defuse $300, money never above $16,000.
+4. Match flow: halftime money reset to $800 and side swap at round 13 with a pistol round, overtime at 12-12 with $12,500, no swap at the start of an overtime and a swap in its middle, the end rules (13 in regulation, 16 / 19 in overtimes, 15-15 goes on).
+5. Buy model, 2,000 player buys in random situations: never spends money the player does not have (money before − spent = money after ≥ 0), grenade limits, armor ≤ 100, no T kit, each side's buy menu, pistol rounds spend ≤ $800 and buy no primary; drops and AWPs happen.
+6. No wallhack in the buy: the enemy's real money and hidden weapons do not change the team's features, probabilities or purchases; the public facts (loss streak, last round) do.
+7. One save mechanism: in `b_retake_2v3` (6 seeds) the CT team draws its save from `retake.json` at its first decision point, no player carries a per-player save flag and the in-round economy has no save decisions; a team save sends every living CT (except a defuser on the bomb) to a save spot; a match round's record lists the teams' save decisions.
+8. Pickups: a pistol-only T takes a dropped M4A1-S far more often than an AK holder (29 / 40 against 8 / 40), the picked gun keeps its clip and reserve, recorded pros never pick up.
+9. Determinism: the same match seed gives the same rounds, money and buys, another seed differs; money after the round = money at freeze end + rewards, capped.
+10. A whole match finishes (first to 13 or an overtime winner) in reasonable time (seed 31: 29 rounds in 43 s on the merged code), with the measured decision model, gait and team saves loaded; money stays in 0-16,000, pistol rounds at rounds 1 and 13, sides swapped at 13.
+
 **Browser check** (`NODE_PATH=/opt/node22/lib/node_modules node tests/sim_browser.mjs`): the core runs in headless Chromium from a static server. It loads the assets over HTTP (270 ms), runs 40 s of a rule-brain round (0.14 ms per tick), draws the state with `render.js`, switches T to the learned brain mid-round (1.9 ms per tick) and checks the belief map and intents. It fails on any console or page error.
 
 ## Known gaps
 
-- **Outcomes:** the Ts plant too often (67-77% against 57%) and lose too few players before the plant (2.2-2.5 against 3.0), so elimination wins are too rare (`t_killed` 10-15% against 32%) and bomb outcomes and time-outs too frequent (time ran out 11-18% against 5.5%, up from 5-7% with the hit table: fights last longer, see the aim gaps; 14.3% after the trigger pass, 17.0% before it on the same 300 seeds). The first 20 s are too quiet, trades are rare. After the movement pass: 56.0 ± 2.9% T on 300 rounds (49.7 ± 2.9% before), plants 75%, time-outs 11%; the committed `sim_rules.json` (seeds 1-100) gives T 61%, plants 77%; see "Movement pass: before / after".
-- **Pistol round:** T-sided (75% against 49%); its loadout has no flashes, HE or molotovs (the pistol-round buys were not measured).
+- **Outcomes** (300 rounds, seeds 1-300, the merged code with the movement pass and the measured decisions): plants (51%), elimination wins (35 / 22%), explosions and defuses (17 / 8%), kills per round (6.87) and T deaths (2.83 before, 0.56 after the plant) moved toward pro (57%, 31 / 32%, 20 / 11%, 6.69, 3.02 / 0.55) but are not there: the plant rate is 6 points short (2 standard errors of the 300-round rate; 43% in the committed 100-round run, scorecard "far"), Ts are wiped out too rarely (22 against 32%) and defuses are too rare. CTs die too often before the plant (2.98 against 2.42 per round) and too rarely after it (0.51 against 0.70). Time-outs are 17.7% against 5.5% (42% of them follow a measured T save that no CT rule hunts; in 21 of the 53 the carrier stays in contact near the site, where the measured plant probability is the pros' 0.4% per decision). Trades are below the pro rate, CT trades at 6.0% against 20.4% (T 12.3 against 24.2%): 58% of CT deaths have no teammate within 1,000 u, a spacing set by the hand-set CT setups. T win 52.3 ± 2.9% (pro 50.8%). With the economy merged (single rounds gain only the dropped guns and the measured pickups) the same seeds give T 52.7%, plants 50.7%, time-outs 19.0%, all within one standard error ("Economy", "Single rounds").
+- **Pistol round:** T-sided: 75% in the `pistol_round` scenario (its loadout has no flashes, HE or molotovs) and 71% in simulated matches with the measured pistol-round buys, against 48-49% for pros.
+- **Economy:** see "Economy", Validation and "Proxies and gaps of the economy": T survivors of lost rounds (0.62 against 0.10, all in rounds that end on time: 14.5% of match rounds), CT survivors (0.47 against 0.60), eco wins against full buys (21% against 12.5%), drops and pickups below pro, closer matches than pros.
 - **Grenades:**
   - A grenade flies on a ballistic arc to its landing point, but the landing point is still chosen, not thrown: the measured lineup point (with the measured scatter) or a point in line of sight. Bounces and wall throws are not simulated, so an arc can pass through geometry. Lineups need the thrower near the measured release point.
   - Proxies without a file or data source: the 0.5 s throw preparation, the direct-throw scatter, the fire spread speed, the linear flash fade with the 0.7 blind threshold and the 1.2 s minimum, the chest-only × 0.15 partial flash, the throw sound radius (1100 u), the 125 u extinguish radius taken from the measured 50% point.
@@ -1216,10 +1511,10 @@ There are 21 tests, all passing:
   - The call channel pools all teammates. Pro teammates who watched the throw turn away 39% of the time and those who did not see it 85%; the bots turn 66% and 82%.
   - The reaction-delay distribution is wide (σ 1.49). The fit is too flat for flashes seen 1.25 s or more (0.47 fitted against 0.59 observed, n 59). The thrower fit predicts 73.5%, the bots turn 83% (n 396): the bots' view after the throw differs from the pros' view at the release, where the pro predicted blind was measured.
   - The molotov / HE step is a straight line away from the landing point, without a path search, and there is no crouch or jump.
-- **Movement and view:** since the movement pass the bots stand still 37% of the time (pro 20%, 66% before) and their calm view is still as often as the pros' (53% against 52%). They make 6.6 against 10.9 big turns per minute; the biggest missing cause is turns to heard enemies (about 1.9 against 4.7 per minute). Bots in reach of an HE are moving 34% of the time against 56%, and CT HE damage is 39 against 22 per round.
+- **Movement and view:** since the movement pass the bots stand still 37% of the time (pro 20%, 66% before; 32% with the measured decisions merged, which give measured holds a spot for the gait's shuffle) and their calm view is still as often as the pros' (53% against 52%; 51% after the decisions merge). They make 6.6 against 10.9 big turns per minute; the biggest missing cause is turns to heard enemies (about 1.9 against 4.7 per minute). Bots in reach of an HE are moving 34% of the time against 56%, and CT HE damage is 39 against 22 per round.
 - **Movement (gait, measured; see "Movement: how pros drive the physics"):**
   - **Time composition.** Per held area the key taps follow the pros, but the rule brain holds an area 56% of the time against the pros' 31%, so the overall still share and the step-reversal metrics carry the brain's time split. The fix is in the decisions: hold durations at setups and route stops measured from pros (the CT mid-round re-position is still `rng() < 0.35` in `rulebrain.js`).
-  - **Outcomes** after the pass: T 56.0 ± 2.9% (49.7 before, pro 50.8), plants 75% (69%, pro 57%), bomb explosions 43% (35%, pro 20%), defuses 19% (20%, pro 11%), deaths traded within 5 s 11.1% (12.5%, pro 20-24%). The ablations show the post-plant holders (tapping, ducked) and the post-kill moves as the drivers; each matches the pro movement statistics, so the remaining balance belongs to the retake logic, the duel model and the trade decisions.
+  - **Outcomes** after the pass: T 56.0 ± 2.9% (49.7 before, pro 50.8), plants 75% (69%, pro 57%), bomb explosions 43% (35%, pro 20%), defuses 19% (20%, pro 11%), deaths traded within 5 s 11.1% (12.5%, pro 20-24%). The ablations show the post-plant holders (tapping, ducked) and the post-kill moves as the drivers; each matches the pro movement statistics, so the remaining balance belongs to the retake logic, the duel model and the trade decisions. With the measured decisions, callouts and saves merged on top: T 52.3%, plants 51%, explosions 17%, defuses 8%, time-outs 18% (see "Before / after: measured decisions, callouts and saves").
   - **Ducking at holds is about half the pros'.** Bots are ducked 9.4% of their holding time against 19.6% (300 rounds; scorecard row "Holding an area: ducked share"; crouched share of calm still time 0.15 against 0.25). The mechanism draws its attempts at the measured rate (0.165 per standing second against the train fit 0.178, `tests/sim_movement.mjs`), but (a) a third of the attempts are vetoed because the crouched eye would lose the point the bot watches, while the pro rate counts every hold, including holds where ducking hides the angle, so the rate where ducking keeps the view must be higher than the pooled one; and (b) the drawn durations (mean 1.33 s) are pro duck episodes already cut by the end of the pro hold, and they are cut again by the end of the bot's hold (realized mean about 0.8 s). Sketch of the measured replacement: the pro duck rate conditional on the crouched eye keeping the point the pro looks at (the first geometry hit along his view ray, LOS from the 46 u eye with the sim's LOS mesh), and the durations fitted with right-censoring at the end of the hold (Kaplan-Meier over the episodes that begin standing inside the hold), with the share of episodes brought into the hold (34%) as its own start rate.
   - **No jumps.** 11.7% of pro exposures are jump peeks (22% against a known enemy 1,200 u or more away). The physics has no airborne state, so a library jump peek runs as its ground profile. Sketch: `sv_jump_impulse` 301.99 and `sv_gravity` 800 (0.75 s in the air, apex 57 u), air acceleration with the 30 u/s air wish cap, the eye raised along the arc, the weapon's jump inaccuracy; then the measured jump-peek profile.
   - **Crouch steps from standstill** do not start with guns slower than 222.5 u/s (AK-47, AWP, Galil, SG 553, ...): `sv_accelerate` 5.5 × 0.34 × max speed per tick is below the `sv_stopspeed` friction (6.5 u/s per tick), while pros do start (0.11 of max after 0.5 s, `movement.json` `accel`). The CS2 acceleration while ducked needs checking against the game; the gait ends such presses after 0.5 s. Crouched moving is 0.5% of bot time against 4.5%: pros also duck in fights and peeks, which the engagement path never does.
@@ -1241,7 +1536,14 @@ There are 21 tests, all passing:
 - **Jumps:** players walk rises up to 36 u. Bigger rises (≤ 66 u) and gaps (≤ 200 u) are taken only as planned hops without a jump arc or its time cost. Ladders do not exist on Dust2.
 - **Sound:** hearing is exact (no direction error, as in the brain's knowledge rules). The plant, defuse and throw sounds use the step radius (1100 u).
 - **Body:** already aimed at appearance 0.54 against 0.65: holders are aimed at 72-82% of their appearances, moving players at about 45% (they aim at the most likely visible enemy spot, not at corners about to open). The hand-set numbers of the engagement path are gone: the first shot at a drawn reaction time (now the measured trigger hazard), the spray tail after a kill (2 bullets + 1 with P 0.5; now the measured release delay), the counter-strafe skip chance (now the measured stop-to-shot time), the tap / burst / spray shares and the geometric spray length (now the measured continuation per bullet), the pause between pulls (recovery time × U(0.7, 1.3); now the measured re-pull hazard), the 0.02-per-tick ADAD chance beyond 600 u (now the measured strafe rate and key-hold time). Still chosen in the engagement path: the items under "Proxies in the controller and the trigger" above.
-- **Rule brain:** peeks and pushes are rarer than in the pro labels (1.8% and 3.1% against 4.7% and 4.6%). There is no jump-peek, boost, fake or mid-round call beyond rotations and the regroup.
-- **Heuristic outputs:** `win_prob`, `survive` and the retake odds are heuristics, not learned.
+- **Rule brain:**
+  - peeks and pushes are rarer than in the pro labels (3.1% and 3.3% against 4.4% and 4.3%, labelled with the pro rules). In contact the bots choose hold 80% against 72%. The shipped model does not read the player's own motion because the bots' calmer movement feeds back into it (87% hold with it before the movement pass, 84% after); the price is a worse fit to held-out pros (test log-loss 0.769 against 0.671). The fix is in movement and in the time the plan spends holding, not in a bonus;
+  - the measured model chooses only in contact; outside contact the plan's intent stands. The plan's own choices are still hand-set where listed in the open issues of this pass (rotation scores and thresholds 1.6 / 2.6 / 3.5, CT info-play chances, the 28 s forced execute, the 2-5 s hold-stop releases, the peek kind by HP, the regroup rule);
+  - **the contact gate is hand-set** (`decisions.py` `CONTACT`, the same numbers in `decide.js` through `decisions.json`): an enemy in the player's view at most 4 s old and 1,600 u away, a hit within 2 s, a teammate's death within 2.5 s and 1,000 u. They are the triggers of the former score table (`th.age < 4 && th.d < 1600`, the trade trigger `TRADE` = 2.5 s / 1,000 u), not measured. The gate decides whether a decision comes from the measured model (50% of the bots' decisions on the merged code, 44% before the movement pass) or from the plan (50%), and which pro decisions the model is trained on. Measured replacement: choose the gate by held-out likelihood over all pro decisions. Sweep the thresholds on train (age 2-8 s, distance 800-2,400 u, hit 1-4 s, teammate death 1-5 s within 500-1,500 u); for each setting the model predicts inside the gate and a plan proxy outside it (the pro's own label-rule intent over the previous 2 s, i.e. "keep doing what you were doing"); keep the setting with the best val log-loss over all decisions, and drop the gate if an MLP trained on every decision beats them all (it already reads `e1_age`, `e1_dist`, `md_age`, `md_dist` and `hurt_age`). It needs the decision samples rebuilt without the gate (the build takes 6 min) and one training per setting (72 s CPU each), plus a re-run of the 300-round comparison, so it is left for the plan-layer passes;
+  - the windows and radii of the "recent events" inputs (`decisions.py` `RECENT`: deaths within 10 s and 1,000 u, damage summed over 3 s, smokes within 1,000 u, fires within 400 u, grenades within 1,500 u and 3 s, a known enemy kept as the nearest for 10 s, the bomb neighbourhood 300 u / 2 s) are feature definitions of the learned model, not outcome numbers: the model learns how much each matters; they are still hand-chosen, and a sweep by val log-loss would choose them;
+  - the 2 s commitment equals the label window, and the "meaningful change" events that re-open a choice (a new enemy in sight, a hit, a finished peek, a nearby death) are the former triggers, not measured reaction times;
+  - there is no jump-peek, boost, fake or mid-round call beyond rotations and the regroup.
+- **Callouts:** one delay (0.8125 s) for every call: the measured spread (p10-p90 0.19-2.53 s), the lower call rate of heard-only information (9% against 26%) and the longer delay of dying observers (1.28 s) are not modelled; damage is called with the same delay because its timing could not be separated from the fight. **Every call reaches every teammate**, while the measured excess response to a new sighting is 26% of the teammates by 4 s (train, n 2,322; 22% on val + test, n 699). That response is a look-turn proxy (a teammate turning toward the enemy beyond the control rate), so it bounds the share of teammates who act on a call from below and the true share of teammates informed is not measured: some informed teammates do not turn (they hold their angle), and the bots' delivery to all is the upper end. Sketch of the measured replacement: sample each call's delay per teammate from the measured onset distribution (`comms.json` `seen.onset.delay_s`, with the share that never responds as a per-teammate miss), separately for heard-only information and dying observers, with the same draw in `knowledge.py` (seeded per round) for Python / JS parity. The crosshair-placement memory signature, the hold-angle candidates, the CT rotation scores, the enemy belief map and the learned brain's enemy tokens read the team's called layer, so a player's own sighting reaches them only after the delay.
+- **Heuristic outputs:** `win_prob` and `survive` are display heuristics, not learned (the CT save and the T save are measured now).
 - **Learned brain:** the model is a smoke test, so its decisions are weak.
 - **Belief maps:** the rule-brain belief map is for display only; the rule brain does not use it to decide.

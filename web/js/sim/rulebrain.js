@@ -3,15 +3,18 @@
 // Strategic layer (per team): T picks a plan (site A/B with routes along typical place sequences, timing from
 // the measured first-arrival times) and executes it; CT takes setups sampled from the CT hold heatmap and
 // rotates on information; after the plant Ts take post-plant spots and CTs retake as a group (or save).
-// Reactive layer (per player, 8 Hz, staggered by pid): heuristic scores for the seven intents of the learned
-// brain's vocabulary, softmax -> intent_probs, a committed pick, and a body command (move target, mode, look).
-// Knowledge: only this team's memory (seen / heard / last known), the scoreboard, the team's own players and
-// the bomb as the team can know it. Never the true enemy positions.
+// Reactive layer (per player, 8 Hz, staggered by pid): in contact, the intent is sampled from the measured model of
+// what pros chose in the same combination of circumstances (decide.js, data/brain/decisions.json) over the intents
+// that are possible now; otherwise the plan's intent stands. Then a committed pick and a body command.
+// Knowledge: the player's own perception at once and his team's calls after the measured callout delay (knowledge.js
+// TeamMemory.view), the scoreboard, the team's own players and the bomb as the team can know it. Never the true
+// enemy positions.
 
-import { makeDuel, findPeekSpot, findCoverSpot, likelyAngle, appearancePoint, sigmoid, logit } from './tactics.js';
+import { makeDuel, findPeekSpot, findCoverSpot, likelyAngle, appearancePoint, sigmoid } from './tactics.js';
 import { R2D, wrap180 } from './geom.js';
 import { quantileFn } from './rng.js';
 import { UtilityPlanner } from './utility.js';
+import { makeDecider, RecentEvents, intentProbs, sampleIntent, tradeTarget, retakeSaveProb, tSaveProb } from './decide.js';   // [team-decisions]
 
 export const INTENTS = ['hold', 'peek', 'push', 'fall_back', 'rotate', 'plant', 'defuse'];
 
@@ -62,7 +65,6 @@ export const SITE_APPROACH = {
 };
 
 const SPEED = 225;           // planning speed (u/s) for travel-time estimates
-const PLAN_BONUS = 3.0;      // score of the plan's intent (other intents start at 0)
 const NADE_INFO = 0.6;
 // trades: a teammate killed within r u in the last s seconds, killer known -> peek bonus
 const TRADE = { r: 1000, s: 2.5, peek: 2.2 };
@@ -71,9 +73,9 @@ const CT_REGROUP = true;
 export const CT_CHOKE = { B: [-1984, 1814, 30], A_site: [245, 1416, 3], A_long: [1266, 957, 3] };
 const CT_CROSS = true;
 const ROT_ALL = 3.5;             // rotation score of a confirmed hit: every CT but one anchor of the other site rotates       // rotation score per enemy grenade the team perceived on a site's approach (last 5 s)
-const PEEK_INFO = 2.0;       // peek score for checking a recent (1-6 s), close (< 1200 u) enemy position
 const EXPOSURE_K = 1.5;      // T default hold spots: weight exp(-1.5 x exposure to strong CT holds)
 const DECIDE_EVERY = 8;      // ticks (8 Hz)
+const COMMIT_S = 2.0;        // [team-decisions] commitment = the intent label window (docs/BRAIN.md, constants.INTENT_WINDOW)
 
 export class RuleBrain {
   constructor(world, team, opts = {}) {
@@ -93,6 +95,9 @@ export class RuleBrain {
     this.angleSpotsPost = this.S.spotsOf(postKey).filter((s) => s.w >= 0.1).sort((a, b) => b.w - a.w).slice(0, 200);
     this.pids = [];
     this.util = new UtilityPlanner(this);
+    // [team-decisions] measured intent choice (decide.js) and the events each player saw
+    this.decider = world.ctx.decisions ? (world.ctx.decider || (world.ctx.decider = makeDecider(world.ctx.decisions, world.ctx))) : null;
+    this.recent = this.decider ? new RecentEvents(world, this.decider.M.recent) : null;
   }
 
   // pids this brain controls (set by index.js; a scenario can mix brains per player)
@@ -491,13 +496,16 @@ export class RuleBrain {
     if (!alive.length) return;
     const need = this._defuseNeed(alive);
     const left = w.timeLeft();
-    // save or retake: decided once per change of the alive counts, P(save) = sigmoid(25 x (0.2 - odds))
-    const sig = alive.length + ':' + w.memory[this.team].enemiesAlive;
+    // [team-decisions] save or retake: decided at the plant, at every change of the alive counts (scoreboard) and when
+    // the time left falls below the team's defuse need, sampled from what pro CT teams chose in the same situation
+    // (decide.js retakeSaveProb, data/stats/retake.json, the same decision points); pick, don't average
+    const sig = alive.length + ':' + w.memory[this.team].enemiesAlive + ':' + (left - need.time < 0);
     if (!R.save && R.sig !== sig) {
       R.sig = sig;
-      const odds = this._retakeWinP({ mates: alive, nEnemies: w.memory[this.team].enemiesAlive });
-      R.odds = odds;
-      if (this.rng() < sigmoid(25 * (0.2 - odds))) R.save = true;
+      let hp = 0; for (const q of alive) hp += q.hp;
+      const pSave = retakeSaveProb(w.ctx.retake, alive.length, w.memory[this.team].enemiesAlive, left - need.time, hp / alive.length);
+      R.pSave = pSave;
+      if (pSave != null && this.rng() < pSave) R.save = true;
     }
     if (!R.go) {
       const ready = alive.every((p) => {
@@ -510,6 +518,23 @@ export class RuleBrain {
     alive.sort((a, b) => (b.has_defuser - a.has_defuser) || (Math.hypot(a.x - R.x, a.y - R.y) - Math.hypot(b.x - R.x, b.y - R.y)));
     R.defuser = alive[0].pid;
     R.needTime = need.time;
+  }
+
+  // [team-decisions] T save before the plant (measured, see _planT)
+  _tSaveDecision(info) {
+    const w = this.w, P = this.plan, doc = w.ctx.retake && w.ctx.retake.t_model;
+    if (!doc || info.left > doc.window_s) return;
+    const sig = info.nMates + ':' + info.nEnemies;
+    if (P.tSaveSig === sig) return;
+    P.tSaveSig = sig;
+    let hp = 0, dmin = Infinity;
+    for (const q of info.mates) {
+      hp += q.hp;
+      for (const k of ['A', 'B']) dmin = Math.min(dmin, Math.hypot(q.x - doc.sites[k][0], q.y - doc.sites[k][1]));
+    }
+    const pSave = tSaveProb(doc, info.nMates, info.nEnemies, info.left, dmin, info.bomb.state === 'carried' ? 1 : 0, hp / Math.max(1, info.mates.length));
+    P.pSave = pSave;
+    if (pSave != null && this.rng() < pSave) P.save = true;
   }
 
   // the fastest possible defuse for the team: travel + defuse time of the best candidate
@@ -527,13 +552,14 @@ export class RuleBrain {
   // ------------------------------------------------------------------ situation (knowledge-limited)
   _situation(p) {
     const w = this.w, mem = w.memory[this.team];
-    const enemyTeam = w.enemyTeam(this.team);
     const vis = w.sees.get(p.pid) || new Set();
     const mates = w.alive(this.team);
     const nEnemies = mem.enemiesAlive;
     let threat = null, td = Infinity;
     const fresh = [];
-    for (const e of mem.enemies.values()) {
+    // [team-decisions] the player's own knowledge: what he perceived himself + his team's calls (knowledge.js view)
+    const view = mem.view(p.pid);
+    for (const e of view.values()) {
       if (e.dead || e.source === 'none') continue;
       const age = w.t - e.t;
       if (age > 8) continue;
@@ -546,13 +572,13 @@ export class RuleBrain {
     if (threat) {
       const wid = w.enemyWeapon[this.team].get(threat.pid);
       if (wid != null) enCat = w.cb.category(wid);
-      enHp = w.knownEnemyHp(this.team, threat.pid);
+      enHp = w.knownEnemyHp(this.team, threat.pid, p.pid);
       const tp = w.byPid.get(threat.pid);
       threat.moving = threat.visible && tp ? Math.hypot(tp.vx, tp.vy) > 0.34 * 225 : null;   // observable only when seen
     }
     const myCat = w.cb.category(p.weapon_id);
     const contact = vis.size > 0;
-    return { vis, contact, mates, nMates: mates.length, nEnemies, threat, fresh, enCat, enHp, myCat, bomb: w.bombView(this.team), left: w.timeLeft() };
+    return { vis, contact, mates, nMates: mates.length, nEnemies, threat, fresh, enCat, enHp, myCat, bomb: w.bombView(this.team), left: w.timeLeft(), view };
   }
 
   // ------------------------------------------------------------------ the decision
@@ -560,97 +586,20 @@ export class RuleBrain {
     const w = this.w;
     const info = this._situation(p);
     let plan = this._planIntent(p, m, info);
-    const S = {};
-    for (const k of INTENTS) S[k] = 0;
-    const th0 = info.threat;
-    const tradeT = m.trade && w.t < m.trade.until && m.trade.killer != null ? w.memory[this.team].enemies.get(m.trade.killer) : null;
-    const hasThreat = !!(th0 && (th0.visible || (th0.age < 6 && th0.d < 1600)));
-    const saveCond = this.team === 'CT' && info.bomb.state === 'planted';
-    // T in the default (before the execute) spotted at long range: take cover instead of a 50/50 rifle duel
-    const defaultLong = this.team === 'T' && this.plan.phase === 'default' && !!(th0 && th0.visible && th0.d > 900);
-    // 1) the plan's intent is the default (+PLAN_BONUS); intents that make no sense here are masked out
-    S[plan.intent] += PLAN_BONUS;
-    const blind = w.nades.isBlind(p);
-    const avail = {
-      hold: true,
-      peek: !!((hasThreat && !th0.visible) || (tradeT && !tradeT.dead)),
-      push: hasThreat || plan.intent === 'push',
-      // in an open duel a player commits (moving shooters miss); falling back mid-fight only when it is lost:
-      // very low HP against a healthy enemy, or outnumbered in sight
-      fall_back: blind || (hasThreat && !(th0 && th0.visible)) || saveCond || plan.intent === 'fall_back' ||
-        (!!(th0 && th0.visible) && ((p.hp <= 25 && info.enHp > 50) || (info.vis.size >= 2 && info.nMates < info.nEnemies) || defaultLong)),
-      rotate: plan.intent === 'rotate',
-      plant: plan.intent === 'plant',
-      defuse: plan.intent === 'defuse',
-    };
-    for (const k of INTENTS) if (!avail[k]) S[k] = -Infinity;
-    const th = info.threat;
-    const hp = p.hp;
-    const adv = info.nMates - info.nEnemies;                  // + = we have more players
-    const low = hp <= 30 ? 1 : 0;
-    const myAwp = info.myCat === 'sniper';
-    // 2) contact / fresh threat: duel odds from the measured tables (combat.json duels)
-    if (th && (th.visible || (th.age < 4 && th.d < 1600))) {
-      const enMoving = th.moving ?? true;                         // unseen enemies are assumed to be moving (peeking)
-      const pHold = this.duel(hp, info.enHp, info.myCat, info.enCat, false, enMoving);
-      const pPeek = this.duel(hp, info.enHp, info.myCat, info.enCat, true, false);
-      const defending = (this.team === 'CT' && info.bomb.state !== 'planted') || (this.team === 'T' && info.bomb.state === 'planted');
-      if (th.visible) {
-        S.peek = -Infinity;                                         // already in sight: fight from here
-        S.hold += 1.2 + 1.5 * logit(pHold);
-        S.push += 0.4 * adv + (info.enHp < 50 ? 0.8 : 0) - (defending ? 0.8 : 0) + 1.5 * logit(pPeek);
-        S.fall_back += 1.5 * logit(1 - pHold) + 1.2 * low - 0.3 * adv;
-        S.rotate -= 2.5;
-      } else {
-        S.hold += (defending ? 1.2 : 0.4) + 1.2 * logit(pHold) + (myAwp ? 0.8 : 0);
-        S.peek += 0.3 + 1.5 * logit(pPeek) - (info.enCat === 'sniper' ? 0.8 : 0) - (myAwp ? 0.6 : 0) + (th.age < 1.5 ? 0.4 : 0);
-        // information value: an enemy known close by (< 1200 u) whose position is 1-6 s old is worth checking;
-        // Ts fighting for map control in the default value it more. Cooldown of 4 s after a peek.
-        if (th.age >= 1 && th.age < 6 && th.d < 1200) S.peek += PEEK_INFO + (this.team === 'T' && this.plan.phase === 'default' ? 0.8 : 0);
-        if (m.lastPeek != null && w.t - m.lastPeek < 4) S.peek -= 2.5;
-        S.push += 0.4 * adv + (info.enHp < 50 ? 1.0 : 0) - (defending ? 1.0 : 0) - 1.5 * low + 0.8 * logit(pPeek);
-        S.fall_back += 1.2 * low + Math.max(0, -adv) * 0.4 - 0.5;
-        S.rotate -= th.d < 900 ? 1.5 : 0.3;
-      }
-    }
-    if (defaultLong && S.fall_back !== -Infinity) { S.fall_back += 2.0; S.hold -= 0.5; }
-    // blinded by a flash: back off into cover, do not swing
-    if (blind) { S.fall_back += 2.5; S.push -= 2; if (S.peek !== -Infinity) S.peek -= 3; }
-    // 3) trade: a teammate died close by within 2.5 s -> swing on the killer
-    if (tradeT && !tradeT.dead && w.t - tradeT.t < TRADE.s && hp >= 35) {
-      if (S.peek !== -Infinity) S.peek += TRADE.peek;
-      if (S.push !== -Infinity) S.push += 1.0;
-      S.hold -= 0.5;
-    }
-    // 4) clock pressure: CT must retake/defuse, T must reach the site
-    if (this.team === 'CT' && info.bomb.state === 'planted' && this.plan.retake) {
-      const R = this.plan.retake;
-      const myNeed = Math.hypot(p.x - R.x, p.y - R.y) * 1.25 / SPEED + (p.has_defuser ? w.rules.defuseKit : w.rules.defuseNoKit);
-      if (info.left < R.needTime + 0.5) {
-        // impossible for the whole team: save the weapon
-        S.fall_back += 4; S.push -= 2; S.peek -= 2; S.defuse = -Infinity;
-      } else if (info.left < myNeed + 4) { S.push += 1.5; S.hold -= 1.0; S.fall_back -= 1.0; }
-      // team decided to save (see _retakeGroup): everyone falls back
-      if (this.plan.retake.save) { S.fall_back += 4; S.push -= 2; S.peek -= 2; }
-    }
-    if (this.team === 'T' && info.bomb.state !== 'planted' && info.left < 20) { S.push += 1.0; S.hold -= 0.5; }
-    // 5) post-plant T: a defuse is heard / seen -> go stop it
-    if (this.team === 'T' && info.bomb.state === 'planted') {
-      const b = info.bomb;
-      const onBomb = info.fresh.some((e) => e.age < 1.5 && Math.hypot(e.x - b.x, e.y - b.y) < 140);
-      if (onBomb) { S.push += 2.0; if (S.peek !== -Infinity) S.peek += 2.5; S.hold -= 1.5; m.stopDefuse = true; } else m.stopDefuse = false;
-    }
-    // softmax (temperature 1) -> intent_probs
-    const probs = softmax(S);
-    // 'pick, don't average': sample, then commit; a changed situation (dirty) or low probability re-picks
+    // [team-decisions] intent choice: the measured model of what pros chose in this combination of circumstances
+    // (decide.js; in contact), else the plan's intent. Pick, don't average: sample one intent and commit to it for
+    // the label window (2 s: the pros' intent labels describe their next 2 s) unless something meaningful changes.
+    const dec = intentProbs(this, p, m, plan, info);
+    const probs = dec.probs;
     let pick = m.intent;
-    const fresh = w.t >= m.commitUntil || !(probs[pick] > 0.2) || plan.force;
+    const fresh = dec.mode === 'plan' || m.mode !== dec.mode || w.t >= m.commitUntil || !(probs[pick] > 0) || plan.force || dec.event;
     if (fresh) {
-      pick = plan.force ? plan.intent : this.sampleIntent ? sampleKey(probs, this.rng) : argmaxKey(probs);
-      if (pick !== m.intent) { m.since = w.t; m.cover = null; }
-      m.commitUntil = w.t + (pick === 'hold' ? 0.8 : pick === 'peek' ? 1.2 : 1.0) + this.rng() * 0.6;
+      pick = plan.force ? plan.intent : dec.mode === 'plan' ? plan.intent : this.sampleIntent ? sampleIntent(probs, this.rng) : argmaxKey(probs);
+      if (pick !== m.intent) { m.since = w.t; m.cover = null; m.holdHere = null; }
+      m.commitUntil = w.t + COMMIT_S;
     }
-    m.intent = pick; m.probs = probs; m.scores = S;
+    m.mode = dec.mode; m.contact = dec.contact; m.model = dec.model;
+    m.intent = pick; m.probs = probs; m.scores = null;
     // a CT who picks fall_back while the retake is lost (impossible in time, or the team chose to save) saves for the
     // rest of the round: run to a spot >= 1800 u from the bomb (C4 blast) away from the known Ts
     if (this.team === 'CT' && pick === 'fall_back' && !m.save && this.plan.retake && info.nEnemies > 0 &&
@@ -663,7 +612,7 @@ export class RuleBrain {
   }
 
   _saveSpot(p, info) {
-    const w = this.w, b = w.bomb;
+    const w = this.w, b = info.bomb;   // the bomb as the team knows it (world.bombView), not the true bomb
     const anchors = this.team === 'CT'
       ? [[-473, 2061], [-1131, 2291], [258, 2408], [786, 2238], [-354, 1330], [1365, 1545]]
       : [[-760, -806], [-1609, 388], [327, 42], [-382, 321], [-1720, 1141], [719, 807], [-764, 1403], [1365, 1545]];
@@ -671,23 +620,13 @@ export class RuleBrain {
     for (const [x, y] of anchors) {
       const q = w.nav.nearest(x, y, null, 300, { twoWay: true });
       if (!q) continue;
-      const dB = Math.hypot(q.x - b.x, q.y - b.y);
+      const dB = b && b.x != null ? Math.hypot(q.x - b.x, q.y - b.y) : 2600;
       let s = Math.min(dB, 2600) - Math.hypot(q.x - p.x, q.y - p.y) * 0.4;
       for (const e of info.fresh) s -= 1200 / (1 + Math.hypot(e.x - q.x, e.y - q.y) / 300);
       if (dB < 1800) s -= 2000;
       if (s > bs) { bs = s; best = q; }
     }
     return best;
-  }
-
-  // Heuristic retake odds from 'effective players' (0.25 + 0.75 x HP/100 each; enemy HP = 100 minus the damage
-  // the team dealt): logit = 1.2 x (eff_us - eff_them) - 0.5. 3v3 -> 0.38, 2v3 -> 0.15, 1v2 -> 0.15, 1v3 -> 0.05.
-  _retakeWinP(info) {
-    const w = this.w, mem = w.memory[this.team];
-    if (info.nEnemies === 0) return 0.95;
-    let us = 0; for (const q of info.mates) us += 0.25 + 0.75 * Math.min(1, q.hp / 100);
-    let them = 0; for (const e of mem.enemies.values()) if (!e.dead) them += 0.25 + 0.75 * Math.min(1, w.knownEnemyHp(this.team, e.pid) / 100);
-    return sigmoid(1.2 * (us - them) - 0.5);
   }
 
   _survive(p, info) {
@@ -712,13 +651,17 @@ export class RuleBrain {
       const ts = info.mates.slice().sort((a, c) => Math.hypot(a.x - b.x, a.y - b.y) - Math.hypot(c.x - b.x, c.y - b.y));
       if (ts[0] && ts[0].pid === p.pid) { m.detour = true; return { intent: 'rotate', goal: { x: b.x, y: b.y, z: b.z }, mode: 'run' }; }
     }
-    // save: not planted, late, and clearly outnumbered (<= 2 Ts against >= 2 more CTs): keep the rifles
-    if (P.phase !== 'planted' && !P.save && info.left < 30 && info.nMates <= 2 && info.nEnemies >= info.nMates + 2) P.save = true;
+    // [team-decisions] save: before the plant, from the measured window (40 s left) on, at every change of the alive
+    // counts (scoreboard) the team gives up the site with the probability pro T teams did in the same situation
+    // (decide.js tSaveProb, data/stats/retake.json t_model); pick, don't average, and keep it
+    if (P.phase !== 'planted' && !P.save) this._tSaveDecision(info);
     if (P.save && P.phase !== 'planted') {
       if (!m.saveSpot) m.saveSpot = w.nav.nearest(-760 + (this.rng() - 0.5) * 600, -700 + (this.rng() - 0.5) * 200, null, 300);
       return { intent: 'fall_back', goal: m.saveSpot, mode: 'run', save: true };
     }
     if (P.phase === 'planted') {
+      // [team-decisions] a CT known on the bomb (< 1.5 s, < 140 u: a defuse seen or heard): the plan's goal is the bomb
+      m.stopDefuse = info.fresh.some((e) => e.age < 1.5 && Math.hypot(e.x - b.x, e.y - b.y) < 140);
       // last seconds and nobody on the bomb: get out of the blast (C4 kills within ~1,700 u at 100 HP + armor)
       if (info.left < 7 && !m.stopDefuse && Math.hypot(p.x - b.x, p.y - b.y) < 1900) {
         if (!m.escape) m.escape = this._saveSpot(p, info);
@@ -897,14 +840,19 @@ export class RuleBrain {
         cmd.look = this._look(p, m, info, plan);
         break;
       case 'hold': {
-        cmd.goal = th && th.visible ? null : plan.intent === 'hold' ? plan.goal : null;
+        // the plan's hold spot, else (the measured choice holds where the plan moves on) the spot where he chose to
+        // hold: the gait's measured hold shuffle and ducking work around a hold spot (gait.js drive); in sight of an
+        // enemy the engagement drives the body
+        if (th && th.visible) cmd.goal = null;
+        else if (plan.intent === 'hold' && plan.goal) cmd.goal = plan.goal;
+        else cmd.goal = m.holdHere || (m.holdHere = { x: p.x, y: p.y, z: p.z });
         cmd.mode = 'walk';
         cmd.look = this._look(p, m, info, plan);
         break;
       }
       case 'peek': {
         if (keepPeek) { cmd.peek = body.cmd.peek; cmd.look = body.cmd.look; break; }
-        const tgt = (m.trade && w.t < m.trade.until && m.trade.killer != null && w.memory[this.team].enemies.get(m.trade.killer)) || th;
+        const tgt = tradeTarget(w, m, info.view) || th;   // [team-decisions] the killer as this player knows him
         if (tgt) {
           // peek execution copied from a pro peek in a similar situation (gait.js peekPlan); without movement.json
           // the old hand-set choice (wide when healthy or trading, jiggle at low HP or against an AWP)
@@ -975,7 +923,7 @@ export class RuleBrain {
   // where an enemy at `src` coming toward p would first become visible (nav path, static LOS; tactics.js)
   _appear(p, src, grid = 32) {
     const w = this.w;
-    const cache = w.ctx.appearCache || (w.ctx.appearCache = new Map());
+    const cache = w.appearCache || (w.appearCache = new Map());
     return appearancePoint(w, { x: src.x, y: src.y, z: src.z }, { x: p.x, y: p.y, z: p.z, ai: p.ai }, { x: p.x, y: p.y, z: p.z + (p.ducking ? 46 : 64) }, { cache, grid });
   }
 
@@ -1109,6 +1057,7 @@ export class RuleBrain {
     return {
       intent: m.intent, intent_pick: m.intent, intent_probs: m.probs ? roundObj(m.probs) : null,
       scores: m.scores ? roundObj(m.scores) : null, role: m.role || null,
+      decision: m.mode || null, model_probs: m.model ? roundObj(m.model) : null,   // [team-decisions]
       move_target: m.goal ? { x: Math.round(m.goal.x), y: Math.round(m.goal.y), z: Math.round(m.goal.z ?? 0) } : null,
       look_yaw: lookYaw, survive: m.survive ?? null, nade: m.lastNade || null,
       stop: m.route ? { i: m.stop, place: m.route.stops[m.stop]?.place, release: m.route.stops[m.stop]?.release ?? null } : null,
@@ -1118,8 +1067,8 @@ export class RuleBrain {
   teamDebug() {
     const w = this.w, P = this.plan || {};
     return {
-      brain: 'rules', plan: P.kind === 'T' ? { name: P.name, site: P.site, arrive: Math.round(P.arrive * 10) / 10, phase: P.phase }
-        : P.kind === 'CT' ? { phase: P.phase, rotated: P.rotated, retake: P.retake ? { site: P.retake.site, go: P.retake.go, defuser: P.retake.defuser, save: !!P.retake.save, odds: P.retake.odds != null ? Math.round(P.retake.odds * 1000) / 1000 : null } : null } : null,
+      brain: 'rules', plan: P.kind === 'T' ? { name: P.name, site: P.site, arrive: Math.round(P.arrive * 10) / 10, phase: P.phase, save: !!P.save, p_save: P.pSave != null ? Math.round(P.pSave * 1000) / 1000 : null }
+        : P.kind === 'CT' ? { phase: P.phase, rotated: P.rotated, retake: P.retake ? { site: P.retake.site, go: P.retake.go, defuser: P.retake.defuser, save: !!P.retake.save, p_save: P.retake.pSave != null ? Math.round(P.retake.pSave * 1000) / 1000 : null } : null } : null,
       win_prob: this.winProb(),
     };
   }
@@ -1143,18 +1092,5 @@ export class RuleBrain {
   }
 }
 
-function softmax(S) {
-  let mx = -Infinity;
-  for (const k in S) if (S[k] > mx) mx = S[k];
-  const out = {}; let s = 0;
-  for (const k in S) { const v = S[k] === -Infinity ? 0 : Math.exp(S[k] - mx); out[k] = v; s += v; }
-  for (const k in out) out[k] /= s;
-  return out;
-}
-function sampleKey(P, rng) {
-  let u = rng(), last = null;
-  for (const k in P) { last = k; if (u < P[k]) return k; u -= P[k]; }
-  return last;
-}
 function argmaxKey(P) { let b = null; for (const k in P) if (b === null || P[k] > P[b]) b = k; return b; }
 function roundObj(o) { const r = {}; for (const k in o) r[k] = o[k] === -Infinity ? null : Math.round(o[k] * 1000) / 1000; return r; }

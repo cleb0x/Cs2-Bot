@@ -30,7 +30,7 @@ Scope for now: one map (**de_dust2**) in a top-down simulator. Integration with 
 - Source: the Hugging Face dataset `ArnieRamesh/CounterStrike-Dataset` (CC BY-NC 4.0). It has per-match Parquet files with 64 Hz states and actions, events, and camera-view visibility for professional CS2 matches on Dust2. Raw pro demos (`.dem`) can be parsed with demoparser2 or awpy into the same shape.
 - **What each player knew.** Every training example contains only information the player could have had:
   - enemies in their field of view and line of sight, not blocked by smoke;
-  - teammates' vision, because pros call everything out;
+  - teammates' vision and hearing, after the measured callout delay (pros call everything out, about 0.8 s later; docs/BRAIN.md "TeamMemory");
   - sounds (footsteps when running, gunshots);
   - last-known enemy positions.
 - **Labels.**
