@@ -3,6 +3,10 @@
 //       --times 12,40,70 --out docs/img/sim_round.png [--trail 14] [--brainT rules --brainCT rules] [--auto]
 //       [--belief CT] (enemy-belief heatmap of that team) [--thoughts 5] (intent probabilities of pid 5)
 //       [--zoom x,y,zoom] [--title text]
+//       [--dump snaps.json] (simulate only: write the panels as JSON, e.g. from another checkout of the code)
+//       [--panels a.json,b.json --labels "before|after"] (draw panels dumped earlier side by side, one label each; "," or "|")
+// Labels show the intent; a player turned away from a flash (body.avoidFlash) is marked '(flash)' and grenades in
+// flight are drawn as white dots with their arc so far.
 // The round is simulated in Node (web/js/sim); each panel is drawn by web/js/render.js in headless Chromium
 // (served from web/ with python3 -m http.server). Panels show: players with view cones and HP rings, trails of
 // the last --trail seconds, the planned paths, kills so far (x), smokes, the bomb, intent labels.
@@ -28,16 +32,24 @@ const out = resolve(root, args.out || `docs/img/sim_${scenario}.png`);
 const title = args.title || null;
 
 const sim = await createSim({ base: root + '/web/', fetch: makeFileFetch((p) => fs.readFile(p)) });
+if (!sim.ctx.behaviour) { try { sim.ctx.behaviour = JSON.parse(await fs.readFile(resolve(root, 'web/data/stats/behaviour.json'), 'utf8')); } catch { sim.ctx.behaviour = null; } }
 if (args.brainT) await sim.setBrain('T', args.brainT);
 if (args.brainCT) await sim.setBrain('CT', args.brainCT);
 await sim.loadScenarioByName(scenario, { seed });
 const w = sim.world;
+const arcs = new Map();   // grenade in flight -> its positions so far
 const trails = new Map();
 const kills = [];
 sim.on('event', (e) => { if (e.type === 'kill') kills.push({ ...e }); });
 let times = args.times && args.times !== true ? String(args.times).split(',').map(Number) : null;
 const snaps = [];
 const record = () => {
+  for (const g of (w.nades && w.nades.pending) || []) {
+    if (!g.pos) continue;
+    if (!arcs.has(g)) arcs.set(g, []);
+    arcs.get(g).push([Math.round(g.pos[0]), Math.round(g.pos[1])]);
+  }
+  for (const g of [...arcs.keys()]) if (!w.nades.pending.includes(g)) arcs.delete(g);
   for (const p of w.players) {
     if (!p.alive) continue;
     if (!trails.has(p.pid)) trails.set(p.pid, []);
@@ -54,7 +66,12 @@ const snapshot = () => {
   }
   st.overlays.paths = [...tr, ...st.overlays.paths.map((q) => ({ ...q, alpha: 0.45, width: 1.2 }))];
   st.kills = kills.filter((k) => k.t <= w.t).map((k) => ({ x: k.x, y: k.y, team: w.byPid.get(k.pid).team, age: w.t - k.t }));
-  st.labels = w.players.filter((p) => p.alive).map((p) => ({ x: p.x, y: p.y, team: p.team, txt: `${st.debug.players[p.pid].intent || ''}` }));
+  st.labels = w.players.filter((p) => p.alive).map((p) => {
+    const b = w.bodies.get(p.pid);
+    const away = b && b.avoidFlash && w.t < b.avoidFlash.until;
+    return { x: p.x, y: p.y, team: p.team, txt: `${st.debug.players[p.pid].intent || ''}${away ? ' (flash)' : ''}`, away: !!away };
+  });
+  st.nades = [...arcs.entries()].map(([g, pts]) => ({ pts, kind: g.kind }));
   st.header = `t = ${w.t.toFixed(1)} s   T ${w.alive('T').length} v ${w.alive('CT').length} CT   bomb ${w.bomb.state}${w.bomb.site ? ' ' + w.bomb.site : ''}` +
     (w.bomb.state === 'planted' ? ` (${w.timeLeft().toFixed(1)} s left)` : '');
   if (args.belief && args.belief !== true) {
@@ -86,15 +103,32 @@ if (args.auto) {
   times = [...new Set(times.map((x) => Math.round(x * 10) / 10))].sort((a, b) => a - b);
 }
 times = times || [15, 40, 70];
-let ti = 0;
-record();
-while (ti < times.length) {
-  if (w.over || w.t >= times[ti] - 1e-9) { snaps.push(snapshot()); ti++; continue; }
-  sim.step(1);
-  if (w.tick % 4 === 0) record();
+let summary = null;
+if (args.panels) {
+  // panels simulated earlier (--dump), possibly by another version of the code
+  const labels = args.labels && args.labels !== true ? String(args.labels).split(String(args.labels).includes('|') ? '|' : ',') : [];
+  for (const [i, f] of String(args.panels).split(',').entries()) {
+    const d = JSON.parse(await fs.readFile(resolve(root, f), 'utf8'));
+    for (const st of d.snaps) { if (labels[i]) st.header2 = labels[i]; snaps.push(st); }
+    summary = summary || d.summary;
+  }
+} else {
+  let ti = 0;
+  record();
+  while (ti < times.length) {
+    if (w.over || w.t >= times[ti] - 1e-9) { snaps.push(snapshot()); ti++; continue; }
+    sim.step(1);
+    if (w.tick % 2 === 0) record();
+  }
+  summary = sim.run();
+  console.log(JSON.stringify(summary));
+  if (args.dump) {
+    if (args.zoom) { const z = String(args.zoom).split(',').map(Number); for (const st of snaps) st.zoom = z; }
+    await fs.writeFile(resolve(process.cwd(), args.dump), JSON.stringify({ scenario, seed, summary, snaps }));
+    console.log('wrote', args.dump);
+    process.exit(0);
+  }
 }
-const summary = sim.run();
-console.log(JSON.stringify(summary));
 
 // ---- draw in the browser
 const freePort = () => new Promise((res) => { const s = createServer(); s.listen(0, () => { const p = s.address().port; s.close(() => res(p)); }); });
@@ -136,11 +170,18 @@ try {
           ctx.strokeStyle = TEAM_COLORS[k.team]; ctx.lineWidth = 2.5; ctx.beginPath();
           ctx.moveTo(sx - 5, sy - 5); ctx.lineTo(sx + 5, sy + 5); ctx.moveTo(sx + 5, sy - 5); ctx.lineTo(sx - 5, sy + 5); ctx.stroke();
         }
+        for (const g of st.nades || []) {
+          ctx.strokeStyle = 'rgba(255,255,255,.85)'; ctx.lineWidth = 1.5; ctx.setLineDash([3, 3]); ctx.beginPath();
+          g.pts.forEach(([x, y], i) => { const [sx, sy] = view.worldToScreen(x, y); if (i) ctx.lineTo(sx, sy); else ctx.moveTo(sx, sy); });
+          ctx.stroke(); ctx.setLineDash([]);
+          const [ex, ey] = view.worldToScreen(...g.pts[g.pts.length - 1]);
+          ctx.fillStyle = '#fff'; ctx.beginPath(); ctx.arc(ex, ey, 3.5, 0, 7); ctx.fill();
+        }
         ctx.font = '600 10px system-ui'; ctx.textAlign = 'left';
         for (const l of st.labels) {
           const [sx, sy] = view.worldToScreen(l.x, l.y);
-          ctx.fillStyle = 'rgba(10,12,16,.75)'; const w = ctx.measureText(l.txt).width + 6; ctx.fillRect(sx + 10, sy - 18, w, 13);
-          ctx.fillStyle = TEAM_COLORS[l.team]; ctx.fillText(l.txt, sx + 13, sy - 8);
+          ctx.fillStyle = l.away ? 'rgba(255,255,255,.92)' : 'rgba(10,12,16,.75)'; const w = ctx.measureText(l.txt).width + 6; ctx.fillRect(sx + 10, sy - 18, w, 13);
+          ctx.fillStyle = l.away ? '#000' : TEAM_COLORS[l.team]; ctx.fillText(l.txt, sx + 13, sy - 8);
         }
         ctx.restore();
       }

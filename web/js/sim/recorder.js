@@ -12,7 +12,7 @@
 //   const agg = new Aggregator(ctx); agg.add(r); agg.summary()
 
 import { R2D, wrap180, aimPoint } from './geom.js';
-import { smokeBlocked } from '../brain/knowledge.js';
+import { smokeBlocked, inFrustum } from '../brain/knowledge.js';
 
 const DIST_BINS = [0, 500, 1000, 1500, 2000, 3000];
 const binOf = (d) => { for (let i = 0; i + 1 < DIST_BINS.length; i++) if (d < DIST_BINS[i + 1]) return i; return DIST_BINS.length - 2; };
@@ -40,6 +40,7 @@ export function attachRecorder(world, opts = {}) {
     lastFire.delete(pid);
   };
 
+  const beh = opts.behaviour === false ? null : behaviourTracker(w);
   const stuck = new Map();            // pid -> ticks pressing a direction without moving
   rec.stuck = { episodes: 0, seconds: 0, where: [] };
   const hook = (wd) => {
@@ -113,6 +114,7 @@ export function attachRecorder(world, opts = {}) {
         void frameIdx;
       }
     }
+    if (beh) beh.tick(wd);
   };
   hook.onAppear = (wd, o, e) => {
     const op = wd.byPid.get(o), ep = wd.byPid.get(e);
@@ -201,6 +203,7 @@ export function attachRecorder(world, opts = {}) {
         firstArrival: rec.firstArrival, declared: rec.declared, duels: rec.duels, stuck: rec.stuck,
         labels: opts.labels !== false ? labelIntents(rec.frames, w.events) : null,
         util: utilityRecord(w),
+        behaviour: beh ? beh.finish(w) : null,
       };
       return out;
     },
@@ -491,12 +494,15 @@ export class Aggregator {
         per_round: per,
         enemies_blinded_per_flash: { T: r3(bl.filter((b) => b[0] === 'T' && b[1] === 0).length / Math.max(1, nFl('T'))), CT: r3(bl.filter((b) => b[0] === 'CT' && b[1] === 0).length / Math.max(1, nFl('CT'))) },
         teammates_blinded_per_flash: { T: r3(bl.filter((b) => b[0] === 'T' && b[1] === 1).length / Math.max(1, nFl('T'))), CT: r3(bl.filter((b) => b[0] === 'CT' && b[1] === 1).length / Math.max(1, nFl('CT'))) },
+        self_blinded_per_flash: { T: r3(bl.filter((b) => b[0] === 'T' && b[1] === 2).length / Math.max(1, nFl('T'))), CT: r3(bl.filter((b) => b[0] === 'CT' && b[1] === 2).length / Math.max(1, nFl('CT'))) },
         enemy_blind_s: quants(bl.filter((b) => b[1] === 0).map((b) => b[2])),
         team_blind_s: quants(bl.filter((b) => b[1] === 1).map((b) => b[2])),
         he_enemy_damage_per_round: { T: r3(U.reduce((a, u) => a + u.dmg.he.T, 0) / U.length), CT: r3(U.reduce((a, u) => a + u.dmg.he.CT, 0) / U.length) },
         fire_enemy_damage_per_round: { T: r3(U.reduce((a, u) => a + u.dmg.fire.T, 0) / U.length), CT: r3(U.reduce((a, u) => a + u.dmg.fire.CT, 0) / U.length) },
       };
     }
+    // movement, view and grenade reactions at 64 Hz (the definitions of web/data/stats/behaviour.json)
+    if (R.some((r) => r.behaviour)) out.behaviour = summarizeBehaviour(R.map((r) => r.behaviour));
     return out;
   }
 }
@@ -505,9 +511,11 @@ export class Aggregator {
 export function utilityReference(U, g = 'full_buy') {
   const per = { T: {}, CT: {} };
   for (const s of ['T', 'CT']) for (const k of ['smoke', 'flash', 'he', 'molotov']) per[s][k] = U.usage[g][s][k].per_round;
+  // blinded per flash: player_blind exists in 6 of the 40 matches, so the rates of those matches (flash.per_flash, PR #14)
+  const pf = U.flash.per_flash ? (U.flash.per_flash[g] || U.flash.per_flash.all) : U.flash;
   return {
     group: g, per_round: per,
-    enemies_blinded_per_flash: U.flash.enemies_blinded_per_flash, teammates_blinded_per_flash: U.flash.teammates_blinded_per_flash,
+    enemies_blinded_per_flash: pf.enemies_blinded_per_flash, teammates_blinded_per_flash: pf.teammates_blinded_per_flash,
     enemy_blind_s: { p50: { T: U.flash.enemy_blind_s.T.p50, CT: U.flash.enemy_blind_s.CT.p50 } }, team_blind_s: U.flash.team_blind_s,
     he_enemy_damage_per_round: U.he.enemy_damage_per_round[g], fire_enemy_damage_per_round: U.molotov.enemy_damage_per_round[g],
   };
@@ -532,7 +540,7 @@ export function aimReference(aim) {
   };
 }
 
-export function proReference(combat, proRef, group = 'all', utility = null, aim = null) {
+export function proReference(combat, proRef, group = 'all', utility = null, behaviour = null, aim = null) {
   const g = proRef && proRef.groups ? (proRef.groups[group] || proRef.groups.all) : null;
   return {
     source: 'data/sim/pro_reference.json (group ' + (g ? group : 'n/a') + '), combat.json, docs/BRAIN.md label distribution',
@@ -550,8 +558,419 @@ export function proReference(combat, proRef, group = 'all', utility = null, aim 
     times: combat.times,
     intents_labelled: { hold: 0.688, peek: 0.047, push: 0.046, fall_back: 0.033, rotate: 0.182, plant: 0.0033, defuse: 0.0012 },
     utility: utility ? utilityReference(utility, group === 'full_buy' ? 'full_buy' : 'all') : null,
+    behaviour: behaviour ? behaviourReference(behaviour) : null,
     // hitgroup of bullet hurts: head share of all hurts per category (combat.json hs_detail)
     hurt_head_share: Object.fromEntries(Object.entries(combat.hs_detail || {}).filter(([, v]) => v.hitgroup_head_share_of_hurts != null).map(([k, v]) => [k, v.hitgroup_head_share_of_hurts])),
     aim: aimReference(aim),
   };
 }
+
+// pro movement / view / grenade-reaction numbers (behaviour.json, all valid rounds of the 40 matches) in the layout
+// of the summary's `behaviour` block (the per-sample lists are left out)
+export function behaviourReference(B) {
+  const strip = (o) => Object.fromEntries(Object.entries(o || {}).filter(([k]) => !k.endsWith('_samples')));
+  return { source: 'data/stats/behaviour.json', motion: B.motion, flash: strip(B.flash),
+    dodge: B.dodge ? Object.fromEntries(Object.entries(B.dodge).map(([k, v]) => [k, strip(v)])) : null };
+}
+
+// ---------------------------------------------------------------- movement, view and grenade reactions (64 Hz)
+// The same definitions as cs2bot/stats/build_behaviour.py (the pro numbers in web/data/stats/behaviour.json),
+// computed from the simulated trajectories. calm = alive, not blind, no enemy seen within +-1 s, no own shot within
+// +-1 s, not hurt in the last 1 s. Grenade flights are reconstructed like the pro ones: a ballistic arc from the
+// thrower's eye at the release to the detonation point with the real flight time (grenade gravity 320 u/s^2).
+export const BEH = {
+  G_NADE: 320, YAW_REV_DPS: 20, YAW_REV_GAP: 16, MOVE_REV_DEG: 135, BIG_TURN_DEG: 60, BIG_TURN_TICKS: 32, WALL_U: 150,
+  REACH: { he: 250, molotov: { T: 246, CT: 210 } }, FLASH_D: 2000,
+  CAUSES: ['enemy_seen', 'enemy_heard', 'hurt', 'grenade', 'teammate_death', 'own_action', 'path_corner', 'round_start', 'none'],
+};
+// yaw speed histogram edges (deg/s): 0, then 120 log-spaced edges 0.5 .. 3000 (numpy geomspace)
+export const YAW_BINS = [0, ...Array.from({ length: 120 }, (_, i) => 0.5 * Math.pow(3000 / 0.5, i / 119))];
+const wrapD = (a) => ((((a + 180) % 360) + 360) % 360) - 180;
+
+// ballistic arc through p0 at tau = 0 and det at tau = T: position at tau
+export function arcAt(p0, det, T, tau) {
+  const t = Math.max(0, Math.min(T, tau)), g = BEH.G_NADE;
+  const v = [(det[0] - p0[0]) / T, (det[1] - p0[1]) / T, (det[2] - p0[2] + 0.5 * g * T * T) / T];
+  return [p0[0] + v[0] * t, p0[1] + v[1] * t, p0[2] + v[2] * t - 0.5 * g * t * t];
+}
+
+function behaviourTracker(w) {
+  const P = w.players, NP = P.length, idx = new Map(P.map((p, i) => [p.pid, i]));
+  const A = { yaw: [], pitch: [], x: [], y: [], z: [], vx: [], vy: [], f: [] };   // per tick: Float32Array(NP) / Uint16Array(NP)
+  const F = { alive: 1, blind: 2, seen: 4, fire: 8, heard: 16, hurt: 32, duck: 64, own: 128 };
+  const nades = new Map();     // pending grenade object -> { kind, team, by, i0, p0, vis: Int32Array(NP) first visible tick, det, i1 }
+  const done = [];
+  const evs = { det: [], death: [] };   // det: [tick, x, y]; death: [tick, i, x, y, team]
+  let hurtNow = new Set();
+  const off = w.on((ev) => {
+    if (ev.type === 'hurt' && idx.has(ev.pid)) hurtNow.add(idx.get(ev.pid));
+    if ((ev.type === 'flash' || ev.type === 'he' || ev.type === 'molotov' || ev.type === 'smoke') && ev.x != null) evs.det.push([A.yaw.length, ev.x, ev.y]);
+    if (ev.type === 'kill' && idx.has(ev.pid)) { const v = w.byPid.get(ev.pid); evs.death.push([A.yaw.length, idx.get(ev.pid), v.x, v.y, v.team]); }
+  });
+  const eyeOf = (p) => p.z + (p.ducking ? 46 : 64);
+  return {
+    tick(wd) {
+      const i = A.yaw.length;
+      const yaw = new Float32Array(NP), pit = new Float32Array(NP), x = new Float32Array(NP), y = new Float32Array(NP), z = new Float32Array(NP);
+      const vx = new Float32Array(NP), vy = new Float32Array(NP), f = new Uint16Array(NP);
+      for (let k = 0; k < NP; k++) {
+        const p = P[k];
+        yaw[k] = p.yaw; pit[k] = p.pitch; x[k] = p.x; y[k] = p.y; z[k] = p.z; vx[k] = p.vx; vy[k] = p.vy;
+        let b = 0;
+        if (p.alive) b |= F.alive;
+        if (p.flash > 0) b |= F.blind;
+        if ((wd.sees.get(p.pid) || []).size) b |= F.seen;
+        if (p.firing) b |= F.fire;
+        const h = wd.heard.get(p.pid);
+        if (h) for (const t of h.values()) if (t === wd.t) { b |= F.heard; break; }
+        if (hurtNow.has(k)) b |= F.hurt;
+        if (p.ducking) b |= F.duck;
+        f[k] = b;
+      }
+      hurtNow = new Set();
+      A.yaw.push(yaw); A.pitch.push(pit); A.x.push(x); A.y.push(y); A.z.push(z); A.vx.push(vx); A.vy.push(vy); A.f.push(f);
+      // grenades in flight (flash, HE, molotov): track from the release, projectile visibility per player
+      const G = wd.nades;
+      if (!G) return;
+      const live = new Set(G.pending);
+      for (const g of G.pending) {
+        if (nades.has(g)) continue;
+        const th = wd.byPid.get(g.by);
+        const p0 = g.p0 ? g.p0.slice() : [g.rx, g.ry, g.rz + (th && th.ducking ? 46 : 64)];
+        nades.set(g, { kind: g.kind, team: g.team, by: g.by, i0: i, p0, det: [g.x, g.y, g.z], T: Math.max(1 / 64, g.t_det - wd.t), vis: new Int32Array(NP).fill(-1) });
+        const k = idx.get(g.by);
+        if (k != null) for (let j = Math.max(0, i - 32); j <= i; j++) A.f[j][k] |= F.own;
+      }
+      for (const [g, n] of nades) {
+        if (!live.has(g)) {
+          n.i1 = i; nades.delete(g); done.push(n);
+          // line of sight from each eye to the pop point at the detonation (smokes block)
+          n.losPop = P.map((p) => p.alive && wd.los(p.x, p.y, eyeOf(p), n.det[0], n.det[1], n.det[2]));
+          continue;
+        }
+        const pt = arcAt(n.p0, n.det, n.T, (i - n.i0) / 64);
+        for (let k = 0; k < NP; k++) {
+          const p = P[k];
+          if (n.vis[k] >= 0 || !p.alive) continue;
+          const ez = eyeOf(p);
+          if (!inFrustum(p.x, p.y, ez, p.yaw, p.pitch, pt[0], pt[1], pt[2])) continue;
+          if (wd.los(p.x, p.y, ez, pt[0], pt[1], pt[2])) n.vis[k] = i;
+        }
+      }
+    },
+    finish(wd) {
+      off();
+      // grenades still in flight when the round ends are left out
+      return behaviourMetrics(wd, A, F, P, done, evs);
+    },
+  };
+}
+
+// Metrics of one round from the per-tick buffers (cs2bot/stats/build_behaviour.py motion_metrics / flash_records /
+// nade_records, the same definitions)
+function behaviourMetrics(w, A, F, P, nades, evs) {
+  const n = A.yaw.length, NP = P.length, TPS = 64;
+  const res = { alive_s: 0, calm_s: 0, still_s: 0, yaw_hist: new Array(YAW_BINS.length).fill(0), calm_ticks: 0, still_view: 0, yaw_rev: 0,
+    ratios: [], move_rev: 0, move_s: 0, eng_s: 0, eng_yaw_rev: 0, eng_move_s: 0, eng_move_rev: 0, turns: Object.fromEntries(BEH.CAUSES.map((k) => [k, 0])), wall: [0, 0], wall_still: [0, 0], flash: [], nades: [] };
+  if (n < 2) return res;
+  const fl = (i, k, b) => (A.f[i][k] & b) !== 0;
+  // dilated masks: engaged = seen or own shot within +-1 s, or hurt in the last 1 s
+  const pre = (b) => { const c = []; for (let k = 0; k < NP; k++) { const a = new Int32Array(n + 1); for (let i = 0; i < n; i++) a[i + 1] = a[i] + (fl(i, k, b) ? 1 : 0); c.push(a); } return c; };
+  const cs = { seen: pre(F.seen), fire: pre(F.fire), hurt: pre(F.hurt), heard: pre(F.heard), own: pre(F.own) };
+  const any = (c, k, lo, hi) => { lo = Math.max(0, lo); hi = Math.min(n - 1, hi); return hi >= lo && c[k][hi + 1] - c[k][lo] > 0; };
+  const sp = (i, k) => Math.hypot(A.vx[i][k], A.vy[i][k]);
+  // grenades in view (any kind) per player, as tick ranges
+  const nadeSeen = Array.from({ length: NP }, () => new Uint8Array(n));
+  for (const g of nades) {
+    for (let k = 0; k < NP; k++) {
+      // visible ticks: recompute along the arc for the turn causes (first sighting is kept online)
+      for (let i = g.i0; i <= g.i1 && i < n; i++) {
+        if (!fl(i, k, F.alive)) continue;
+        const pt = arcAt(g.p0, g.det, g.T, (i - g.i0) / TPS);
+        const ez = A.z[i][k] + (fl(i, k, F.duck) ? 46 : 64);
+        if (inFrustum(A.x[i][k], A.y[i][k], ez, A.yaw[i][k], A.pitch[i][k], pt[0], pt[1], pt[2]) && w.ctx.los.visible(A.x[i][k], A.y[i][k], ez, pt[0], pt[1], pt[2])) nadeSeen[k][i] = 1;
+      }
+    }
+  }
+  const nadeAny = (k, lo, hi) => { for (let i = Math.max(0, lo); i <= Math.min(n - 1, hi); i++) if (nadeSeen[k][i]) return true; return false; };
+  for (let k = 0; k < NP; k++) {
+    const calm = new Uint8Array(n), alive = new Uint8Array(n);
+    for (let i = 0; i < n; i++) {
+      alive[i] = fl(i, k, F.alive) ? 1 : 0;
+      calm[i] = alive[i] && !fl(i, k, F.blind) && !any(cs.seen, k, i - TPS, i + TPS) && !any(cs.fire, k, i - TPS, i + TPS) && !any(cs.hurt, k, i - TPS, i) ? 1 : 0;
+    }
+    let na = 0; for (let i = 0; i < n; i++) na += alive[i];
+    if (na < 2) continue;
+    res.alive_s += na / TPS;
+    for (let i = 0; i < n; i++) if (alive[i] && sp(i, k) < 10) res.still_s += 1 / TPS;
+    // yaw speed on calm ticks, reversals
+    let lastSig = -1e9, lastSign = 0;
+    for (let i = 0; i + 1 < n; i++) {
+      if (!(calm[i] && calm[i + 1])) continue;
+      const wv = wrapD(A.yaw[i + 1][k] - A.yaw[i][k]) * TPS, aw = Math.abs(wv);
+      res.calm_ticks++; res.calm_s += 1 / TPS;
+      if (aw < 1) res.still_view++;
+      let b = 0; while (b + 1 < YAW_BINS.length && aw >= YAW_BINS[b + 1]) b++;
+      res.yaw_hist[b]++;
+      if (aw >= BEH.YAW_REV_DPS) {
+        const s = Math.sign(wv);
+        if (i - lastSig <= BEH.YAW_REV_GAP && s !== lastSign) res.yaw_rev++;
+        lastSig = i; lastSign = s;
+      }
+    }
+    // 1 s calm windows while slow: path / net
+    for (let s = 0; s + 64 < n; s += 64) {
+      let ok = true; for (let i = s; i <= s + 64; i++) if (!calm[i]) { ok = false; break; }
+      if (!ok) continue;
+      let path = 0; for (let i = s; i < s + 64; i++) path += Math.hypot(A.x[i + 1][k] - A.x[i][k], A.y[i + 1][k] - A.y[i][k]);
+      if (path >= 32 && path <= 130) res.ratios.push(path / Math.max(1, Math.hypot(A.x[s + 64][k] - A.x[s][k], A.y[s + 64][k] - A.y[s][k])));
+    }
+    // velocity reversals at 16 Hz on calm moving samples
+    const k16 = []; for (let i = 0; i < n; i += 4) k16.push(i);
+    const mv = k16.map((i) => calm[i] && sp(i, k) >= 40);
+    res.move_s += mv.filter(Boolean).length / 16;
+    let last = -99;
+    for (let a = 0; a < k16.length; a++) {
+      if (!mv[a]) continue;
+      for (let b = Math.max(0, a - 4); b < a; b++) {
+        if (!mv[b]) continue;
+        const i = k16[a], j = k16[b];
+        const c = (A.vx[i][k] * A.vx[j][k] + A.vy[i][k] * A.vy[j][k]) / (sp(i, k) * sp(j, k));
+        if (c < Math.cos(BEH.MOVE_REV_DEG * Math.PI / 180)) { if (a - last > 3) res.move_rev++; last = a; break; }
+      }
+    }
+    // the same reversal counts while engaged (alive, not blind, not calm: fights, peeks, ADAD)
+    const eg = (i) => alive[i] && !fl(i, k, F.blind) && !calm[i];
+    lastSig = -1e9; lastSign = 0;
+    for (let i = 0; i + 1 < n; i++) {
+      if (!(eg(i) && eg(i + 1))) continue;
+      res.eng_s += 1 / TPS;
+      const wv = wrapD(A.yaw[i + 1][k] - A.yaw[i][k]) * TPS;
+      if (Math.abs(wv) >= BEH.YAW_REV_DPS) { const s = Math.sign(wv); if (i - lastSig <= BEH.YAW_REV_GAP && s !== lastSign) res.eng_yaw_rev++; lastSig = i; lastSign = s; }
+    }
+    const mvE = k16.map((i) => eg(i) && sp(i, k) >= 40);
+    res.eng_move_s += mvE.filter(Boolean).length / 16;
+    last = -99;
+    for (let a = 0; a < k16.length; a++) {
+      if (!mvE[a]) continue;
+      for (let b = Math.max(0, a - 4); b < a; b++) {
+        if (!mvE[b]) continue;
+        const i = k16[a], j = k16[b];
+        const c = (A.vx[i][k] * A.vx[j][k] + A.vy[i][k] * A.vy[j][k]) / (sp(i, k) * sp(j, k));
+        if (c < Math.cos(BEH.MOVE_REV_DEG * Math.PI / 180)) { if (a - last > 3) res.eng_move_rev++; last = a; break; }
+      }
+    }
+    // big turns (> 60 deg within 0.5 s) and their causes
+    const BT = BEH.BIG_TURN_TICKS;
+    let i = 0;
+    while (i + BT < n) {
+      const big = (j) => alive[j] && alive[j + BT] && Math.abs(wrapD(A.yaw[j + BT][k] - A.yaw[j][k])) > BEH.BIG_TURN_DEG;
+      if (!big(i)) { i++; continue; }
+      let j = i; while (j + 1 + BT < n && big(j + 1)) j++;
+      const t0 = i, t1 = j + BT;
+      res.turns[turnCause(w, A, F, P, k, t0, t1, n, cs, any, nadeAny, evs, sp)]++;
+      i = j + 1;
+    }
+    // facing a wall within 150 u (8 Hz, alive, not blind)
+    for (let i2 = 0; i2 < n; i2 += 8) {
+      if (!alive[i2] || fl(i2, k, F.blind)) continue;
+      const ez = A.z[i2][k] + (fl(i2, k, F.duck) ? 46 : 64), yr = A.yaw[i2][k] * Math.PI / 180;
+      const wall = !w.ctx.los.visible(A.x[i2][k], A.y[i2][k], ez, A.x[i2][k] + Math.cos(yr) * BEH.WALL_U, A.y[i2][k] + Math.sin(yr) * BEH.WALL_U, ez);
+      const still = sp(i2, k) < 10;
+      res.wall[1]++; if (wall) res.wall[0]++;
+      if (still) { res.wall_still[1]++; if (wall) res.wall_still[0]++; }
+    }
+  }
+  res.flash = flashRecords(w, A, F, P, nades, cs, any);
+  res.nades = nadeRecords(w, A, F, P, nades);
+  return res;
+}
+
+function turnCause(w, A, F, P, k, t0, t1, n, cs, any, nadeAny, evs, sp) {
+  const TPS = 64, lo = Math.max(0, t0 - 2 * TPS), hi = Math.min(n - 1, t1 + 16);
+  if (any(cs.seen, k, lo, hi)) return 'enemy_seen';
+  if (any(cs.heard, k, lo, hi)) return 'enemy_heard';
+  if (any(cs.hurt, k, lo, hi)) return 'hurt';
+  if (nadeAny(k, lo, hi)) return 'grenade';
+  const x0 = A.x[t0][k], y0 = A.y[t0][k];
+  for (const [t, x, y] of evs.det) if (t >= lo && t <= hi && Math.hypot(x - x0, y - y0) < 2000) return 'grenade';
+  for (const [t, v, x, y, team] of evs.death) if (t >= t0 - 3 * TPS && t <= hi && v !== k && team === P[k].team && Math.hypot(x - x0, y - y0) < 2000) return 'teammate_death';
+  if (any(cs.fire, k, lo, hi) || any(cs.own, k, lo, hi)) return 'own_action';
+  const i = Math.max(0, t0 - 8), j = Math.min(n - 1, t1 + 8);
+  if (sp(i, k) >= 80 && sp(j, k) >= 80) {
+    const h0 = Math.atan2(A.vy[i][k], A.vx[i][k]) * 180 / Math.PI, h1 = Math.atan2(A.vy[j][k], A.vx[j][k]) * 180 / Math.PI;
+    if (Math.abs(wrapD(h1 - h0)) > 45) return 'path_corner';
+  }
+  if (t0 < 3 * TPS) return 'round_start';
+  return 'none';
+}
+
+const thetaAt = (A, k, i, px, py) => Math.abs(wrapD(A.yaw[i][k] - Math.atan2(py - A.y[i][k], px - A.x[i][k]) * 180 / Math.PI));
+
+// the turn analysis of build_behaviour.py turn_analysis: theta per tick (deg away from the pop point), the pop index
+// and the first index of the window; turned = theta at the pop minus its minimum in the window >= 60 deg; the onset
+// is found by walking back from the half-way point of the rise while theta rises by >= 6 deg per 1/16 s; turn back =
+// the first 1/16 s step of >= 6 deg back toward the pop point after the pop
+export function turnAnalysis(theta, iPop, iLo) {
+  if (iPop >= theta.length || iLo > iPop) return null;
+  let iMin = iLo; for (let i = iLo; i <= iPop; i++) if (theta[i] < theta[iMin]) iMin = i;
+  const out = { th_min: theta[iMin], th_pop: theta[iPop], turned: theta[iPop] - theta[iMin] >= BEH.BIG_TURN_DEG, onset: null, back: null };
+  if (!out.turned) return out;
+  let pk = theta[iMin]; for (let i = iMin; i <= iPop; i++) pk = Math.max(pk, theta[i]);
+  const half = theta[iMin] + 0.5 * (pk - theta[iMin]);
+  let on = iMin; while (on < iPop && theta[on] < half) on++;
+  while (on > iMin && on + 3 < theta.length && theta[on + 3] - theta[on - 1] >= 6) on--;
+  out.onset = on;
+  const hi = Math.min(theta.length - 1, iPop + 20);
+  let j = on; for (let i = on; i <= hi; i++) if (theta[i] > theta[j]) j = i;
+  out.th_peak = theta[j]; out.amount = theta[j] - theta[on];
+  const reach = theta[on] + 0.9 * (theta[j] - theta[on]);
+  let kk = on; while (kk < j && theta[kk] < reach) kk++;
+  out.dur90 = (kk - on) / 64;
+  let ps = 0; for (let i = on; i < j; i++) ps = Math.max(ps, (theta[i + 1] - theta[i]) * 64);
+  out.peak_speed = ps;
+  for (let i = iPop; i + 4 < theta.length; i++) if (theta[i] - theta[i + 4] >= 6) { out.back = i; break; }
+  return out;
+}
+
+function flashRecords(w, A, F, P, nades, cs, any) {
+  const out = [], n = A.yaw.length, TPS = 64;
+  const blinds = new Map();
+  for (const e of w.events) if (e.type === 'flash') for (const b of e.blinded || []) blinds.set(`${e.tick}:${b.pid}`, b.dur);
+  const tick0 = w.tick - (n - 1);
+  for (const g of nades) {
+    if (g.kind !== 'flash') continue;
+    const td = g.i1, tr = g.i0, det = g.det;
+    if (td >= n) continue;
+    for (let k = 0; k < P.length; k++) {
+      if (!(A.f[td][k] & F.alive)) continue;
+      const p = P[k];
+      const rel = p.pid === g.by ? 'self' : p.team === g.team ? 'team' : 'enemy';
+      const ez = A.z[td][k] + ((A.f[td][k] & F.duck) ? 46 : 64);
+      const d = Math.hypot(det[0] - A.x[td][k], det[1] - A.y[td][k], det[2] - ez);
+      if (d > BEH.FLASH_D) continue;
+      const los = g.losPop ? !!g.losPop[k] : w.ctx.los.visible(A.x[td][k], A.y[td][k], ez, det[0], det[1], det[2]);
+      const first = g.vis[k] >= 0 ? g.vis[k] : null;
+      const lo = Math.max(0, tr - 16), hi = Math.min(n - 1, td + 2 * TPS);
+      let okAlive = true; for (let i = lo; i <= td; i++) if (!(A.f[i][k] & F.alive)) { okAlive = false; break; }
+      if (!okAlive) continue;
+      const theta = [];
+      for (let i = lo; i <= hi; i++) { if (!(A.f[i][k] & F.alive)) break; theta.push(thetaAt(A, k, i, det[0], det[1])); }
+      const ta1 = turnAnalysis(theta, td - lo, Math.max(0, td - TPS - lo)), ta = turnAnalysis(theta, td - lo, 0);
+      if (!ta || !ta1) continue;
+      const tRef = first ?? tr;
+      const ezr = A.z[tRef][k] + ((A.f[tRef][k] & F.duck) ? 46 : 64);
+      const fovRef = inFrustum(A.x[tRef][k], A.y[tRef][k], ezr, A.yaw[tRef][k], A.pitch[tRef][k], det[0], det[1], det[2]);
+      const blind = blinds.get(`${td + tick0}:${p.pid}`) ?? 0;
+      let engaged = false; for (let i = Math.max(0, tr - TPS); i <= td; i++) if (A.f[i][k] & F.seen) { engaged = true; break; }
+      const rec = { rel, side: p.team, dist: Math.round(d), los, vis_s: first == null ? null : (td - first) / TPS, fov_ref: fovRef,
+        engaged, blind, turned: ta1.turned, turned_full: ta.turned, th_min: ta.th_min, th_pop: ta.th_pop, th_ref: thetaAt(A, k, tRef, det[0], det[1]) };
+      if (ta.onset != null) {
+        const on = lo + ta.onset;
+        Object.assign(rec, { onset_s: (td - on) / TPS, react_s: first == null ? null : (on - first) / TPS, amount: ta.amount, th_peak: ta.th_peak, dur90: ta.dur90, peak_speed: ta.peak_speed });
+      }
+      if (ta.back != null) rec.back_s = (lo + ta.back - td) / TPS;
+      out.push(rec);
+    }
+  }
+  return out;
+}
+
+function nadeRecords(w, A, F, P, nades) {
+  const out = [], n = A.yaw.length, TPS = 64;
+  for (const g of nades) {
+    if (g.kind !== 'he' && g.kind !== 'molotov') continue;
+    const td = g.i1, tr = g.i0, det = g.det;
+    if (td >= n) continue;
+    const reach = g.kind === 'he' ? BEH.REACH.he : BEH.REACH.molotov[g.team];
+    for (let k = 0; k < P.length; k++) {
+      if (!(A.f[tr][k] & F.alive) || !(A.f[td][k] & F.alive)) continue;
+      if (Math.abs(A.z[tr][k] - det[2]) > 150) continue;
+      const d0 = Math.hypot(A.x[tr][k] - det[0], A.y[tr][k] - det[1]);
+      if (d0 > reach) continue;
+      const p = P[k];
+      const rel = p.pid === g.by ? 'self' : p.team === g.team ? 'team' : 'enemy';
+      const first = g.vis[k] >= 0 ? g.vis[k] : null;
+      const dd = []; for (let i = tr; i <= td; i++) dd.push(Math.hypot(A.x[i][k] - det[0], A.y[i][k] - det[1]));
+      let on = null;
+      for (let i = 0; i + 9 < dd.length; i++) { let ok = true; for (let j = i; j < i + 8; j++) if ((dd[j + 1] - dd[j]) * TPS < 100) { ok = false; break; } if (ok) { on = tr + i; break; } }
+      out.push({ kind: g.kind, rel, d0: Math.round(d0), d_det: Math.round(dd[dd.length - 1]), reach, vis_s: first == null ? null : (td - first) / TPS,
+        out: dd[dd.length - 1] > reach, onset_s: on == null ? null : (td - on) / TPS, react_s: on == null || first == null ? null : (on - first) / TPS,
+        speed0: Math.round(Math.hypot(A.vx[tr][k], A.vy[tr][k])) });
+    }
+  }
+  return out;
+}
+
+// Summary over rounds in the layout of web/data/stats/behaviour.json (motion, flash, dodge)
+const VIS_BINS = [[null, null, 'never'], [0, 0.25, '0-0.25'], [0.25, 0.5, '0.25-0.5'], [0.5, 0.75, '0.5-0.75'], [0.75, 1, '0.75-1'], [1, 1.25, '1-1.25'], [1.25, 9, '1.25+']];
+function bcurve(recs, key = 'vis_s', flag = 'turned_full') {
+  return VIS_BINS.map(([lo, hi, bin]) => {
+    const s = recs.filter((r) => (lo == null ? r[key] == null : r[key] != null && r[key] >= lo && r[key] < hi));
+    return { bin, n: s.length, turned: s.length ? r4(s.filter((r) => r[flag]).length / s.length) : null };
+  });
+}
+const r4 = (v) => (v == null || !Number.isFinite(v) ? null : Math.round(v * 1e4) / 1e4);
+const pct = (arr, p) => { const s = arr.slice().sort((a, b) => a - b); const x = (s.length - 1) * p, i = Math.floor(x); return s[i] + (s[Math.min(s.length - 1, i + 1)] - s[i]) * (x - i); };
+const bq = (arr) => { const a = arr.filter((v) => v != null && Number.isFinite(v)); if (!a.length) return { n: 0 };
+  const o = {}; for (const p of [10, 25, 50, 75, 90]) o['p' + p] = Math.round(pct(a, p / 100) * 1000) / 1000; o.mean = Math.round(a.reduce((x, y) => x + y, 0) / a.length * 1000) / 1000; o.n = a.length; return o; };
+function histQuant(h) {
+  const tot = h.reduce((a, b) => a + b, 0), out = {};
+  for (const k of [50, 75, 90, 95, 99]) { let c = 0, i = 0; for (; i < h.length; i++) { c += h[i]; if (c >= tot * k / 100) break; } out['p' + k] = Math.round(YAW_BINS[Math.min(i, YAW_BINS.length - 1)] * 100) / 100; }
+  return out;
+}
+export function summarizeBehaviour(recs) {
+  recs = recs.filter(Boolean);
+  if (!recs.length) return null;
+  const sum = (k) => recs.reduce((a, r) => a + r[k], 0);
+  const alive = sum('alive_s'), calm = sum('calm_s');
+  const yh = new Array(YAW_BINS.length).fill(0); for (const r of recs) r.yaw_hist.forEach((v, i) => { yh[i] += v; });
+  const turns = Object.fromEntries(BEH.CAUSES.map((c) => [c, recs.reduce((a, r) => a + r.turns[c], 0)]));
+  const nT = Object.values(turns).reduce((a, b) => a + b, 0);
+  const ratios = recs.flatMap((r) => r.ratios);
+  const wall = [sum2(recs, 'wall', 0), sum2(recs, 'wall', 1)], wst = [sum2(recs, 'wall_still', 0), sum2(recs, 'wall_still', 1)];
+  const motion = {
+    alive_s: r4(alive), calm_s: r4(calm), still_share: r4(sum('still_s') / alive), yaw_speed_calm_dps: histQuant(yh),
+    view_still_share_calm: r4(sum('still_view') / Math.max(1, sum('calm_ticks'))), yaw_reversals_per_s_calm: r4(sum('yaw_rev') / Math.max(1e-9, calm)),
+    slow_path_over_net: { ...bq(ratios), share_over_2: r4(ratios.filter((v) => v > 2).length / Math.max(1, ratios.length)) },
+    move_reversals_per_moving_s: r4(sum('move_rev') / Math.max(1e-9, sum('move_s'))), moving_s_calm: r4(sum('move_s')),
+    engaged_s: r4(sum('eng_s')), yaw_reversals_per_s_engaged: r4(sum('eng_yaw_rev') / Math.max(1e-9, sum('eng_s'))),
+    move_reversals_per_moving_s_engaged: r4(sum('eng_move_rev') / Math.max(1e-9, sum('eng_move_s'))),
+    big_turns_per_min: r4(nT / (alive / 60)), unexplained_big_turns_per_min: r4(turns.none / (alive / 60)),
+    big_turn_causes: Object.fromEntries(Object.entries(turns).map(([k, v]) => [k, r4(v / Math.max(1, nT))])), big_turns_n: nT,
+    wall_150_share: r4(wall[0] / Math.max(1, wall[1])), wall_150_share_still: r4(wst[0] / Math.max(1, wst[1])), wall_samples: wall[1],
+  };
+  const fr = recs.flatMap((r) => r.flash).filter((r) => r.rel !== 'self');
+  const sel = fr.filter((r) => r.los), crit = sel.filter((r) => r.fov_ref);
+  const tw = crit.filter((r) => r.turned_full && r.amount != null);
+  const share = (a, f) => (a.length ? r4(a.filter(f).length / a.length) : null);
+  const flash = {
+    records: fr.length, with_los: sel.length,
+    turned_away_share: Object.fromEntries(['team', 'enemy'].map((rel) => { const s = sel.filter((r) => r.rel === rel); return [rel, { share: share(s, (r) => r.turned), n: s.length }]; })),
+    turn_curve: { team: bcurve(crit.filter((r) => r.rel === 'team')), enemy: bcurve(crit.filter((r) => r.rel === 'enemy')), all: bcurve(crit) },
+    turn_curve_not_engaged: { team: bcurve(crit.filter((r) => !r.engaged && r.rel === 'team')), enemy: bcurve(crit.filter((r) => !r.engaged && r.rel === 'enemy')) },
+    turn_amount_deg: bq(tw.map((r) => r.amount)), theta_after_turn_deg: bq(tw.map((r) => r.th_peak)),
+    turn_dur90_s: bq(tw.map((r) => r.dur90)), turn_peak_speed_dps: bq(tw.map((r) => r.peak_speed)),
+    turn_back_after_pop_s: bq(tw.filter((r) => r.back_s != null).map((r) => r.back_s)), turn_back_share_within_2s: share(tw, (r) => r.back_s != null),
+    turned_without_seeing: Object.fromEntries(['team', 'enemy'].map((rel) => { const s = crit.filter((r) => r.vis_s == null && r.rel === rel); return [rel, { share: share(s, (r) => r.turned_full), n: s.length }]; })),
+    blind_s: { turned: bq(crit.filter((r) => r.turned_full && r.blind > 0).map((r) => r.blind)), not_turned: bq(crit.filter((r) => !r.turned_full && r.blind > 0).map((r) => r.blind)) },
+    engaged_share: share(crit, (r) => r.engaged),
+  };
+  // the thrower and his own flash (LOS to the pop, not in a fight): flash.thrower of behaviour.json
+  const own = recs.flatMap((r) => r.flash).filter((r) => r.rel === 'self' && r.los && !r.engaged);
+  flash.thrower = { n: own.length, turned_share: share(own, (r) => r.turned_full),
+    blind_s: { turned: bq(own.filter((r) => r.turned_full && r.blind > 0).map((r) => r.blind)), not_turned: bq(own.filter((r) => !r.turned_full && r.blind > 0).map((r) => r.blind)) } };
+  const nr = recs.flatMap((r) => r.nades).filter((r) => r.rel !== 'self');
+  const dodge = {};
+  for (const kind of ['molotov', 'he']) {
+    const s = nr.filter((r) => r.kind === kind);
+    const mv = s.filter((r) => r.speed0 >= 100), st = s.filter((r) => r.speed0 < 100);
+    dodge[kind] = { n: s.length, out_share_by_vis: bcurve(s, 'vis_s', 'out'),
+      stepped_after_seeing_by_vis: bcurve(s.map((r) => ({ ...r, st: r.react_s != null && r.react_s >= 0 })), 'vis_s', 'st'),
+      // moving (>= 100 u/s) when the grenade left the hand, and out of reach at the landing by that
+      moving_share: share(s, (r) => r.speed0 >= 100), out_share: share(s, (r) => r.out),
+      out_share_moving: share(mv, (r) => r.out), out_share_still: share(st, (r) => r.out) };
+  }
+  return { motion, flash, dodge };
+}
+const sum2 = (recs, k, i) => recs.reduce((a, r) => a + r[k][i], 0);
