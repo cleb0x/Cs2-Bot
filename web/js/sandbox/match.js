@@ -67,7 +67,7 @@ export function createMatchPanel(ui) {
     if (!b) return '';
     const cls = rec ? rec.teams[t].cls : b.cls, clsV = rec ? rec.teams[t].cls_value : b.cls_value;
     const probs = rec ? rec.teams[t].probs : b.probs;
-    const pr = probs ? Object.entries(probs).map(([k, v]) => `${k} ${(v * 100).toFixed(0)}%`).join(' · ') : 'fixed (first round of the half)';
+    const pr = probs ? Object.entries(probs).map(([k, v]) => `${k} ${(v * 100).toFixed(0)}%`).join(' · ') : 'fixed: first round of the half';
     const drops = (rec ? rec.teams[t].drops : b.drops) || [];
     const players = rec ? rec.teams[t].players : T.pids.map((pid) => {
       const bp = b.players[pid];
@@ -75,7 +75,9 @@ export function createMatchPanel(ui) {
         received_from: bp.received_from, dropped_to: bp.dropped_to, money_freeze_end: bp.money_after, primary: bp.inv.primary };
     });
     const rows = players.map((p) => {
-      const bought = p.bought.length ? p.bought.map(wname).join(', ') : 'nothing';
+      const kept = rec ? null : b.players[p.pid].kept;
+      const keeps = kept && kept.primary && p.primary === kept.primary ? `keeps ${wname(kept.primary)}` : '';
+      const bought = p.bought.length ? (keeps ? keeps + ' · ' : '') + p.bought.map(wname).join(', ') : keeps || 'nothing';
       const extra = (p.received_from != null ? ` <span class="mm-drop">got a drop from ${esc(m.players.get(p.received_from).name)}</span>` : '') +
         (p.dropped_to != null ? ` <span class="mm-drop">dropped for ${esc(m.players.get(p.dropped_to).name)}</span>` : '');
       let tail = '';
@@ -87,7 +89,7 @@ export function createMatchPanel(ui) {
         if (r.ct_bonus) parts.push(`dead Ts ${money(r.ct_bonus)}`);
         tail = `<div class="mm-br muted">${p.alive ? 'alive, keeps his gear' : 'died'} · ${money(p.money_freeze_end)} + ${parts.join(' + ')} = <b>${money(p.money_end)}</b></div>`;
       }
-      return `<div class="mm-p"><div class="mm-l"><b class="${side}">${esc(p.name)}</b>${p.awper ? ' <small class="muted">AWPer</small>' : ''}` +
+      return `<div class="mm-p"><div class="mm-l"><span><b class="${side}">${esc(p.name)}</b>${p.awper ? ' <small class="muted">AWPer</small>' : ''}</span>` +
         `<span class="mono mm-m">${money(p.money_start)} → ${money(p.money_freeze_end)}</span></div>` +
         `<div class="mm-b">${esc(bought)}${extra}</div>${tail}</div>`;
     }).join('');

@@ -347,14 +347,14 @@ try {
     const m3 = await page.evaluate(() => ({ round: document.querySelector('#sandbox .mm-round').textContent, over: cs2Sandbox.S.over, playing: cs2Sandbox.S.playing }));
     check('match mode: "Next round automatically" goes on by itself', /Round 3/.test(m3.round) && !m3.over && m3.playing, JSON.stringify(m3));
     await page.evaluate(() => { document.querySelector('#sandbox .mm-auto').click(); cs2Sandbox.setPlaying(false); });
-    // the editor stays for single scenarios
-    await page.click('#sandbox .sb-mode [data-mode=edit]'); await waitFrames(page, 2);
-    check('match mode: the editor is not opened during a match', await page.evaluate(() => cs2Sandbox.S.mode === 'run'));
     if (shotsDir) {
       await page.evaluate(() => { cs2Sandbox.sim.step(64 * 30); cs2Sandbox.S.dirty = true; window.scrollTo(0, 0); });
       await waitFrames(page, 4); await sleep(200);
       await page.screenshot({ path: resolve(shotsDir, 'sandbox_match.png') });
     }
+    // the editor stays for single scenarios
+    await page.click('#sandbox .sb-mode [data-mode=edit]'); await waitFrames(page, 2);
+    check('match mode: the editor is not opened during a match', await page.evaluate(() => cs2Sandbox.S.mode === 'run'));
     // back to a single scenario: the match panel goes away and the round is the scenario's
     await page.selectOption('#sandbox .sb-scn', 'full_round_rifles'); await waitFrames(page, 3);
     check('leaving match mode restores the single-round Sandbox', await page.evaluate(() => !cs2Sandbox.match.active && document.querySelector('#sandbox .sb-match').hidden && cs2Sandbox.S.scnName === 'full_round_rifles' && !document.querySelector('#sandbox .bn-replay').hidden));
