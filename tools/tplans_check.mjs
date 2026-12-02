@@ -72,8 +72,10 @@ for (let i = 0; i < rounds; i++) {
   const S = new Map();               // pid -> 16 Hz samples before the plant
   const entry = { A: null, B: null };
   let plantT = null, plantSite = null, lastDeath = 0;
+  const alive = [];                  // [T alive, CT alive] at every second of round time (scoreboard numbers)
   while (!w.over && w.t < 200) {
     sim.step(1);
+    if (w.tick % 64 === 0) alive.push([w.alive('T').length, w.alive('CT').length]);
     if (w.tick % 4) continue;
     if (w.bomb.state === 'planted') { if (plantT == null) { plantT = w.bomb.planted_t ?? w.t; plantSite = w.bomb.site; } continue; }
     let teamSees = false;
@@ -117,11 +119,14 @@ for (let i = 0; i < rounds; i++) {
     nHolds.push(n);
   }
   const carrier = w.players.find((p) => p.team === 'T' && p.alive && p.has_bomb);
+  const TP = w.brainList.find((b) => b.team === 'T')?.plan;   // the rule brain's plan (tplan.js: commitAt = the commit clock)
   const endState = { T: w.players.filter((p) => p.team === 'T' && p.alive).length, CT: w.players.filter((p) => p.team === 'CT' && p.alive).length,
     bomb: w.bomb.state, carrier_place: carrier ? w.nav.areas[carrier.ai]?.place ?? '' : null,
     on_site: w.players.filter((p) => p.team === 'T' && p.alive && onSite(w, p)).length };
   res.push({ seed: seed0 + i, winner: w.winner, reason: w.reason, commit: target, first_entry: commit, censor, end: endState, plant_t: plantT != null ? plantT - w.t0 : null,
-    plant_site: plantSite, holdN, holdT, durC, durN, nHolds, plan: w.brainList.find((b) => b.team === 'T')?.plan?.name ?? null });
+    plant_site: plantSite, holdN, holdT, durC, durN, nHolds, alive: alive.map(([a, b]) => `${a}${b}`).join(''), plan: TP?.name ?? null,
+    clock: TP && TP.commitAt != null ? Math.round(TP.commitAt * 100) / 100 : null, lead: TP && TP.lead != null ? Math.round(TP.lead * 100) / 100 : null,
+    pro_commit: TP?.tc ?? null });
   if (!argv.includes('--quiet')) console.log(`round ${i + 1}/${rounds} seed ${seed0 + i}: ${w.winner} ${w.reason} commit ${target ? target.site + ' ' + target.t.toFixed(1) : '-'} plant ${plantT != null ? (plantT - w.t0).toFixed(1) : '-'}`);
 }
 
@@ -161,7 +166,7 @@ const summary = {
   holds_per_player_before_commit: { ...q(all('nHolds')), mean: Math.round(all('nHolds').reduce((a, b) => a + b, 0) / Math.max(1, all('nHolds').length) * 1000) / 1000 },
   hold_s: { contact: q(all('durC')), no_contact: q(all('durN')) },
   reasons: Object.fromEntries([...new Set(res.map((r) => r.reason))].map((k) => [k, Math.round(res.filter((r) => r.reason === k).length / res.length * 1000) / 1000])),
-  rounds_list: res.map((r) => ({ seed: r.seed, winner: r.winner, reason: r.reason, commit: r.commit, censor: r.censor, end: r.end, plant_t: r.plant_t, plant_site: r.plant_site, plan: r.plan })),
+  rounds_list: res.map((r) => ({ seed: r.seed, winner: r.winner, reason: r.reason, commit: r.commit, censor: r.censor, end: r.end, plant_t: r.plant_t, plant_site: r.plant_site, plan: r.plan, alive: r.alive, clock: r.clock, lead: r.lead, pro_commit: r.pro_commit })),
 };
 const P = pro.commit.full, D = pro.dwell;
 const f = (o) => (o ? `${o.p10} / ${o.p25} / ${o.p50} / ${o.p75} / ${o.p90}` : '-');
