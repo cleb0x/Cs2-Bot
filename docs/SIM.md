@@ -750,48 +750,47 @@ Reading it:
 
 ### Aim and ballistics pass: before / after
 
-"Before" = main `7b36549` (hit-probability table, drawn hitgroups, Fitts flick with a tracking spring); "after" = this branch (measured aim controller, traced bullets). Values are 100 rounds (seeds 1-100) · 300 rounds (seeds 1-100 and 20001-20200 pooled; the 200 extra with `--no-labels`). On 300 rounds a win rate has a standard error of about 2.9 points. Pro = full-buy rounds (outcomes) or all rounds (`combat.json`, `aim.json`).
+"Before" = main `235fd48` (the behaviour pass merged; hit-probability table, drawn hitgroups, Fitts flick with a tracking spring; main `c1c6eec` adds the Pros vs bots drivers, which do not change normal play); "after" = this branch (measured aim controller, traced bullets, with the behaviour pass). Values are 100 rounds (seeds 1-100) · 300 rounds (seeds 1-100 and 20001-20200 pooled; all with the same recorder, the before runs and the 200 extra after runs with `--no-labels`). On 300 rounds a win rate has a standard error of about 2.9 points. Pro = full-buy rounds (outcomes) or all rounds (`combat.json`, `aim.json`).
 
 | Measure | Before | After | Pro |
 |---|---|---|---|
-| T win | 54.0 · 58.0% | 50.0 · 54.7% | 50.8% |
-| Plant rate | 78.0 · 79.3% | 72.0 · 70.3% | 56.9% |
-| `ct_killed` / `t_killed` | 13 / 13 · 17.3 / 14.7% | 13 / 10 · 15.7 / 11.3% | 31.0 / 32.4% |
-| `bomb_exploded` / `bomb_defused` / `time_ran_out` | 41 / 24 / 9 · 40.7 / 21.3 / 6.0% | 37 / 24 / 16 · 39.0 / 16.3 / 17.7% | 19.8 / 11.3 / 5.5% |
-| Kills per round | 6.25 · 6.31 | 5.97 · 5.87 | 6.69 |
-| Deaths per round before the plant, T / CT | 2.38 / 2.22 · 2.29 / 2.28 | 2.32 / 2.02 · 2.24 / 2.01 | 3.02 / 2.42 |
-| Shots per kill | 15.1 · 15.0 | 32.1 · 31.5 | 16.7 (all rounds; rifles 19.5) |
-| Rifle headshot kills | 58.4 · 57.2% | 38.0 · 38.3% | 54.0% |
-| Head share of rifle bullet hurts | (drawn: 20.6%) | 12.1% (300 rounds) | 20.6% of all hurts; 12.7% of the hits the replay can see |
-| Rifle P(hit), standing, 0-500 / 500-1000 / 1000-1500 / 1500-2000 u | 29.6 / 30.2 / 23.6 / 16.4% · 31.2 / 29.1 / 22.8 / 17.5% | 30.6 / 17.4 / 12.5 / 12.0% · 29.7 / 17.1 / 13.5 / 10.8% | 28.1 / 26.1 / 21.4 / 18.8% |
-| Rifle P(hit), moving, 0-500 / 500-1000 / 1000-1500 u | 16.1 / 12.1 / 6.6% · 16.9 / 11.3 / 7.5% | 17.8 / 7.9 / 1.8% · 18.8 / 6.4 / 3.1% | 15.7 / 10.0 / 8.1% |
-| Rifle P(hit) overall (target within 10° of the crosshair) | 25.1 · 25.2% | 16.9 · 17.1% | 22.5% |
-| Reaction p10 / p25 / p50 / p75 / p90 (ms) | 125 / 203 / 313 / 484 / 719 · 135 / 208 / 318 / 495 / 757 | 125 / 219 / 344 / 531 / 875 · 130 / 214 / 344 / 547 / 881 | 141 / 234 / 297 / 406 / 641 |
-| Reaction p50 given aimed / flick (ms) | 281 / 359 · 286 / 365 | 313 / 391 · 302 / 406 | 281 / 359 |
-| Time to aim p50, not already aimed (ms) | 172 · 177 | 188 · 193 | 281 |
-| Already aimed at appearance | 51.5 · 52.1% | 51.5 · 52.8% | 65.3% |
-| Duel won by the player who stands, against a moving one | 0.686 · 0.678 | 0.794 · 0.766 | 0.734 |
-| Duel won by the player who dealt the first damage | 0.746 · 0.734 | 0.863 · 0.873 | 0.84 |
-| Kill distance p50 (u) | 643 · 663 | 606 · 622 | |
-| Rifle pulls tap / spray, shots per pull | 23.9 / 35.4%, 3.90 · 23.5 / 35.4%, 3.87 | 23.4 / 38.0%, 4.13 · 23.1 / 38.5%, 4.17 | 33.5 / 36.9%, 4.32 |
-| Counter-strafe (shots below 34% of max speed) | 88.3 · 88.4% | 89.7 · 89.6% | 81.3% |
-| Rule-brain cost (runner, incl. recorder) | 0.206 · 0.204 ms/tick | 0.159 · 0.156 ms/tick | target < 0.5 |
+| T win | 47.0 · 50.7% | 48.0 · 50.0% | 50.8% |
+| Plant rate | 77.0 · 75.0% | 72.0 · 67.0% | 56.9% |
+| `ct_killed` / `t_killed` | 14 / 16 · 13.3 / 16.7% | 12 / 13 · 11.7 / 15.0% | 31.0 / 32.4% |
+| `bomb_exploded` / `bomb_defused` / `time_ran_out` | 33 / 32 / 5 · 37.3 / 25.3 / 7.3% | 36 / 24 / 15 · 38.3 / 17.0 / 18.0% | 19.8 / 11.3 / 5.5% |
+| Kills per round | 6.56 · 6.32 | 5.98 · 5.91 | 6.69 |
+| Deaths per round before the plant, T / CT | 2.33 / 2.26 · 2.39 / 2.25 | 2.38 / 1.86 · 2.47 / 1.93 | 3.02 / 2.42 |
+| Shots per kill | 14.9 · 14.6 | 27.2 · 27.9 | 16.7 (all rounds; rifles 19.5) |
+| Rifle headshot kills | 57.1 · 57.5% | 38.8 · 40.1% | 54.0% |
+| Head share of rifle bullet hurts | (drawn: 20.6%) | 13.0% (300 rounds) | 20.6% of all hurts; 12.7% of the hits the replay can see |
+| Rifle P(hit), standing, 0-500 / 500-1000 / 1000-1500 / 1500-2000 u | 30.6 / 27.7 / 23.4 / 17.8% · 30.7 / 29.5 / 22.9 / 16.7% | 31.0 / 17.8 / 13.0 / 12.3% · 29.1 / 18.4 / 13.6 / 13.5% | 28.1 / 26.1 / 21.4 / 18.8% |
+| Rifle P(hit), moving, 0-500 / 500-1000 / 1000-1500 u | 20.2 / 11.0 / 7.3% · 17.5 / 11.0 / 8.4% | 19.7 / 9.0 / 0.7% · 21.9 / 7.3 / 2.8% | 15.7 / 10.0 / 8.1% |
+| Rifle P(hit) overall (target within 10° of the crosshair) | 24.9 · 25.3% | 18.7 · 18.3% | 22.5% |
+| Reaction p10 / p25 / p50 / p75 / p90 (ms) | 141 / 203 / 297 / 484 / 750 · 135 / 208 / 302 / 479 / 755 | 141 / 219 / 328 / 500 / 859 · 130 / 214 / 333 / 522 / 854 | 141 / 234 / 297 / 406 / 641 |
+| Reaction p50 given aimed / flick (ms) | 266 / 344 · 276 / 344 | 297 / 391 · 292 / 391 | 281 / 359 |
+| Time to aim p50, not already aimed (ms) | 156 · 156 | 188 · 188 | 281 |
+| Already aimed at appearance | 53.1 · 54.1% | 54.7 · 55.7% | 65.3% |
+| Duel won by the player who stands, against a moving one | 0.683 · 0.687 | 0.726 · 0.757 | 0.734 |
+| Duel won by the player who dealt the first damage | 0.778 · 0.749 | 0.876 · 0.867 | 0.84 |
+| Kill distance p50 (u) | 648 · 636 | 563 · 597 | |
+| Rifle pulls tap / spray, shots per pull | 23.0 / 35.6%, 3.99 · 23.4 / 34.4%, 3.88 | 21.4 / 38.9%, 4.21 · 21.7 / 38.6%, 4.19 | 33.5 / 36.9%, 4.32 |
+| Counter-strafe (shots below 34% of max speed) | 88.1 · 88.2% | 89.2 · 89.4% | 81.3% |
 
 The simulated aim against the pros (after, 100 rounds of `sim_rules.json`; the first two rows pool 300 rounds; pro = `aim.json`):
 
 | Measure | Bot | Pro |
 |---|---|---|
-| Rifle hit rate by bullet of the pull, 1 / 2 / 3-4 / 5-7 / 8-12 / 13+ | 19.4 / 19.1 / 17.1 / 14.5 / 12.4 / 9.3% (target within 10° of the crosshair) | 12.5 / 16.7 / 16.8 / 13.0 / 8.9 / 7.7% (an enemy within 10° of the recorded view) |
-| Hitgroups of rifle bullet hurts: head / chest / stomach / arm / leg | 12.1 / 50.4 / 6.7 / 24.6 / 6.2% | 12.7 / 54.5 / 14.2 / 12.9 / 5.0% (hits of the replay population); 20.6% head over all rifle hurts |
-| Crosshair error to the head at the first shot, p10 / p25 / p50 / p75 / p90 (°) | 0.65 / 1.23 / 2.65 / 7.17 / 17.96 | 0.46 / 0.84 / 1.73 / 4.19 / 11.51 |
-| ... already aimed | 0.52 / 0.90 / 1.77 / 3.56 / 9.74 | 0.38 / 0.70 / 1.29 / 2.49 / 4.83 |
-| ... after a flick | 0.96 / 1.97 / 4.61 / 11.69 / 24.52 | 0.76 / 1.54 / 3.96 / 11.86 / 25.26 |
-| ... later shots (includes the pull-down against the recoil) | 1.23 / 2.50 / 4.86 / 8.62 / 16.80 | 0.85 / 1.61 / 3.42 / 7.49 / 13.25 |
-| ... first shots that hit | 0.42 / 0.71 / 1.35 / 2.52 / 4.64 | 0.35 / 0.61 / 1.04 / 1.82 / 3.33 |
-| First-shot error p50 at 0-500 / 500-1000 / 1000-1500 / 1500-2000 / 2000-3000 u (°) | 4.18 / 2.45 / 1.94 / 1.26 / 0.87 | 3.89 / 1.71 / 1.08 / 0.75 / 0.59 |
-| First-shot hit rate by the same distances | 28.2 / 16.5 / 15.5 / 11.5 / 3.9% | 15.3 / 14.1 / 13.4 / 16.4 / 19.3% |
-| Aim height at the first shot on a standing target, p10 / p25 / p50 / p75 / p90 (u above the feet) | 40.4 / 49.3 / 57.8 / 65.5 / 74.9 | 42.4 / 52.0 / 58.7 / 63.6 / 68.1 |
-| Time to kill, p10 / p25 / p50 / p75 / p90 (s) | 0.11 / 0.22 / 0.44 / 0.77 / 0.98 | 0.09 / 0.19 / 0.30 / 0.55 / 0.81 |
+| Rifle hit rate by bullet of the pull, 1 / 2 / 3-4 / 5-7 / 8-12 / 13+ | 21.3 / 20.1 / 18.5 / 15.9 / 10.6 / 6.9% (target within 10° of the crosshair) | 12.5 / 16.7 / 16.8 / 13.0 / 8.9 / 7.7% (an enemy within 10° of the recorded view) |
+| Hitgroups of rifle bullet hurts: head / chest / stomach / arm / leg | 13.0 / 51.1 / 6.0 / 24.0 / 5.9% | 12.7 / 54.5 / 14.2 / 12.9 / 5.0% (hits of the replay population); 20.6% head over all rifle hurts |
+| Crosshair error to the head at the first shot, p10 / p25 / p50 / p75 / p90 (°) | 0.58 / 1.11 / 2.50 / 6.15 / 16.69 | 0.46 / 0.84 / 1.73 / 4.19 / 11.51 |
+| ... already aimed | 0.48 / 0.87 / 1.63 / 3.63 / 8.48 | 0.38 / 0.70 / 1.29 / 2.49 / 4.83 |
+| ... after a flick | 0.92 / 1.92 / 4.51 / 10.59 / 23.24 | 0.76 / 1.54 / 3.96 / 11.86 / 25.26 |
+| ... later shots (includes the pull-down against the recoil) | 1.26 / 2.48 / 4.95 / 8.78 / 16.79 | 0.85 / 1.61 / 3.42 / 7.49 / 13.25 |
+| ... first shots that hit | 0.37 / 0.68 / 1.34 / 2.76 / 4.80 | 0.35 / 0.61 / 1.04 / 1.82 / 3.33 |
+| First-shot error p50 at 0-500 / 500-1000 / 1000-1500 / 1500-2000 / 2000-3000 u (°) | 4.27 / 2.10 / 1.63 / 0.92 / 0.96 | 3.89 / 1.71 / 1.08 / 0.75 / 0.59 |
+| First-shot hit rate by the same distances | 30.8 / 20.4 / 14.3 / 10.8 / 8.2% | 15.3 / 14.1 / 13.4 / 16.4 / 19.3% |
+| Aim height at the first shot on a standing target, p10 / p25 / p50 / p75 / p90 (u above the feet) | 40.4 / 50.2 / 58.0 / 66.1 / 76.1 | 42.4 / 52.0 / 58.7 / 63.6 / 68.1 |
+| Time to kill, p10 / p25 / p50 / p75 / p90 (s) | 0.11 / 0.28 / 0.44 / 0.66 / 0.95 | 0.09 / 0.19 / 0.30 / 0.55 / 0.81 |
 
 ![Ballistic calibration and simulated aim](img/sim_aim_calibration.png)
 
@@ -799,9 +798,9 @@ Left: every recorded pro shot with an enemy within 10° replayed through `ballis
 
 Reading the tables:
 
-- **What the mechanism gets right.** The aim height (median 57.8 against 58.7 u), the error after a flick (4.6° against 4.0° median, the same tails), the hitgroup head share of the hits the replay can see (12.1 against 12.7%), the shape of the hit rate over a spray, the rifle hit rate at 0-500 u (30 against 28%), and two duel statistics that the hit table did not get: the player who deals the first damage now wins 86-87% (pro 84%; before 73-75%) and a standing player beats a moving one 77-79% (pro 73%; before 68%). The T win rate is 50% on the committed seeds and 54.7 ± 2.9% on 300 rounds (before 54 / 58.0 ± 2.8%); the difference is within noise.
-- **Where it is off.** The crosshair is about 1.4× farther from the head at the first shot than a pro's at every distance (median 2.65° against 1.73°, already aimed 1.77° against 1.29°), most at long range, so at 500-2,000 u rifle hits fall from the table's 16-30% to 11-17% per shot (pro 19-26%), and the first damage happens closer (589 against 660 u). Pros' first-shot error is smaller than their own tracking noise would give: they pull the trigger when the crosshair is on the target (see Known gaps). Fewer heads: 38% of rifle kills are headshots against 54%; the head share of hurts matches the pro hits that the replay can explain (12%), but 20% of the pros' gun hurts come from shots with no enemy within 10° of the recorded view (39% heads), which no model on the 64 Hz record reproduces. Together: 32 shots per kill against 17 (rifles 19.5), slower kills (TTK p50 0.44 against 0.30 s), fewer kills per round (5.9-6.0 against 6.3 before, 6.7 pro), more rounds that run out of time (16-18% against 6-9% before, 5.5% pro), and the reaction p50 rises from 313-318 to 344 ms (pro 297; flick 391-406 against 359).
-- **Scorecard:** on the 70 rows that existed before, 18 close / 28 off / 24 far against 28 / 18 / 24 before; the 11 new Aim rows are 2 close / 4 off / 5 far, and the pistol headshot rate (now with enough pistol kills to be shown) is far. The rows that moved from close to off are the hit table, the headshot rate, the reaction, the round duration and the time-outs, all downstream of the larger first-shot error and the missing headshots.
+- **What the mechanism gets right.** The aim height (median 58.0 against 58.7 u), the error after a flick (4.5° against 4.0° median, the same tails), the head share of the hits the replay can see (13.0 against 12.7%), the shape of the hit rate over a spray, the rifle hit rate at 0-500 u (29-31 against 28%), and two duel statistics that the hit table did not get: the player who deals the first damage now wins 87-88% (pro 84%; before 75-78%) and a standing player beats a moving one 73-76% (pro 73%; before 68-69%). The T win rate is 48 / 50.0 ± 2.9% (before 47 / 50.7 ± 2.9%; pro 50.8%): no change beyond noise.
+- **Where it is off.** The crosshair is about 1.3-1.6× farther from the head at the first shot than a pro's beyond 500 u (median 2.50° against 1.73° overall; already aimed 1.63° against 1.29°), so at 500-2,000 u rifle hits fall from the table's 17-30% to 12-18% per shot (pro 19-26%), and fights happen closer (first damage p50 556-616 against 668-684 u before). Pros' first-shot error is smaller than their own tracking noise would give: they pull the trigger when the crosshair is on the target (see Known gaps). Fewer heads: 39-40% of rifle kills are headshots against 54%; the head share of hurts matches the pro hits that the replay can explain (13%), but 20% of the pros' gun hurts come from shots with no enemy within 10° of the recorded view (39% heads), which no model on the 64 Hz record reproduces. Together: 27-28 shots per kill against 17 (rifles 19.5), slower kills (TTK p50 0.44 against 0.30 s), fewer kills per round (5.9-6.0 against 6.3-6.6 before, 6.7 pro), CTs die less before the plant (1.9 against 2.3 before, 2.4 pro), more rounds run out of time (15-18% against 5-7% before, 5.5% pro), and the reaction p50 rises from 297-302 to 328-333 ms (pro 297; flick 391 against 344 before, 359 pro).
+- **Scorecard** (rules run): 30 close / 39 off / 39 far of 108 metrics (main: 31 / 25 / 41 of 97). On the rows main has, 27 close / 34 off / 36 far; the 11 new Aim rows are 3 close / 5 off / 3 far. Rows that moved to worse: time-outs, round duration, CT deaths before the plant, the hit table by distance, the rifle headshot rate, CT kills heatmap; to better: already aimed, time to aim, the standing-vs-moving duel, CT reach and arrival times, CT deaths after the plant.
 
 ### Before / after: behaviour pass (grenade reactions, crosshair placement)
 
@@ -1004,13 +1003,13 @@ There are 21 tests, all passing:
   - Proxies without a file or data source: the 0.5 s throw preparation, the direct-throw scatter, the fire spread speed, the linear flash fade with the 0.7 blind threshold and the 1.2 s minimum, the chest-only × 0.15 partial flash, the throw sound radius (1100 u), the 125 u extinguish radius taken from the measured 50% point.
   - Flashes reach about half as many enemies as pro flashes (0.35-0.42 against 0.74-0.87 per flash, see Results); their blind durations now match. Smokes and flashes are thrown less than by pros (no flash-peeks, few mid-round smokes). Decoys are not simulated. Fire does not block vision.
   - Grenades in flight are in `w.nades.renderState().projectiles`, but `sim.state()` (`index.js`, being changed in parallel) does not pass them on yet, so the Sandbox does not draw them; the stills do.
+  - The learned brain throws no grenades.
 - **Grenade reactions:**
   - Pro enemies who never had the reconstructed projectile in view still turned away 76% of the time (n 267, placebo 7%). This holds at every distance from the thrower (71-89% between 0 and 2,500 u), so the throw sound alone does not explain it. The likely cause is that real flashes bounce off walls into view where the no-bounce arc stays hidden. The bots have no such channel, so enemies turn only when they see the arc. The "never" bin of the curve is not like for like either: a player who turns away before the projectile comes into view never sees it.
   - The call channel pools all teammates. Pro teammates who watched the throw turn away 39% of the time and those who did not see it 85%; the bots turn 66% and 82%.
   - The reaction-delay distribution is wide (σ 1.49). The fit is too flat for flashes seen 1.25 s or more (0.47 fitted against 0.59 observed, n 59). The thrower fit predicts 73.5%, the bots turn 83% (n 396): the bots' view after the throw differs from the pros' view at the release, where the pro predicted blind was measured.
   - The molotov / HE step is a straight line away from the landing point, without a path search, and there is no crouch or jump.
 - **Movement and view:** the bots are calmer than pros, not wigglier. They stand still 65% of the time against 20%, reverse their view 0.09 against 0.25 times per calm second, reverse their steps 0.035 against 0.29 times per moving second, and make 6.6 against 10.9 big turns per minute. The biggest missing cause is turns to heard enemies (about 1.9 against 4.7 per minute). As a result, bots in reach of an HE are moving 25-31% of the time against 56%, and CT HE damage is 39 against 22 per round.
-  - The learned brain throws no grenades.
 - **No wallbangs:** penetration is out of scope: a wall or box stops every bullet. HE needs LOS from the explosion to the body centre.
 - **Aim and ballistics** (measured mechanism; validation in Results and "Ballistics validation"):
   - **Trigger on target.** The first-shot crosshair error is about 1.4× the pros' at every distance (median 2.65° against 1.73°; already aimed 1.77° against 1.29°). Pros fire their first shot closer to the head than their own tracking noise and pre-aimed scatter would put it: the trigger is pulled when the crosshair is on the target, while the bot fires at the measured time wherever the crosshair is. Mechanism to add: measure in `aim.json` the trigger hazard as a function of the crosshair error in units at the target (first shots per tick at error e over the ticks spent at e during the ready window, already-aimed and post-flick appearances), and let the body pull the trigger on each tick with that relative rate once the measured decision time has come; refit the decision-time distribution so that the realized reaction keeps matching.
