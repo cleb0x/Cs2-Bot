@@ -197,7 +197,7 @@ function analyseLives(lives, kills, firstContact, M) {
   const rec = { modes: { T: [0, 0, 0, 0], CT: [0, 0, 0, 0] }, n: { T: 0, CT: 0 }, speed: new Array(SPEED_BINS.length - 1).fill(0),
     walkDe: DE_BINS.slice(0, -1).map(() => [0, 0]), walkEp: [], runEp: [], holdEp: [], calm: [0, 0], onset: [], exposures: [],
     windows: [], postKill: kills.filter((k) => k.disp != null).map((k) => k.disp), firstContact,
-    hold: { n: 0, modes: [0, 0, 0, 0], still: [], alive: 0 }, stops: [] };
+    hold: { n: 0, modes: [0, 0, 0, 0], duck: 0, still: [], alive: 0 }, stops: [] };
   for (const L of lives) {
     const S = L.S;
     for (const s of S) {
@@ -216,7 +216,7 @@ function analyseLives(lives, kills, firstContact, M) {
     let sn = 0;
     for (let i = 0; i <= S.length; i++) {
       const h = i < S.length && loc[i] && !S[i].sees && !S[i].hurt && !S[i].fire;
-      if (h) { rec.hold.n++; const m = modeOf(S[i]); if (m >= 0) rec.hold.modes[m]++; }
+      if (h) { rec.hold.n++; if (S[i].duck) rec.hold.duck++; const m = modeOf(S[i]); if (m >= 0) rec.hold.modes[m]++; }
       if (h && S[i].s < STILL) sn++;
       else { if (sn >= 1) rec.hold.still.push(sn / HZ); sn = 0; }
     }
@@ -309,9 +309,9 @@ export function movementSummary(recs, nav) {
   };
   // holding an area (calm): mode shares, still stretches, share of alive time
   {
-    const c = [0, 0, 0, 0]; let n = 0, alive = 0;
-    for (const r of recs) { if (!r.hold) continue; for (let i = 0; i < 4; i++) c[i] += r.hold.modes[i]; n += r.hold.n; alive += r.hold.alive; }
-    out.hold = { share_of_alive_time: r3(n / Math.max(1, alive)), modes: { still: r3(c[0] / Math.max(1, n)), walk: r3(c[1] / Math.max(1, n)), run: r3(c[2] / Math.max(1, n)), crouch: r3(c[3] / Math.max(1, n)), n },
+    const c = [0, 0, 0, 0]; let n = 0, alive = 0, duck = 0;
+    for (const r of recs) { if (!r.hold) continue; for (let i = 0; i < 4; i++) c[i] += r.hold.modes[i]; n += r.hold.n; alive += r.hold.alive; duck += r.hold.duck || 0; }
+    out.hold = { share_of_alive_time: r3(n / Math.max(1, alive)), duck_share: r3(duck / Math.max(1, n)), modes: { still: r3(c[0] / Math.max(1, n)), walk: r3(c[1] / Math.max(1, n)), run: r3(c[2] / Math.max(1, n)), crouch: r3(c[3] / Math.max(1, n)), n },
       still_s: quant(recs.flatMap((r) => (r.hold ? r.hold.still : []))) };
   }
   // stops out of a fight
@@ -365,6 +365,6 @@ export function movementReference(M) {
     stops: M.stops && { n: M.stops.n, counter_strafe_share: M.stops.counter_strafe_share, counter_strafe_share_near: M.stops.counter_strafe_share_near,
       counter_strafe_share_far: M.stops.counter_strafe_share_far, duration_s: M.stops.duration_s },
     hold: M.hold && M.hold.all && { share_of_alive_time: M.hold.share_of_alive_time, modes: M.hold.all.modes, still_s: M.hold.all.still_s,
-      press_share: M.hold.all.press_share, radius_u: M.hold.radius_u },
+      press_share: M.hold.all.press_share, radius_u: M.hold.radius_u, duck_share: M.hold.duck && M.hold.duck.share },
   };
 }

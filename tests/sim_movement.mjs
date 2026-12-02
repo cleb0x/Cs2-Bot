@@ -180,37 +180,54 @@ await test('rounds run with the gait: deterministic, nobody stuck, walk and crou
   console.log(`     60 s: ${JSON.stringify(S.modes.all)}; path ratio p50 ${S.path.ratio.p50}; corner clearance p50 ${S.path.corners.all ? S.path.corners.all.p50 : '-'} u`);
 });
 
-await test('hold shuffle: a calm holder taps his keys as pros do, stays in the held area, ducks at the measured rate', async () => {
-  // all CTs hold their setup spots for the first 25 s of a round; tally the holders' key taps and stance per tick
-  const sim = await createSim({ ctx });
-  sim.loadScenario(await scenario('full_round_rifles'), { seed: 7 });
-  const w = sim.world;
-  let hold = 0, press = 0, duck = 0, far = 0, presses = 0;
-  const prev = new Map();
-  while (w.t < 25 && sim.step(1)) {
-    for (const p of w.players) {
-      const b = w.bodies.get(p.pid);
-      const sh = b.gait && b.gait.sh;
-      if (!p.alive || !sh || p.team !== 'CT') { prev.delete(p.pid); continue; }
-      hold++;
-      if (sh.phase === 'press') press++;
-      if (sh.phase === 'press' && prev.get(p.pid) !== 'press') presses++;
-      prev.set(p.pid, sh.phase);
-      if (p.ducking) duck++;
-      const g = ctx.gait.goalFor(b);
-      if (Math.hypot(p.x - g.x, p.y - g.y) > 2 * M.hold.radius_u.p90 + 30) far++;
+await test('hold shuffle: a calm holder taps his keys as pros do and stays in the held area; duck attempts at the measured rate', async () => {
+  // all CTs hold their setup spots early in a round; seeds 1-10, first 25 s: tally the holders' key taps and stance
+  // per tick, and the duck attempts of the gait (an attempt = the exponential wait ran out: a duck, or a veto where the
+  // crouched eye would lose the watched point)
+  const Hf = M.hold.fit, H = M.hold;
+  let hold = 0, press = 0, duck = 0, far = 0, presses = 0, standing = 0, starts = 0, vetos = 0;
+  for (let seed = 1; seed <= 10; seed++) {
+    const sim = await createSim({ ctx });
+    sim.loadScenario(await scenario('full_round_rifles'), { seed });
+    const w = sim.world;
+    const prev = new Map(), pst = new Map();
+    while (w.t < 25 && sim.step(1)) {
+      for (const p of w.players) {
+        const b = w.bodies.get(p.pid), st = b.gait;
+        if (st && p.team === 'CT' && p.alive) {
+          const q = pst.get(p.pid);
+          if (q && !q.ducked && st.ducked) starts++;
+          if (q && !q.ducked && !st.ducked && q.holdT != null && st.holdT === q.holdT && st.duckAt !== q.duckAt && w.t >= q.duckAt) vetos++;
+          if (st.holdT != null && !st.ducked) standing++;
+          pst.set(p.pid, { ducked: st.ducked, holdT: st.holdT, duckAt: st.duckAt });
+        }
+        const sh = st && st.sh;
+        if (!p.alive || !sh || p.team !== 'CT') { prev.delete(p.pid); continue; }
+        hold++;
+        if (sh.phase === 'press') press++;
+        if (sh.phase === 'press' && prev.get(p.pid) !== 'press') presses++;
+        prev.set(p.pid, sh.phase);
+        if (p.ducking) duck++;
+        const g = ctx.gait.goalFor(b);
+        if (Math.hypot(p.x - g.x, p.y - g.y) > 2 * Hf.radius_u.p90 + 30) far++;
+      }
     }
   }
-  const H = M.hold.other;
   const ps = press / hold, rate = presses / (hold / 64), ds = duck / hold;
-  // pros: press share 0.58-0.60, ~1.45 presses per second of holding, duck share 0.20 (sampling noise of one round)
-  assert.ok(hold > 64 * 20, `held ${hold} ticks`);
-  // presses end early at walls and at the edge of the held area, so the bots press somewhat less than pros
-  assert.ok(ps > 0.25 && ps < 0.75, `press share ${ps.toFixed(2)} vs pro ${H.press_share}`);
+  const att = (starts + vetos) / (standing / 64), veto = vetos / Math.max(1, starts + vetos);
+  assert.ok(hold > 64 * 200, `held ${hold} ticks`);
+  // pros: a key pressed 58-60% of the holding time, ~1.45 presses per second; presses end early at walls and at the
+  // edge of the held area, so the bots press somewhat less
+  assert.ok(Math.abs(ps - H.all.press_share) < 0.2, `press share ${ps.toFixed(2)} vs pro ${H.all.press_share}`);
   assert.ok(rate > 0.8 && rate < 2.5, `presses per s ${rate.toFixed(2)}`);
-  assert.ok(ds < 0.45, `duck share ${ds.toFixed(2)} vs pro ${M.hold.duck.share}`);
   assert.ok(far === 0, `${far} ticks outside the held area`);
-  console.log(`     CT holders ${(hold / 64).toFixed(0)} s: press share ${ps.toFixed(2)} (pro ${H.press_share}), ${rate.toFixed(2)} presses/s, ducked ${ds.toFixed(2)} (pro ${M.hold.duck.share})`);
+  // the duck mechanism: attempts at the measured rate (train fit) per standing second of hold
+  assert.ok(att > 0.7 * Hf.duck.rate_per_s && att < 1.3 * Hf.duck.rate_per_s, `duck attempts ${att.toFixed(3)}/s vs pro ${Hf.duck.rate_per_s}/s`);
+  // the realized duck share is about half the pros' (docs/SIM.md "Known gaps": about 30% of the attempts are vetoed
+  // because the crouched eye would lose the watched point, and the drawn durations, already cut by the end of the pro
+  // holds, are cut again by the end of the bot's): a two-sided band around that documented level
+  assert.ok(ds > 0.25 * H.duck.share && ds < 1.5 * H.duck.share, `duck share ${ds.toFixed(3)} vs pro ${H.duck.share}`);
+  console.log(`     CT holders ${(hold / 64).toFixed(0)} s (10 rounds): press share ${ps.toFixed(2)} (pro ${H.all.press_share}), ${rate.toFixed(2)} presses/s; duck attempts ${att.toFixed(3)}/s (pro ${Hf.duck.rate_per_s}), ${(100 * veto).toFixed(0)}% vetoed; ducked ${ds.toFixed(3)} of the time (pro ${H.duck.share})`);
 });
 
 await test('after a kill: re-position at the measured distance, mostly toward the victim side (the view at the kill)', async () => {
@@ -231,9 +248,9 @@ await test('after a kill: re-position at the measured distance, mostly toward th
   const toward = ang.filter((a) => a < 60).length / ang.length;
   assert.ok(ang.length > 200, `${ang.length} spots`);
   // the pro shares: 49% within 60 deg of the view at the kill; walls bend some draws, so a loose band
-  assert.ok(toward > 0.25 && toward < 0.75, `toward share ${toward.toFixed(2)} vs pro ${M.post_kill['3s'].dir_shares.toward_lt60}`);
+  assert.ok(toward > 0.25 && toward < 0.75, `toward share ${toward.toFixed(2)} vs pro ${M.post_kill['3s'].by_group.CT_pre.dir_shares.toward_lt60}`);
   dist.sort((a, b) => a - b);
-  console.log(`     ${ang.length}/400 re-positions, toward the victim ${toward.toFixed(2)} (pro ${M.post_kill['3s'].dir_shares.toward_lt60}), distance p50 ${dist[dist.length >> 1].toFixed(0)} u`);
+  console.log(`     ${ang.length}/400 re-positions, toward the victim ${toward.toFixed(2)} (pro CT before the plant ${M.post_kill['3s'].by_group.CT_pre.dir_shares.toward_lt60}), distance p50 ${dist[dist.length >> 1].toFixed(0)} u`);
 });
 
 await test('physics: starts from standstill follow the measured pro acceleration (walk, crouch, run)', () => {

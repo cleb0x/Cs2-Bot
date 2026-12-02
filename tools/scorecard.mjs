@@ -299,6 +299,7 @@ function buildRun(file, S, proHeat, combat) {
     rows.share(G, 'Crouched share of calm still time', get(MO, 'crouch_hold.share_calm_still'), get(RM, 'crouch_hold.share_calm_still'), 'still, no enemy seen, not hurt in 3 s, not firing');
     rows.share(G, 'Holding an area: share of alive time', get(MO, 'hold.share_of_alive_time'), get(RM, 'hold.share_of_alive_time'), 'positions within 150 u over +-2 s, calm (the time composition comes from the brain)');
     if (get(MO, 'hold.modes') && get(RM, 'hold.modes')) rows.vector(G, 'Holding an area: still / walk / run / crouch', mk, mk.map((k) => MO.hold.modes[k]), mk.map((k) => RM.hold.modes[k]), 'pts', 'key taps while holding (gait.js shuffle)', null);
+    rows.share(G, 'Holding an area: ducked share', get(MO, 'hold.duck_share'), get(RM, 'hold.duck_share'), 'ducking while holding an area (gait.js duck at a hold; Known gaps: about half the pros\' share)');
     rows.quantiles(G, 'Holding an area: still stretch (s)', get(MO, 'hold.still_s'), get(RM, 'hold.still_s'), 'speed < 10 u/s while holding', 's');
     rows.share(G, 'Stops out of a fight with a counter-strafe', get(MO, 'stops.counter_strafe_share'), get(RM, 'stops.counter_strafe_share'),
       `from >= 0.6 x max speed to still, no shot within 0.5 s; enemy could be near / not: bot ${get(MO, 'stops.counter_strafe_share_near') ?? '-'} / ${get(MO, 'stops.counter_strafe_share_far') ?? '-'}, pro ${get(RM, 'stops.counter_strafe_share_near') ?? '-'} / ${get(RM, 'stops.counter_strafe_share_far') ?? '-'} (bot n ${get(MO, 'stops.n') ?? '-'})`);
