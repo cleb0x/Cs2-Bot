@@ -10,6 +10,19 @@ The Sandbox tab (`web/js/sandbox.js`, `web/js/sandbox/`) runs the simulator of `
 - The HUD shows the alive counts, the round clock and the C4 timer / plant / defuse progress. At the end a banner shows winner and reason with **Replay round** (same seed) and **Next round (new seed)**.
 - **Brains** per team: *Pro-stats rules* (default) or *Learned model (smoke test)*. The smoke model is untrained: its bots walk real corridors but rarely execute, and the real model will be dropped in (`web/data/brain/model.json`) after training. Switching mid-round swaps that team's brain live. The warning badge shows next to the selector and in the thoughts panel.
 
+## Full match (economy)
+Pick **Full match (economy)** at the end of the scenario list. The Sandbox then plays a whole MR12 match between rule brains with the CS2 economy of `docs/SIM.md` "Economy" (`web/js/sim/match.js`): first to 13, sides swap after 12 rounds, MR3 overtimes at 12-12 with $12,500. The **Seed** picks the match (each round has its own seed inside it), so the same seed replays the same match.
+
+![Full match: buy phase](img/sandbox_match.png)
+
+- **Scoreboard**: team names with their current side, the score, the round and the half ("Round 14 · Second half", "Overtime 1, first half").
+- **Buy phase** (before and during the round): each team's class (pistol round, eco, force / half buy, full buy, from the equipment value at freeze end against the pro borders), its equipment value, the buy decision with the measured model's probabilities ("eco 4% · force 9% · full 87%"), the drops, and what the loss bonus would pay. Per player: money at the start of the buy and at freeze end, what he bought, and drops given or received; the AWPer is marked.
+- **Round money** (after the round): the winner and reason in the banner with the new score, and each player's breakdown: money at freeze end + team award (win reward by reason or loss bonus) + kill awards + bomb plant / defuse + the CT bonus per dead T = money for the next round, and whether he survived and keeps his gear. The two buttons switch between the buy phase and the round money.
+- Run / pause / speed / step work as for a scenario. **Next round** (the banner button) plays the next round; **Next round automatically** goes on by itself 2.5 s after each round end. At the end of the match the button starts the next seed's match. **Reset** restarts the match.
+- Clicking a bot shows his thoughts as usual; *Ask the bot* and the editor work on single scenarios only (pick a scenario to edit it).
+
+![Full match on a phone](img/sandbox_match_mobile.png)
+
 ## Thoughts (click a bot)
 ![The 10 HP question](img/sandbox_ten_hp.png)
 
@@ -42,6 +55,6 @@ Paused; every change restarts the round from this setup and the thoughts refresh
 **Export JSON** downloads `cs2bot_scenario_<name>.json` (schema in `docs/SIM.md`, brains included). **Import JSON** loads such a file (errors are shown, nothing breaks). To ship one with the site, drop the file in `web/data/scenarios/` and add it to `index.json`. The current custom scenario is autosaved in `localStorage` (key `cs2bot.sandbox.custom.v1`) and offered as "Custom scenario (autosaved)"; without storage everything still works and the UI says "not saved".
 
 ## Tests
-`NODE_PATH=/opt/node22/lib/node_modules node tests/sandbox_smoke.mjs [--shots docs/img]` (about 40 s; it prints the number of checks it ran): full round at 8x, ten_hp sliders with both brains, editor drag/add/remove/bomb/export/import, learned brain, phone overflow, no storage. `--shots` writes the three images (deviceScaleFactor 2).
+`NODE_PATH=/opt/node22/lib/node_modules node tests/sandbox_smoke.mjs [--shots docs/img]` (about a minute; it prints the number of checks it ran): full round at 8x, ten_hp sliders with both brains, editor drag/add/remove/bomb/export/import, learned brain, phone overflow, no storage, and the Full match mode (scoreboard, pistol round buys, the money breakdown after a round, Next round by click and automatically, no editor during a match, back to a scenario, 390 px without horizontal overflow). `--shots` writes the five images (deviceScaleFactor 2).
 
 ![Phone width](img/sandbox_mobile.png)

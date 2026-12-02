@@ -1,5 +1,10 @@
 // Export simulated rounds in REPLAY FORMAT v1 (docs/CONTRACTS.md) for the "Pro or bot?" blind test.
-//   node tools/export_sim_replays.mjs [--n 24] [--seed 1001] [--scenario full_round_rifles] [--max-mb 7.8] [--out web/data/sim_replays]
+//   node tools/export_sim_replays.mjs [--n 24] [--seed 1001] [--max-mb 7.8] [--out web/data/sim_replays]
+//   node tools/export_sim_replays.mjs --scenario full_round_rifles ...     (old mode: rounds of one scenario)
+// Default: rounds sampled from simulated full matches with the economy (js/sim/match.js), so the bot clips have the pistol,
+// eco, force and full-buy rounds of a real match. Clip i plays match seed + i up to round n_i and records that round; the
+// round numbers n_i are the pro clips' round numbers (web/data/replays/index.json round_idx) in a seeded order, so both
+// sources have the same mix of round numbers and therefore, in expectation, of buy types.
 // Matches the pro files in web/data/replays: 16 Hz, same track fields, flags bitmask, weapon ids, place names, event vocabulary and
 // event fields, a 3 s tail after the round end, randomised pids (pro pids are not grouped by team), no names. Rounds are written
 // until --n rounds or the size budget is reached.
@@ -8,11 +13,12 @@ import { createHash } from 'node:crypto';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createSim, makeFileFetch } from '../web/js/sim/index.js';
+import { Match } from '../web/js/sim/match.js';
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const argv = process.argv.slice(2);
 const arg = (k, d) => { const i = argv.indexOf('--' + k); return i >= 0 && argv[i + 1] && !argv[i + 1].startsWith('--') ? argv[i + 1] : d; };
-const N = +arg('n', 24), SEED0 = +arg('seed', 1001), scenario = arg('scenario', 'full_round_rifles');
+const N = +arg('n', 24), SEED0 = +arg('seed', 1001), scenario = arg('scenario', null);
 const MAXB = +arg('max-mb', 7.8) * 1e6, outDir = resolve(root, arg('out', 'web/data/sim_replays'));
 const HZ = 16, TAIL_S = 3;
 const rd = async (p) => JSON.parse(await fs.readFile(resolve(root, p), 'utf8'));
@@ -35,15 +41,36 @@ const ri = (v) => Math.round(v);
 const yawI = (v) => { let y = ri(v) % 360; if (y > 180) y -= 360; if (y <= -180) y += 360; return y; };
 
 const sim = await createSim({ base: root + '/web/', fetch: makeFileFetch((p) => fs.readFile(p)) });
+if (!sim.ctx.behaviour) { try { sim.ctx.behaviour = JSON.parse(await fs.readFile(resolve(root, 'web/data/stats/behaviour.json'), 'utf8')); } catch { sim.ctx.behaviour = null; } }
 await sim.setBrain('T', 'rules'); await sim.setBrain('CT', 'rules');
 await fs.mkdir(outDir, { recursive: true });
 for (const f of await fs.readdir(outDir)) if (f.endsWith('.json')) await fs.unlink(resolve(outDir, f));
+let evs = [];
+sim.on('event', (e) => evs.push(e));
+// the pro round numbers in a seeded order (match mode)
+const proRounds = proIndex.map((m) => m.round_idx);
+{ const r = mulberry(SEED0 * 31 + 7); for (let k = proRounds.length - 1; k > 0; k--) { const j = Math.floor(r() * (k + 1)); [proRounds[k], proRounds[j]] = [proRounds[j], proRounds[k]]; } }
 
 const index = []; let total = 0;
 for (let i = 0; i < N; i++) {
   const seed = SEED0 + i, rng = mulberry(seed * 7919);
-  await sim.loadScenarioByName(scenario, { seed });
-  const evs = []; sim.on('event', (e) => evs.push(e));
+  let info = null;
+  if (scenario) await sim.loadScenarioByName(scenario, { seed });
+  else {
+    // play match `seed` up to the target round (a match may end earlier: then its last round), then load that round
+    let m = new Match(sim, { seed });
+    let target = proRounds[i % proRounds.length];
+    while (!m.over && m.n < target) m.playRound();
+    if (m.over) {                                    // the match ended before that round: take its last round
+      target = m.history.length - 1;
+      m = new Match(sim, { seed });
+      while (m.n < target) m.playRound();
+    }
+    const cur = m.prepareRound();
+    m.loadRound();
+    info = { match_seed: seed, n: cur.n, buy: { [cur.sides.A]: cur.buy.A.cls_value, [cur.sides.B]: cur.buy.B.cls_value }, score: cur.score_before };
+  }
+  evs = [];
   const w = sim.world;
   // pid permutation (pro pids are arbitrary, teams interleaved)
   const pids = w.players.map((p) => p.pid), perm = pids.slice();
@@ -86,8 +113,8 @@ for (let i = 0; i < N; i++) {
   for (const e of events) if (e.type === 'explode' && e.pid == null && planter) e.pid = planter.pid;   // pro explode events carry the planter
   events.sort((a, b) => a.f - b.f);
   const n = tr.values().next().value.x.length;
-  const hash = createHash('sha1').update('cs2bot-sim-' + seed).digest('hex').slice(0, 10);
-  const rep = { version: 1, map: 'de_dust2', match_id: hash, round_idx: i, hz: HZ, start_tick: 20000 + Math.floor(rng() * 180000), n,
+  const hash = createHash('sha1').update('cs2bot-sim-' + seed + (info ? '-match' : '')).digest('hex').slice(0, 10);
+  const rep = { version: 1, map: 'de_dust2', match_id: hash, round_idx: info ? info.n : i, hz: HZ, start_tick: 20000 + Math.floor(rng() * 180000), n,
     winner: w.winner, reason: w.reason, places,
     tracks: [...tr.values()].sort((a, b) => a.pid - b.pid), events };
   const s = JSON.stringify(rep);
@@ -95,8 +122,11 @@ for (let i = 0; i < N; i++) {
   total += s.length;
   const id = `${hash}_r${String(i).padStart(2, '0')}`;
   await fs.writeFile(resolve(outDir, id + '.json'), s);
-  index.push({ id, match_id: hash, round_idx: i, winner: w.winner, reason: w.reason, duration: r1(endF / HZ), file: id + '.json', split: 'sim', seed });
-  console.log(`${id} seed ${seed}: ${w.winner} ${w.reason} ${(endF / HZ).toFixed(1)} s, ${(s.length / 1e3).toFixed(0)} kB`);
+  const entry = { id, match_id: hash, round_idx: info ? info.n : i, winner: w.winner, reason: w.reason, duration: r1(endF / HZ), file: id + '.json', split: 'sim', seed };
+  if (info) Object.assign(entry, { source: 'match', match_round: info.n + 1, buy: info.buy, score: info.score });
+  else entry.source = 'scenario:' + scenario;
+  index.push(entry);
+  console.log(`${id} seed ${seed}${info ? ` round ${info.n + 1} (T ${info.buy.T}, CT ${info.buy.CT})` : ''}: ${w.winner} ${w.reason} ${(endF / HZ).toFixed(1)} s, ${(s.length / 1e3).toFixed(0)} kB`);
 }
 await fs.writeFile(resolve(outDir, 'index.json'), JSON.stringify(index));
 console.log(`wrote ${index.length} rounds, ${(total / 1e6).toFixed(2)} MB to ${outDir}`);

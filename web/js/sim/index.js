@@ -25,8 +25,10 @@ import { LearnedBrain } from './learnedbrain.js';
 import { makeDuel, arrivalSampler } from './tactics.js';
 import { makeBelief } from './belief.js';
 import { K as KNOWLEDGE } from '../brain/knowledge.js';
+import { attachRoundEconomy } from './economy.js';   // [economy hook]
 import { makeGait } from './gait.js';
 import { makeCtPlans } from './ctplan.js';   // [ct-plans]
+import { prepareTPlans } from './tplan.js';   // [t-plans]
 
 export { DT, TICK_HZ };
 export const BRAINS = ['rules', 'learned'];
@@ -37,9 +39,11 @@ const FILES = {
   combat: 'data/stats/combat.json', heatmaps: 'data/stats/heatmaps.json',
   model: 'data/brain/model.json', scenarios: 'data/scenarios/', proRef: 'data/sim/pro_reference.json',
   utility: 'data/stats/utility.json', aim: 'data/stats/aim.json',
+  economy: 'data/stats/economy.json',   // [economy hook]
   decisions: 'data/brain/decisions.json', retake: 'data/stats/retake.json',
   movement: 'data/stats/movement.json',
   ctplans: 'data/stats/ctplans.json',   // [ct-plans]
+  tplans: 'data/stats/tplans.json',   // [t-plans]
 };
 
 // Build a fetch-like function from an injected file reader (Node): readFile(path) -> Promise<Buffer|Uint8Array>.
@@ -78,6 +82,10 @@ export async function loadContext(opts = {}) {
   // fall back to the same numbers and the rule brain throws no flashes, HE or molotovs
   let utility = opts.utility ?? null;
   if (!utility) { try { const r = await f(base + FILES.utility); if (r.ok) utility = await r.json(); } catch { utility = null; } }
+  // [economy hook] optional: measured pro buys, drops and pickups (cs2bot/stats/build_economy.py); without it a match
+  // buys nothing beyond the kept weapons and nobody picks up a gun
+  let economy = opts.economy ?? null;
+  if (!economy) { try { const r = await f(base + FILES.economy); if (r.ok) economy = await r.json(); } catch { economy = null; } }
   // [team-decisions] optional: the measured intent model (cs2bot/brain/decisions.py); without it the rule brain
   // follows its plan's intents only
   let decisions = opts.decisions ?? null;
@@ -101,13 +109,15 @@ export async function loadContext(opts = {}) {
     cb: makeCombat(weapons, combat), mv: makeMovement(constants, combat),
     duel: makeDuel(combat), arrival: arrivalSampler(combat.times), human: makeHumanModel(combat),
     aim, aimModel: makeAimModel(aim),
-    knowledge: KNOWLEDGE, brainModel: opts.brainModel || null, proRef, utility, decisions, retake,
+    knowledge: KNOWLEDGE, brainModel: opts.brainModel || null, proRef, utility, decisions, retake, economy,
     movement: movement || null, gait: makeGait(movement),
   };
   ctx.spots = buildSpots({ nav, map, heatmaps });
   // [ct-plans] the CT plan layer and the throw choices measured from pro rounds (cs2bot/stats/build_ctplans.py)
   ctx.ctplans = makeCtPlans(ctplans, nav);
   ctx.belief = makeBelief(ctx.spots, nav);
+  // [t-plans] the T plan library copied from pro rounds (cs2bot/stats/build_tplans.py); the rule brain's T side needs it
+  ctx.tplans = prepareTPlans(await getJSON('tplans'), ctx);
   return ctx;
 }
 
@@ -193,6 +203,8 @@ export class Sim {
       w.brainList.push(b);
     }
     w.brainList.sort((a, b) => (a.team === b.team ? 0 : a.team === 'T' ? -1 : 1) || (a.kind < b.kind ? -1 : 1));
+    // [economy hook] ground weapons and measured pickups (economy.js); saves are the brain's team decisions (retake.json)
+    if (this.ctx.economy && this.opts.economy !== false) attachRoundEconomy(w, this.ctx);
     w.on((ev) => {
       for (const f of this.listeners.event) f(ev);
       if (ev.type === 'round_end') for (const f of this.listeners.round_end) f(ev);

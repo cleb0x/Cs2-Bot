@@ -8,12 +8,14 @@ import { drawOverlay, yawHandlePos } from './sandbox/overlay.js';
 import { intentBars, knowledgeRows, teamPlan } from './sandbox/thoughts.js';
 import * as ed from './sandbox/editor.js';
 import { esc, clock, clamp, clone, HS_ICON, INTENT_COLOR, INTENT_LABEL, REASON_TEXT } from './sandbox/util.js';
+import { createMatchPanel } from './sandbox/match.js';   // [match mode hook]
 
 const SPEEDS = [0.25, 0.5, 1, 2, 4, 8];
 const STORE_KEY = 'cs2bot.sandbox.custom.v1';
 const BUDGET_MS = 14;                    // wall-clock budget of sim.advance() per frame (the UI never blocks longer)
 const SMOKE_NOTE = 'The learned model is an untrained smoke test: its bots walk real corridors but rarely execute (most rounds time out). The real model will be dropped in after training.';
 const BRAIN_LABEL = { rules: 'Pro-stats rules', learned: 'Learned model (smoke test)' };
+const MATCH = '__match';                 // [match mode hook] the 'Full match' entry of the scenario picker
 
 const store = {
   get() { try { const s = localStorage.getItem(STORE_KEY); return s ? JSON.parse(s) : null; } catch { return null; } },
@@ -67,6 +69,7 @@ function template() {
       <div class="hint sb-hint">Space play/pause &middot; . step tick &middot; N step decision &middot; R reset &middot; E edit &middot; &uarr;/&darr; speed &middot; click a dot for its thoughts &middot; wheel zoom, drag pan</div>
     </div>
     <aside class="side">
+      <div class="card sb-match" hidden></div>
       <div class="card sb-editor" hidden>
         <h3>Editor <span class="muted sb-ed-sub">paused: every change restarts the round from this setup</span></h3>
         <div class="ed-row"><span class="muted">Click on empty map adds</span>
@@ -178,6 +181,14 @@ export function init(app, root) {
     },
   });
 
+  // [match mode hook] 'Full match': js/sandbox/match.js drives the rounds of a whole match with the economy
+  const MP = createMatchPanel({
+    S, root, card: $('.sb-match'), weapons, setPlaying: (p) => setPlaying(p), toast: (m) => toast(m),
+    setSeed: (v) => { S.seed = v; el.seed.value = String(v); },
+    loadRound: (sc, seed) => { S.matchSeed = seed; S.base = clone(sc); S.scn = clone(sc); S.hiddenDead = []; S.ask = null; S.selected = null; rebuild({ probe: true }); S.dirty = true; },
+    banner: { win: $('.bn-win'), why: $('.bn-why'), next: $('.bn-next'), replay: $('.bn-replay') },
+  });
+
   function toast(msg, ms = 3200) {
     el.toast.textContent = msg; el.toast.hidden = false; clearTimeout(S.toastT);
     S.toastT = setTimeout(() => { el.toast.hidden = true; }, ms);
@@ -203,7 +214,7 @@ export function init(app, root) {
   // Rebuild the world from the working scenario. probe: step one tick so the brains have decided (thoughts show).
   function rebuild({ probe = false } = {}) {
     const sim = S.sim;
-    try { sim.loadScenario(effectiveScenario(), { seed: S.seed }); }
+    try { sim.loadScenario(effectiveScenario(), { seed: MP.active ? S.matchSeed : S.seed }); }
     catch (e) { toast('Cannot load this scenario: ' + e.message, 6000); console.warn(e); return false; }
     sim._acc = 0;
     S.over = false; S.result = null; S.feedN = -1; S.beliefAt = -1; S.eff = { sim: 0, wall: 0, shown: S.eff.shown };
@@ -221,6 +232,15 @@ export function init(app, root) {
   }
 
   async function loadScenarioByName(name, { play = true } = {}) {
+    if (name === MATCH) {                                         // [match mode hook]
+      if (S.mode === 'edit') setMode('run');
+      S.scnName = MATCH; S.custom = false; el.scn.value = MATCH;
+      el.desc.textContent = 'A whole MR12 match (first to 13, MR3 overtimes) with the CS2 economy: money rules from the game files, buys, drops, pickups and saves drawn from the measured pro choices. The seed picks the match.';
+      await ensureBrains();
+      MP.start(S.seed); setPlaying(play); fillEditor(); S.dirty = true;
+      return;
+    }
+    if (MP.active) MP.stop();
     let sc = S.presets.get(name);
     if (!sc && name === 'custom') { const saved = store.get(); sc = saved && saved.scn; }
     if (!sc) return;
@@ -267,6 +287,7 @@ export function init(app, root) {
   function setSpeed(v) { S.speed = v; el.speed.value = String(v); }
   function resetRound({ seed, play } = {}) {
     if (seed != null) { S.seed = seed; el.seed.value = String(seed); }
+    if (MP.active) { MP.start(S.seed); setPlaying(play ?? S.playing); return; }   // [match mode hook] restart the match
     S.ask = S.mode === 'run' ? null : S.ask;
     rebuild({ probe: true });
     setPlaying(play ?? S.playing); updateAsk(true);
@@ -284,6 +305,7 @@ export function init(app, root) {
     $('.bn-win').innerHTML = `<span class="${ev.winner}">${ev.winner === 'T' ? 'Terrorists' : 'Counter-Terrorists'}</span> win`;
     $('.bn-why').textContent = `${REASON_TEXT[ev.reason] || ev.reason} · ${clock(sm.duration)} · ${sm.kills} kills`;
     el.banner.hidden = false;
+    if (MP.active) MP.onRoundEnd(ev);                             // [match mode hook] pay the round, show the money
   }
 
   function frame(now) {
@@ -390,7 +412,7 @@ export function init(app, root) {
     const d = st.debug.players[sel.pid];
     const tdbg = st.debug.teams[sel.team] || {};
     const smoke = tdbg.smoke;
-    const askOK = S.mode === 'run' && sel.alive;
+    const askOK = S.mode === 'run' && sel.alive && !MP.active;
     el.ask.hidden = !askOK;
     setHTML('head', el.thHead,
       `<span class="dh ${sel.team}">P${sel.pid} <small>${sel.team}</small></span> <span class="muted">${esc(wDisp(sel.weapon_id))} · ${sel.alive ? `${sel.hp} hp · armor ${sel.armor}${sel.helmet ? '+helmet' : ''}` : 'dead'} · ${esc(placeOf(sel.x, sel.y, sel.z))}</span>` +
@@ -526,6 +548,7 @@ export function init(app, root) {
 
   function setMode(m) {
     if (m === S.mode) return;
+    if (m === 'edit' && MP.active) { toast('The editor works on single scenarios; pick one to edit it.'); return; }   // [match mode hook]
     if (m === 'edit') materializePositions();
     S.mode = m;
     for (const b of $$('.sb-mode button')) b.setAttribute('aria-pressed', String(b.dataset.mode === m));
@@ -675,7 +698,7 @@ export function init(app, root) {
   $('.sb-dice').addEventListener('click', () => resetRound({ seed: Math.floor(Math.random() * 100000), play: S.mode === 'run' }));
   el.seed.addEventListener('change', () => { const v = Math.max(0, Math.floor(+el.seed.value || 0)); resetRound({ seed: v, play: S.mode === 'run' }); });
   $('.bn-replay').addEventListener('click', () => resetRound({ play: true }));
-  $('.bn-next').addEventListener('click', () => resetRound({ seed: S.seed + 1, play: true }));
+  $('.bn-next').addEventListener('click', () => (MP.active ? MP.next() : resetRound({ seed: S.seed + 1, play: true })));
   el.scn.addEventListener('change', () => loadScenarioByName(el.scn.value, { play: S.mode === 'run' }));
   for (const k of Object.keys(opt)) opt[k].addEventListener('change', () => { S.beliefAt = -1; S.dirty = true; });
 
@@ -709,7 +732,8 @@ export function init(app, root) {
       S.presets.set(e.name, await r.json());
     }
     const saved = store.get();
-    el.scn.innerHTML = S.index.map((e) => `<option value="${e.name}">${esc(e.label)}</option>`).join('') + (saved && saved.scn ? '<option value="custom">Custom scenario (autosaved)</option>' : '');
+    el.scn.innerHTML = S.index.map((e) => `<option value="${e.name}">${esc(e.label)}</option>`).join('') + (sim.ctx.economy ? `<option value="${MATCH}">Full match (economy)</option>` : '') +
+      (saved && saved.scn ? '<option value="custom">Custom scenario (autosaved)</option>' : '');
     sim.on('round_end', onRoundEnd);
     // warm up the JIT with a throw-away round so the first real run does not hitch
     sim.loadScenario(clone(S.presets.get(S.index[0].name)), { seed: 1 }); sim.step(40);
@@ -723,7 +747,7 @@ export function init(app, root) {
   }
 
   const api = {
-    get S() { return S; }, get sim() { return S.sim; }, view, select, setPlaying, setSpeed, setMode, resetRound, rebuild, loadScenarioByName, importScenario, askChanged,
+    get S() { return S; }, get sim() { return S.sim; }, get match() { return MP; }, view, select, setPlaying, setSpeed, setMode, resetRound, rebuild, loadScenarioByName, importScenario, askChanged,
     get perf() { return S.perf; },
   };
   window.cs2Sandbox = api;
