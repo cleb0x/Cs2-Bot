@@ -216,6 +216,41 @@ function buildRun(file, S, proHeat, combat) {
       rows.value('Utility', `${side} fire damage to enemies per round`, get(U, `fire_enemy_damage_per_round.${side}`), get(RU, `fire_enemy_damage_per_round.${side}`), 'health damage', 'HP');
     }
   }
+  // movement, view and grenade reactions at 64 Hz (docs/SIM.md "Movement and view"; pro: data/stats/behaviour.json)
+  const B = S.behaviour, RB = R.behaviour;
+  if (B && RB && B.motion && RB.motion) {
+    const MV = 'Movement and view', m = B.motion, rm = RB.motion;
+    rows.share(MV, 'Standing still (speed < 10 u/s)', m.still_share, rm.still_share, 'share of alive time');
+    rows.share(MV, 'View still on calm ticks', m.view_still_share_calm, rm.view_still_share_calm, 'calm = no enemy seen or own shot within 1 s, not hurt or blind; |yaw speed| < 1 deg/s');
+    rows.value(MV, 'Yaw speed p90 on calm ticks', get(m, 'yaw_speed_calm_dps.p90'), get(rm, 'yaw_speed_calm_dps.p90'), '64 Hz', 'deg/s');
+    rows.value(MV, 'Yaw reversals per calm second', m.yaw_reversals_per_s_calm, rm.yaw_reversals_per_s_calm, 'sign changes of yaw speed >= 20 deg/s within 0.25 s (view jitter)', 'per s');
+    rows.value(MV, 'Yaw reversals per engaged second', m.yaw_reversals_per_s_engaged, rm.yaw_reversals_per_s_engaged, 'same, while not calm (fights, peeks)', 'per s');
+    rows.share(MV, 'Slow 1 s windows with path > 2 x net displacement', get(m, 'slow_path_over_net.share_over_2'), get(rm, 'slow_path_over_net.share_over_2'), 'calm windows with 32-130 u walked (position dithering)');
+    rows.value(MV, 'Velocity reversals per calm moving second', m.move_reversals_per_moving_s, rm.move_reversals_per_moving_s, '> 135 deg within 0.25 s at >= 40 u/s (back-and-forth steps)', 'per s');
+    rows.value(MV, 'Velocity reversals per engaged moving second', m.move_reversals_per_moving_s_engaged, rm.move_reversals_per_moving_s_engaged, 'same, while not calm (ADAD, jiggle peeks)', 'per s');
+    rows.value(MV, 'Big turns per minute', m.big_turns_per_min, rm.big_turns_per_min, 'yaw change > 60 deg within 0.5 s', 'per min');
+    rows.value(MV, 'Unexplained big turns per minute', m.unexplained_big_turns_per_min, rm.unexplained_big_turns_per_min, 'no enemy seen / heard, hurt, grenade, teammate death, own action, path corner or round start around it', 'per min');
+    const ck = Object.keys(rm.big_turn_causes || {});
+    if (ck.length && m.big_turn_causes) rows.vector(MV, 'Big-turn causes', ck, ck.map((k) => m.big_turn_causes[k] ?? 0), ck.map((k) => rm.big_turn_causes[k]), 'tv', 'first cause found from 2 s before to 0.25 s after the turn', null);
+    rows.share(MV, 'Facing a wall within 150 u', m.wall_150_share, rm.wall_150_share, 'horizontal view ray from the eye hits geometry within 150 u (alive, not blind, 8 Hz)');
+    rows.share(MV, 'Facing a wall within 150 u while standing still', m.wall_150_share_still, rm.wall_150_share_still, 'same, speed < 10 u/s');
+    const f = B.flash || {}, rf = RB.flash || {};
+    for (const rel of ['team', 'enemy']) {
+      rows.share(MV, `Flash: ${rel === 'team' ? "thrower's teammates" : 'enemies'} with LOS to the pop who turned away`, get(f, `turned_away_share.${rel}.share`), get(rf, `turned_away_share.${rel}.share`),
+        `turned >= 60 deg away in the last 1 s before the pop, within 2000 u (bot n ${get(f, `turned_away_share.${rel}.n`) ?? '-'}, pro n ${get(rf, `turned_away_share.${rel}.n`) ?? '-'})`, { n: get(f, `turned_away_share.${rel}.n`) });
+    }
+    const cb = get(f, 'turn_curve.all'), cp = get(rf, 'turn_curve.all');
+    if (cb && cp) rows.vector(MV, 'Flash: turned away by visible time before the pop (s)', cp.map((q) => q.bin), cp.map((q) => (cb.find((z) => z.bin === q.bin) || {}).turned ?? null), cp.map((q) => q.turned), 'pts',
+      `pop point in LOS and in view when perceived; 'never' = projectile never in view (bot n ${cb.map((q) => q.n).join('/')})`, null);
+    rows.quantiles(MV, 'Flash: angle between the view and the pop after the turn (deg)', f.theta_after_turn_deg, rf.theta_after_turn_deg, 'players who turned away', 'deg');
+    rows.quantiles(MV, 'Flash: turn back after the pop (s)', f.turn_back_after_pop_s, rf.turn_back_after_pop_s, 'first step back toward the pop point', 's');
+    rows.quantiles(MV, 'Flash: blind time of players who did not turn away (s)', get(f, 'blind_s.not_turned'), get(rf, 'blind_s.not_turned'), 'pop point in LOS and in view when perceived', 's');
+    for (const k of ['molotov', 'he']) {
+      const ob = get(B, `dodge.${k}.out_share_by_vis`), op = get(RB, `dodge.${k}.out_share_by_vis`);
+      if (ob && op) rows.vector(MV, `${k === 'he' ? 'HE' : 'Molotov'}: out of reach at the landing by visible time (s)`, op.map((q) => q.bin), op.map((q) => (ob.find((z) => z.bin === q.bin) || {}).turned ?? null), op.map((q) => q.turned), 'pts',
+        `players within reach at the release (bot n ${ob.map((q) => q.n).join('/')})`, null);
+    }
+  }
   // other optional blocks a newer simulator may add: compared leaf by leaf when both sides have them
   for (const k of ['grenades', 'util']) {
     if (S[k] && R[k]) walk('Other', k, S[k], R[k], rows);
