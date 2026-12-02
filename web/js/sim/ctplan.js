@@ -1,8 +1,8 @@
 // The CT plan layer measured from pro rounds (docs/SIM.md "CT plan layer (measured)"). Parameters: web/data/stats/
 // ctplans.json (cs2bot/stats/build_ctplans.py; fitted on the 30 train matches, checked on val / test).
 //
-// - Set-up: each round the CT team copies one pro CT round of the library (the empirical distribution of pro
-//   set-ups): every bot takes one pro CT's stations (held areas, with his view) from the round start until that
+// - Set-up: each round the CT team copies one pro CT round of the library of its buy class (the empirical distribution
+//   of pro set-ups and their planned utility, conditioned on what the CTs know of their own buy): every bot takes one pro CT's stations (held areas, with his view) from the round start until that
 //   pro's first own contact (plus the station he went to after it), his first rotation, the plant or his death.
 //   An AWPer copies the pro AWPer when the round has one; the rest are assigned at random (spawns are random in CS2).
 // - Leaving a station: the measured hazard per 0.25 s (station place, time held, round time, own sighting / damage,
@@ -17,6 +17,8 @@
 //
 // Knowledge: only the team's memory (the player's view when knowledge.js has one), the scoreboard, own players,
 // enemies currently seen (bomb carrier) and the grenades the team perceived. Pure module, deterministic (brain RNG).
+
+import { teamClass } from './throws.js';
 
 const STEP_S = 0.25;            // the hazards are per 0.25 s (4 Hz samples)
 const AT_STATION = 150;         // the movement.json hold radius: a player within this of his station holds it
@@ -100,13 +102,18 @@ export class CTPlan {
     this.stats = { rotations: [], leaves: 0, library: null };
   }
 
-  // the round's set-up: one pro round of the library, one pro CT per bot. A scenario that fixes the CT zones
-  // (plan.CT.zones) copies, per bot, a pro CT of any library round whose station at the scenario time is in that zone;
-  // a scenario starting mid-round starts each copy at the station the pro held at that time.
+  // the round's set-up: one pro round of the library of the CTs' buy class (pistol / eco / force / full: the copied round
+  // is a set-up and a utility plan; the class predicts both better on val / test, ctplans.json setups.check_val_test),
+  // one pro CT per bot. A scenario that fixes the CT zones (plan.CT.zones) copies, per bot, a pro CT of any library round
+  // of the class whose station at the scenario time is in that zone; a scenario starting mid-round starts each copy at
+  // the station the pro held at that time.
   init(mine, fixedZones = null) {
     const w = this.w, M = this.M, rng = this.rng;
-    const lib = M.lib;
+    const cls = teamClass({ classes: M.doc.classes }, w, 'CT');
+    const own = M.lib.filter((R) => R.cls === cls);
+    const lib = own.length ? own : M.lib;
     const E = lib[Math.floor(rng() * lib.length)];
+    this.stats.cls = cls;
     this.stats.library = E.m + ':' + E.r;
     const pros = E.p.map((q, i) => ({ q, i }));
     const order = [];
