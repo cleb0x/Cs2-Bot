@@ -46,7 +46,9 @@ HIST_TICKS = 128                         # shot history kept for the accuracy / 
 HG = ["generic", "head", "neck", "chest", "stomach", "left_arm", "right_arm", "left_leg", "right_leg"]
 HG_CODE = {g: i for i, g in enumerate(HG)}
 ROOT = C.ROOT
-CACHE = C.PROC / "aim"
+# v2: the victim of a killing shot is kept (he is dead in the state of the shot tick), hits carry a killed flag and the
+# appearance windows carry the own velocity, keys and fire button (aim_engaged.py)
+CACHE = C.PROC / "aim_v2"
 
 
 def eye_z(z, duck):
@@ -106,7 +108,9 @@ def extract(args):
     h_shot = attribute_hurts(att, tick, wid, h_att, h_tick, h_wid) if len(tick) else np.zeros(0, int)
     hits_of = {}
     for j in np.flatnonzero(h_shot >= 0):
-        hits_of.setdefault(int(h_shot[j]), []).append((int(h_vic[j]), int(h_hg[j]), int(h_dmg[j]), int(h_pen[j])))
+        # killed: the victim is dead in the state of the hurt's tick
+        killed = int(not a["player_alive"][min(int(h_tick[j]), M.T - 1), int(h_vic[j])])
+        hits_of.setdefault(int(h_shot[j]), []).append((int(h_vic[j]), int(h_hg[j]), int(h_dmg[j]), int(h_pen[j]), killed))
     ht, cdist, cen, cang = pick_targets(M, V, F, att, tick)
     side = M.team[tick, att]
     duck = np.nan_to_num(a["duck_amount"][tick, att])
@@ -116,7 +120,8 @@ def extract(args):
     px, py = a["pos_x"][tick], a["pos_y"][tick]
     pcz = chest_z(a["pos_z"][tick], a["duck_amount"][tick])
     ang = Ms.view_angle(yaw[:, None], pitch[:, None], px - ex[:, None], py - ey[:, None], pcz - ez[:, None])
-    alive = a["player_alive"][tick]
+    # players alive before the shot: the victim of a killing shot is already dead in the state of the shot tick
+    alive = a["player_alive"][tick - 1]
     enemy = (M.team[tick] != side[:, None]) & (M.team[tick] >= 0) & alive
     near = np.where(alive, ang, np.inf)
     near[np.arange(len(tick)), att] = np.inf
@@ -192,7 +197,7 @@ def extract(args):
                     for st in ft[lo:hi]:
                         k = int(st - ks[0])
                         shot[k] = 1
-                        for (v_, g_, d_, pen_) in hits_of.get(shot_idx.get((p, int(st)), -1), []):
+                        for (v_, g_, d_, pen_, kill_) in hits_of.get(shot_idx.get((p, int(st)), -1), []):
                             if v_ == e:
                                 shot[k] = 2
                                 hg[k] = g_
@@ -207,6 +212,11 @@ def extract(args):
                         spd=np.hypot(a["vel_x"][ks, p], a["vel_y"][ks, p]).astype(np.float32),
                         tspd=np.hypot(a["vel_x"][ks, e], a["vel_y"][ks, e]).astype(np.float32),
                         tduck=de_.astype(np.float32), vis=visk, alive=alive_both, shot=shot, hg=hg,
+                        vx=a["vel_x"][ks, p].astype(np.float32), vy=a["vel_y"][ks, p].astype(np.float32),
+                        keys=(a["forward"][ks, p].astype(np.uint8) | (a["back"][ks, p].astype(np.uint8) << 1) | (a["left"][ks, p].astype(np.uint8) << 2)
+                              | (a["right"][ks, p].astype(np.uint8) << 3) | (a["walk"][ks, p].astype(np.uint8) << 4) | (a["duck"][ks, p].astype(np.uint8) << 5)),
+                        fire=a["fire"][ks, p].astype(bool), awid=a["active_weapon_id"][ks, p].astype(np.int16),
+                        tvx=a["vel_x"][ks, e].astype(np.float32), tvy=a["vel_y"][ks, e].astype(np.float32),
                     ))
     return dict(match_id=match_id, split=split, shots=shots, eng=eng, n_rounds=len(M.rounds))
 
@@ -233,10 +243,17 @@ def measure(ds):
             n = len(ehh)
             k0 = PRE
             ok = g["alive"].astype(bool)
-            vis = g["vis"].astype(bool)
-            # usable window: both alive (cut at the first death)
+            vis = g["vis"].astype(bool).copy()
+            # usable window: both alive, up to the first death inclusive (a killing shot is fired on the tick its
+            # victim dies: the state marks him dead on that tick, and he counts as seen as on the tick before)
             dead = np.flatnonzero(~ok[k0:])
-            nk = k0 + (int(dead[0]) if len(dead) else n - k0)
+            if len(dead) and dead[0] > 0:
+                kd = k0 + int(dead[0])
+                vis[kd] = vis[kd - 1]
+                nk = kd + 1
+            else:
+                kd = None
+                nk = k0 + (int(dead[0]) if len(dead) else n - k0)
             if nk - k0 < 8:
                 continue
             ec = np.hypot(ehc, evc)
@@ -302,7 +319,7 @@ def measure(ds):
                             first_gap = (on2 - en) / TPS
                         ncor += 1
                         k = max(en2, on2 + 1)
-                    R["corr_trigger"].append((float(ec[en]), ncor > 0, first_gap if ncor else None, float(g["dist"][en])))
+                    R["corr_trigger"].append((float(ec[en]), ncor > 0, first_gap if ncor else None, float(g["dist"][en]), first_shot is not None))
             # ---- tracking: target visible and moving sideways, crosshair close (error to chest < 4 deg),
             #      no submovement in progress (|s| < V_ON)
             rng_k = np.arange(k0 + 8, nk)
@@ -326,8 +343,8 @@ def measure(ds):
                     R.setdefault("trk_runs", []).append((d["split"], float(g["dist"][ks_].mean()), ehc[ks_].astype(float), evh[ks_].astype(float)))
             # ---- time to kill: the window ends with a death and this observer's bullet hurt the enemy on the death
             #      tick (or up to 2 ticks before): first shot of the engagement -> that hit
-            if first_shot is not None and nk < n:
-                hk = [k for k in range(max(first_shot, nk - 2), min(nk, n - 1) + 1) if g["shot"][k] == 2]
+            if first_shot is not None and kd is not None:
+                hk = [k for k in range(max(first_shot, kd - 2), kd + 1) if g["shot"][k] == 2]
                 if hk:
                     R.setdefault("ttk", []).append((hk[-1] - first_shot) / TPS)
             # ---- shots: crosshair error to head / chest, aim height on the target
@@ -485,6 +502,15 @@ def fit_controller(R):
             thr = xa + (0.5 - a_["share_corrected"]) * (xb - xa) / (b_["share_corrected"] - a_["share_corrected"])
             break
     out["corrections"]["trigger_by_end_error"] = trig
+    # the same among the flicks followed by a shot within the window: a player who means to shoot this target (the
+    # simulated body always does) corrects more often; the controller draws its threshold from this curve
+    cs_ = np.array([(c[0], c[1]) for c in R["corr_trigger"] if c[4]], dtype=float)
+    trig_s = []
+    for lo, hi in ((0, 1), (1, 2), (2, 3), (3, 5), (5, 8), (8, 12), (12, 20), (20, 40), (40, 180)):
+        m = (cs_[:, 0] >= lo) & (cs_[:, 0] < hi)
+        if m.sum() >= 30:
+            trig_s.append(dict(lo=lo, hi=hi, n=int(m.sum()), share_corrected=round(float(cs_[m, 1].mean()), 4)))
+    out["corrections"]["trigger_by_end_error_given_shot"] = trig_s
     out["corrections"]["threshold_deg_50pct"] = round(float(thr), 3) if thr is not None else None
     out["corrections"]["gap_after_flick_s"] = _q([c[2] for c in R["corr_trigger"] if c[2] is not None])
     # tracking OU: lag-1 autocorrelation of the error deviations pooled over runs; run means = aim-point offsets
@@ -716,6 +742,16 @@ def main():
     out = dict(version=1, kind="cs2bot-aim", matches=len(ds), rounds=int(sum(d["n_rounds"] for d in ds)),
                geometry=dict(eye_stand=EYE_STAND, eye_duck=EYE_DUCK, head_z=HEAD_Z, chest_z=CHEST_Z, crouch_drop=CROUCH_DROP))
     out.update(fit_controller(R))
+    # the trigger: when the first shot is pulled, as a hazard of the crosshair error (aim_engaged.py)
+    ap_ = out["aim_point"]
+    T_ = AE.trigger_rows(ds, ap_["offset_units_standing_target"]["p50"], ap_["offset_units_crouched_target"]["p50"],
+                         lambda w_: float(WEAPONS.max_speed[int(w_)]), CATS)
+    out["trigger"] = AE.trigger_block(T_)
+    print(f"trigger fitted on {out['trigger']['fit']['n_train_engagements']} engagements {time.time() - t0:.0f}s", flush=True)
+    Rr_ = AE.repull_rows(ds, ap_["offset_units_standing_target"]["p50"], ap_["offset_units_crouched_target"]["p50"],
+                         lambda w_: float(WEAPONS.cycle[int(w_)]), CATS)
+    out["repull"] = AE.repull_block(Rr_)
+    print(f"re-pull hazard fitted {time.time() - t0:.0f}s", flush=True)
     out["shots_per_kill"] = shots_per_kill(ms, args.workers, args.no_cache)
     shots_path = CACHE / "shots.json"
     n = export_shots(ds, shots_path)
@@ -726,12 +762,21 @@ def main():
             prev = json.load(open(args.out))
         except Exception:
             prev = {}
+    pull_rows = CACHE / "pull_rows.json"
     if not args.no_node:
         bal = CACHE / "ballistics.json"
-        subprocess.run(["node", str(ROOT / "tools" / "aim_ballistics.mjs"), "--shots", str(shots_path), "--out", str(bal)], check=True)
+        subprocess.run(["node", str(ROOT / "tools" / "aim_ballistics.mjs"), "--shots", str(shots_path), "--out", str(bal),
+                        "--pull-rows", str(pull_rows)], check=True)
         out["ballistics"] = json.load(open(bal))
     elif "ballistics" in prev:
         out["ballistics"] = prev["ballistics"]
+    # the pull: continuation per bullet (from the replay's weapon-state reconstruction), release, stop, strafes
+    if pull_rows.exists():
+        Cr_ = AE.continuation_rows(pull_rows, ap_["offset_units_standing_target"]["p50"], ap_["offset_units_crouched_target"]["p50"])
+        out["pulls"] = AE.pulls_block(ds, Cr_, lambda w_: float(WEAPONS.cycle[int(w_)]), lambda w_: float(WEAPONS.max_speed[int(w_)]), CATS)
+        print(f"pull model fitted {time.time() - t0:.0f}s", flush=True)
+    elif "pulls" in prev:
+        out["pulls"] = prev["pulls"]
     out["notes"] = NOTES
     out.update(ATTRIBUTION)
     with open(args.out, "w") as f:

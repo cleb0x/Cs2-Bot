@@ -109,7 +109,10 @@ function replay(s, o = {}) {
   for (let i = 0; i < n; i++) {
     const offv = BL.sampleSpread(rng, inacc, spread);
     let yaw = yaw0, pitch = pitch0;
-    if (o.subtick) { const u = rng(); yaw -= dyaw * u; pitch -= dpitch * u; }
+    // the shot moment u between the shot tick (0) and the previous tick (1): uniform (the replay default) or drawn
+    // by o.uFn (the flick-shot analysis)
+    if (o.uFn) { const u = o.uFn(rng, s); yaw -= dyaw * u; pitch -= dpitch * u; }
+    else if (o.subtick) { const u = rng(); yaw -= dyaw * u; pitch -= dpitch * u; }
     if (sig) { yaw += rng.normal(0, sig) / cp; pitch += rng.normal(0, sig); }
     const dir = BL.shotDirection(yaw, pitch, punch, offv);
     const r = BL.traceRay(env, s.eye, dir, { maxDist: s.w.range || 8192 });
@@ -179,7 +182,7 @@ const evalCfg = (name, cfg, set = sub) => {
   return v;
 };
 // default replay settings (chosen by --fit on the 40 matches; see docs/SIM.md "Ballistics validation")
-let REPLAY = { offset: 0, subtick: true, sigma: 0.3, sigmaPos: 8, shift: 4 / 64 };
+let REPLAY = { offset: 0, subtick: true, sigma: 0, sigmaPos: 8, shift: 4 / 64 };
 const fit = argv.includes('--fit');
 const bestOf = (names, key = 'll_hit') => names.reduce((a, b) => (variants[b][key] > variants[a][key] ? b : a));
 if (fit) {
@@ -216,12 +219,14 @@ if (fit) {
     ['spine_2_z', [46, 48, 50, 52], (v) => { const b = bone('spine_2'); b.stand.c = [b.stand.c[0], 0, v]; b.crouch.c = [b.crouch.c[0], 0, v - 18]; }],
     ['neck_z', [58.4, 60.4, 62.4], (v) => { const b = bone('neck_0'); b.stand.c = [b.stand.c[0], 0, v]; b.crouch.c = [b.crouch.c[0], 0, v - 18]; }],
     ['head_z', [63, 64.5, 66, 67.5, 69], (v) => { const b = bone('head_0'); b.stand.c = [b.stand.c[0], 0, v]; b.crouch.c = [b.crouch.c[0], 0, v - 18]; }],
+    // the head radius (the cited area fixed: a rounder head is shorter)
+    ['head_r', [4.2, 4.8, 5.3], (v) => { const b = bone('head_0'); b.r = v; b.len = Math.max(0, (b.area - 4 * Math.PI * v * v) / (2 * Math.PI * v)); }],
     ['arms_dx', [3, 0, -3, -6], (v) => { for (const b of arms) { b.stand.c = [armC[b.bone][0][0] + v, armC[b.bone][0][1], armC[b.bone][0][2] + cur.arms_dz]; b.crouch.c = [armC[b.bone][1][0] + v, armC[b.bone][1][1], armC[b.bone][1][2] + cur.arms_dz]; } }],
     ['arms_dz', [0, -4, -8], (v) => { for (const b of arms) { b.stand.c = [armC[b.bone][0][0] + cur.arms_dx, armC[b.bone][0][1], armC[b.bone][0][2] + v]; b.crouch.c = [armC[b.bone][1][0] + cur.arms_dx, armC[b.bone][1][1], armC[b.bone][1][2] + v]; } }],
   ];
   const arms = BL.BONES.filter((b) => b.group === 'arm');
   const armC = Object.fromEntries(arms.map((b) => [b.bone, [b.stand.c.slice(), b.crouch.c.slice()]]));
-  const cur = { spine_1_group: 'chest', spine_3_z: 59, spine_2_z: 52, neck_z: 58.4, head_z: 66, arms_dx: 0, arms_dz: 0 };   // = ballistics.js (arms relative); the anatomical guess was stomach / 53 / 48
+  const cur = { spine_1_group: 'chest', spine_3_z: 59, spine_2_z: 52, neck_z: 58.4, head_z: 66, head_r: 4.2, arms_dx: 0, arms_dz: 0 };   // = ballistics.js (arms relative); the anatomical guess was stomach / 53 / 48
   const setAll = (c) => { const keep = { ...cur }; Object.assign(cur, c); for (const [k, , f] of params) f(c[k]); Object.assign(cur, keep); };
   const geomFit = [];
   for (let pass = 0; pass < 2; pass++) {
@@ -245,6 +250,76 @@ if (fit) {
   for (const drop of [18, 14, 10]) { hb.crouch.c = [hc0[0], 0, hb.stand.c[2] - drop]; evalCfg(`crouch_head_drop${drop}_crouched_targets`, REPLAY, crouched); }
   hb.crouch.c = hc0;
 }
+// ---------------------------------------------------------------- flick shots (sub-tick moment of fast-view shots)
+// Shots fired while the view turns fast (>= 4 deg between the previous and the shot tick, 256 deg/s): where in the
+// tick was the bullet fired? The moment u (0 = shot tick, 1 = previous tick) is scored by the replay log-likelihood
+// of the recorded hurts: uniform (no timing), the recorded tick view, the moment of closest approach of the view
+// to the nearest enemy (head or chest point; u*), and u* + a timing jitter (Gaussian, ms).
+function flickShots() {
+  const angTo = (s, yawDeg, pitchDeg, q, hz) => {
+    const dx = q.x - s.eye.x, dy = q.y - s.eye.y, dz = q.z + hz - s.eye.z;
+    const L = Math.hypot(dx, dy, dz) || 1;
+    const y = yawDeg * D2R, p = pitchDeg * D2R;
+    const c = (Math.cos(p) * Math.cos(y) * dx + Math.cos(p) * Math.sin(y) * dy - Math.sin(p) * dz) / L;
+    return Math.acos(Math.max(-1, Math.min(1, c))) / D2R;
+  };
+  const viewStep = (s) => Math.hypot(((s.yaw[2] - s.yaw[1] + 540) % 360) - 180, s.pitch[2] - s.pitch[1]);
+  const fast = shots.filter((s) => !s.pen && viewStep(s) >= 4);
+  const all = shots.filter((s) => !s.pen);
+  const N = 32;
+  for (const s of fast) {
+    // closest approach of the view to an enemy's head / chest point along the tick (u from 0 at t to 1 at t-1)
+    const dyaw = ((s.yaw[2] - s.yaw[1] + 540) % 360) - 180, dp = s.pitch[2] - s.pitch[1];
+    let best = { a: Infinity, u: 0 };
+    for (const q of s.players) {
+      if (q.mate) continue;
+      for (const hz of [BL.HEAD_Z - BL.CROUCH_DROP * q.duck, BL.CHEST_Z - BL.CROUCH_DROP * q.duck]) {
+        for (let k = 0; k <= N; k++) {
+          const u = k / N, a = angTo(s, s.yaw[2] - dyaw * u, s.pitch[2] - dp * u, q, hz);
+          if (a < best.a) best = { a, u, pid: q.pid };
+        }
+      }
+    }
+    s.uStar = best.u; s.aMin = best.a;
+    s.aTick = Math.min(...s.players.filter((q) => !q.mate).flatMap((q) => [angTo(s, s.yaw[2], s.pitch[2], q, BL.HEAD_Z - BL.CROUCH_DROP * q.duck), angTo(s, s.yaw[2], s.pitch[2], q, BL.CHEST_Z - BL.CROUCH_DROP * q.duck)]), 180);
+    s.stepDeg = viewStep(s);
+  }
+  const reflect = (u) => { u = Math.abs(u); u = u % 2; return u > 1 ? 2 - u : u; };
+  const cfgs = [['uniform', { ...REPLAY, uFn: (rng) => rng() }], ['tick_view', { ...REPLAY, uFn: () => 0 }], ['closest_approach', { ...REPLAY, uFn: (rng, s) => s.uStar }]];
+  for (const ms of [2, 4, 8, 16]) cfgs.push([`closest_approach_jitter_${ms}ms`, { ...REPLAY, uFn: (rng, s) => reflect(s.uStar + rng.normal(0, ms / 1000 * 64)) }]);
+  const res = {};
+  const hurts = all.filter((s) => s.hit);
+  const hurtsFast = fast.filter((s) => s.hit);
+  for (const [name, cfg] of cfgs) {
+    let llh = 0, pr = 0, ph = 0, prOut = 0, nOut = 0;
+    for (const s of fast) {
+      const r = replay(s, { ...cfg, samples: 32, seed: s.r[col.tick] * 31 + s.r[col.pid] + 7 });
+      llh += Math.log(s.hit ? clampP(r.p) : 1 - clampP(r.p));
+      pr += r.p; ph += r.groups.head || 0;
+      if (s.aTick > 10) { prOut += r.p; nOut++; }
+    }
+    res[name] = { ll_hit: r4(llh / fast.length), pred_hits: Math.round(pr), pred_head_share: r4(ph / Math.max(1e-9, pr)), pred_hits_no_enemy_within_10deg_of_tick_view: Math.round(prOut) };
+    console.log(`flick shots ${name}: ${JSON.stringify(res[name])}`);
+  }
+  const q = (a) => { const x = a.slice().sort((p, r) => p - r); const at = (f) => r4(x[Math.min(x.length - 1, Math.floor(f * x.length))]); return x.length ? { p10: at(0.1), p25: at(0.25), p50: at(0.5), p75: at(0.75), p90: at(0.9), n: x.length } : null; };
+  const outTick = (s) => s.aTick > 10;
+  const best = Object.entries(res).reduce((a, b) => (b[1].ll_hit > a[1].ll_hit ? b : a))[0];
+  return {
+    note: 'gun shots (no wallbang) with the view turning >= 4 deg between the previous and the shot tick (>= 256 deg/s); u = moment of the shot between the shot tick (0) and the previous tick (1); variants scored by the replay log-likelihood of the recorded hurts (32 bullets per shot)',
+    n_shots: fast.length, share_of_gun_shots: r4(fast.length / all.length),
+    hurts: hurtsFast.length, share_of_gun_hurts: r4(hurtsFast.length / Math.max(1, hurts.length)),
+    head_share_of_their_hurts: r4(hurtsFast.filter((s) => s.hitGroup === 'head').length / Math.max(1, hurtsFast.length)),
+    hurts_with_no_enemy_within_10deg_of_tick_view: hurtsFast.filter(outTick).length,
+    all_hurts_with_no_enemy_within_10deg_of_tick_view: hurts.filter((s) => { const a = Math.min(...s.players.filter((z) => !z.mate).flatMap((z) => [angTo(s, s.yaw[2], s.pitch[2], z, BL.HEAD_Z - BL.CROUCH_DROP * z.duck), angTo(s, s.yaw[2], s.pitch[2], z, BL.CHEST_Z - BL.CROUCH_DROP * z.duck)]), 180); return a > 10; }).length,
+    view_step_deg: q(fast.map((s) => s.stepDeg)), view_step_deg_hurts: q(hurtsFast.map((s) => s.stepDeg)),
+    closest_approach_deg: q(fast.map((s) => s.aMin)), closest_approach_deg_hurts: q(hurtsFast.map((s) => s.aMin)),
+    u_star: q(fast.map((s) => s.uStar)), u_star_hurts: q(hurtsFast.map((s) => s.uStar)),
+    view_past_target_at_tick_deg_hurts: q(hurtsFast.map((s) => s.aTick)),
+    variants: res, best,
+  };
+}
+const flickRes = argv.includes('--flick') || !argv.includes('--no-flick') ? flickShots() : null;
+if (argv.includes('--flick-only')) { console.log(JSON.stringify(flickRes, null, 1)); process.exit(0); }
 if (fit || argv.includes('--recoil-check')) {
   // recoil of rifle sprays (shots 2+ of a pull): the reconstructed recoil table (a PROXY, see ballistics.js) scaled
   // per axis; x0 horizontal = the modelled sideways kick carries no information about where pro bullets went
@@ -313,6 +388,10 @@ for (const [lo, hi] of [[0, 0.02], [0.02, 0.1], [0.1, 0.25], [0.25, 0.5], [0.5, 
   const z = pop.filter((s) => s.pred.p >= lo && s.pred.p < hi);
   cal.reliability.push({ p_lo: lo, p_hi: Math.min(1, hi), ...agg(z) });
 }
+// killing shots (a hurt whose victim is dead on the shot tick; hits[4], aim.json cache v2) against the others: the
+// killing shots are where most pro headshots are
+const killShot = (s) => s.hits.some((h) => h[4] === 1 && !s.players.find((q) => q.pid === h[0] && q.mate));
+cal.by_kill = { killing_shots: agg(pop.filter(killShot)), other_shots: agg(pop.filter((s) => !killShot(s))) };
 // split check: the same numbers on the val + test matches only
 cal.val_test = agg(pop.filter((s) => s.split === 'val' || s.split === 'test'));
 
@@ -322,6 +401,43 @@ let explained = 0;
 for (const s of outside) explained += replay(s, { ...REPLAY, samples: 16 }).p;
 cal.hits_outside_population = { n: outside.length, pred_hits: r4(explained), note: 'hurts by shots without an enemy within 10 deg of the view (sprays dragged off the reference points, very close targets)' };
 cal.wallbang_hurts = shots.filter((s) => s.pen).length;
+
+// ---------------------------------------------------------------- pull continuation (cs2bot/stats/aim_engaged.py fits it)
+// Per gun shot at an enemy within 10 deg (the population): where the bullet went without the spread (the recorded
+// view + the reconstructed bullet punch) relative to the target's head centre (deg), the inaccuracy (rad), the distance
+// and whether the trigger stays down for another bullet (the shooter's next shot with the same weapon within 1.5 cycle
+// times); rows for the fit of the pull length in aim_engaged.pull_block.
+const pullRowsPath = arg('pull-rows', null);
+if (pullRowsPath) {
+  const byKey = new Map();
+  for (const s of shots) { const k = s.match + ':' + s.r[col.pid]; if (!byKey.has(k)) byKey.set(k, []); byKey.get(k).push(s); }
+  for (const arr of byKey.values()) {
+    arr.sort((a, b) => a.r[col.tick] - b.r[col.tick]);
+    for (let i = 0; i < arr.length; i++) {
+      const s = arr[i], nx = arr[i + 1];
+      s.cont = !!nx && nx.wid === s.wid && nx.r[col.tick] - s.r[col.tick] <= 1.5 * s.w.cycle_time * 64 + 1;
+    }
+  }
+  const rows = [];
+  for (const s of pop) {
+    const q = s.players.find((z) => z.pid === s.tgt);
+    if (!q) continue;
+    const g = s._gun || (s._gun = gunAt(s));
+    const bp = g.bulletPunch();
+    const ducking = s.duck > 0.5;
+    const pen = g.penalty(s.w, s.wid, s.mode, ducking);
+    const inacc = BL.inaccuracy(s.w, s.mode, pen, { speed: s.speed, walking: s.walk, grounded: s.ground, ducking, scoped: s.scoped });
+    const hz = q.z + BL.HEAD_Z - BL.CROUCH_DROP * q.duck;
+    const dx = q.x - s.eye.x, dy = q.y - s.eye.y, dz = hz - s.eye.z, hd = Math.hypot(dx, dy);
+    const ty = Math.atan2(dy, dx) / D2R, tp = -Math.atan2(dz, hd) / D2R;
+    const yaw = s.yaw[2] + bp.yaw, pitch = s.pitch[2] + bp.pitch;
+    const eh = (((yaw - ty + 540) % 360) - 180) * Math.cos(tp * D2R), ev = pitch - tp;
+    const killed = s.hits.some((h) => h[4] === 1 && h[0] === q.pid);
+    rows.push([s.split === 'train' ? 0 : s.split === 'val' ? 1 : 2, s.cat, r4(eh), r4(ev), r4(hd), r4(inacc), q.duck > 0.5 ? 1 : 0, pullIndex(s), s.cont ? 1 : 0, killed ? 1 : 0, s.hit ? 1 : 0, r4(s.speed / (s.scoped && s.w.max_speed_alt ? s.w.max_speed_alt : s.w.max_speed))]);
+  }
+  await fs.writeFile(pullRowsPath, JSON.stringify({ columns: ['split', 'cat', 'bullet_h_err_head_deg', 'bullet_v_err_head_deg', 'hdist', 'inacc_rad', 'target_crouched', 'bullet_of_pull', 'next_bullet', 'killed_target', 'hit', 'speed_frac'], rows }));
+  console.log(`pull rows: ${rows.length} -> ${pullRowsPath}`);
+}
 
 // ---------------------------------------------------------------- recoil compensation of pro sprays
 // eye vertical error to the target's head vs the model's bullet punch: ev = a + c * (-punch_pitch); c = 1 means the
@@ -376,13 +492,14 @@ pick((s) => s.hit && s.cat === 'sniper' && topIs(s, s.hitGroup, 0.5), 1);
 pick((s) => !s.hit && s.pred.p <= 0.01 && s.tdist > 800, 3);
 const exOut = examples.map((s) => ({
   weapon: s.wid, eye: s.eye, yaw: s.yaw[2 + best], pitch: s.pitch[2 + best], duck: s.duck, speed: s.speed, walk: s.walk, grounded: s.ground, scoped: s.scoped,
-  hist: s.hist, players: s.players.map((q) => ({ pid: q.pid, mate: q.mate, x: q.x, y: q.y, z: q.z, duck: q.duck, yaw: q.yaw })),
+  // the players where the replay put them (lag compensation: REPLAY.shift back along their velocity)
+  hist: s.hist, players: s.players.map((q) => ({ pid: q.pid, mate: q.mate, x: r4(q.x - q.vx * (REPLAY.shift || 0)), y: r4(q.y - q.vy * (REPLAY.shift || 0)), z: q.z, duck: q.duck, yaw: q.yaw })),
   actual: { hit: s.hit, pid: s.hitPid, hitgroup: s.hitGroup }, pred_p: r4(s.pred.p), dist: s.tdist,
 }));
 
 const out = {
   version: 1, created: new Date().toISOString().slice(0, 10), samples_per_shot: NS, n_shots: shots.length, n_population: pop.length, n_population_annotated_visible: popVis.length,
-  replay: REPLAY, variants, calibration: cal, recoil_compensation: compensation, examples: exOut,
+  replay: REPLAY, variants, calibration: cal, recoil_compensation: compensation, examples: exOut, flick_shots: flickRes,
   model: { recoil: BL.RECOIL, move: BL.MOVE, eye: [BL.EYE_STAND, BL.EYE_DUCK], bones: BL.BONES.map((b) => ({ bone: b.bone, group: b.group, area: b.area, r: b.r, len: Math.round(b.len * 100) / 100 })) },
   runtime_s: Math.round((performance.now() - t0) / 100) / 10,
 };
@@ -395,5 +512,6 @@ console.log('by shot index', cal.by_shot_index.map((x) => `${x.shots}: ${x.pred}
 console.log('by gap', cal.by_gap.map((x) => `${x.gap_ticks}: ${x.pred}/${x.actual} (${x.n})`).join(', '));
 console.log('reliability', cal.reliability.map((x) => `${x.p_lo}-${x.p_hi}: ${x.pred}/${x.actual} (${x.n})`).join(', '));
 console.log('stance', JSON.stringify(cal.target_stance));
+console.log('killing shots', JSON.stringify(cal.by_kill));
 console.log('compensation by shot', JSON.stringify(compensation.by_shot));
 if (outPath) { await fs.writeFile(outPath, JSON.stringify(out)); console.log(`wrote ${outPath} in ${out.runtime_s} s`); }
