@@ -8,6 +8,9 @@ Panels:
   2. Crosshair error to the head at the first shot of an engagement by distance: pro (aim.json shots) vs bot (the
      simulator summary's aim block), median with the 25-75% band.
   3. Rifle hit rate by shot index within the trigger pull: pro (actual hits of the replay population) vs bot.
+  4. The trigger checked on the pros' own crosshair trajectories (val + test appearances, aim.json trigger.check): the
+     head error at the first shot, pro vs the fitted trigger hazard vs a trigger at the measured time wherever the
+     crosshair is (the previous bots' rule).
 """
 import argparse
 import json
@@ -44,7 +47,7 @@ def main():
     aim = json.load(open(ROOT / "web/data/stats/aim.json"))
     sim = json.load(open(args.sim))
     cal = aim["ballistics"]["calibration"]
-    fig, axs = plt.subplots(1, 3, figsize=(15, 4.6), dpi=130)
+    fig, axs = plt.subplots(1, 4, figsize=(20, 4.6), dpi=130)
     fig.patch.set_facecolor("white")
 
     # 1. predicted vs actual pro hit rate by distance
@@ -94,6 +97,24 @@ def main():
     style(ax, "Rifle hit rate by bullet of the trigger pull", "bullet number in the pull", "hit rate per shot (%)")
     ax.legend(fontsize=8, frameon=False, loc="upper right")
     ax.set_ylim(0, None)
+
+    # 4. the trigger on the pros' own trajectories
+    ax = axs[3]
+    tr = aim.get("trigger")
+    if tr:
+        ck = tr["check"]["val_test"]
+        qs = ("p10", "p25", "p50", "p75", "p90")
+        xq = [10, 25, 50, 75, 90]
+        for case, ls in (("aimed", "-"), ("flick", ":")):
+            h = ck[case]["head_error_deg_first_shot"]
+            ax.plot(xq, [h["pro"][q] for q in qs], ls, color=BLUE, lw=2, marker="o", ms=5, label=f"{case}: pro")
+            ax.plot(xq, [h["model"][q] for q in qs], ls, color=ORANGE, lw=2, marker="o", ms=5, label=f"{case}: trigger hazard")
+            ax.plot(xq, [h["time_only"][q] for q in qs], ls, color=INK2, lw=1.5, marker="o", ms=4, mfc="white", label=f"{case}: at the measured time")
+        ax.set_yscale("log")
+        ax.text(0.0, 1.0, f"{ck['n_engagements']:,} val + test appearances with a first shot, recorded crosshair trajectories",
+                transform=ax.transAxes, ha="left", va="bottom", fontsize=7.5, color=INK2)
+    style(ax, "Trigger on the pros' own crosshair paths", "quantile (%)", "head error at the first shot (°, log)")
+    ax.legend(fontsize=7, frameon=False, loc="upper left", ncol=1)
 
     fig.text(0.01, 0.01, f"Pro: 40 annotated matches (aim.json). Bot: {sim.get('rounds')} rounds of {sim.get('scenario')} ({Path(args.sim).name}), rule brains.",
              fontsize=8, color=INK2)
