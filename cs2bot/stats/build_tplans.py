@@ -586,6 +586,80 @@ def switch_block(rows):
     return out
 
 
+HAZ_BIN_S = 10.0          # the commit hazard's baseline is piecewise constant in 10 s bins of round time
+
+
+def commit_samples(rows):
+    """Before the commit (or the censoring): 1 s intervals with the round time, the scoreboard numbers (T alive - CT
+    alive), the class and whether the commit happened in the interval."""
+    out = []
+    for r in rows:
+        cm = r["commit"]
+        end = cm["t"] if cm else r["censor"]
+        t = 0.0
+        while t < end - 1e-9:
+            dt = min(1.0, end - t)
+            nt, nc = alive_at(r, "T", t), alive_at(r, "CT", t)
+            if nt == 0:
+                break
+            ev = cm is not None and t + dt >= cm["t"] - 1e-9
+            out.append((r["split"], r["cls"], t, nt - nc, float(ev), dt))
+            t += dt
+    return out
+
+
+def commit_design(S, nb):
+    t = np.array([q[2] for q in S]); d = np.array([q[3] for q in S], float)
+    full = np.array([q[1] == "full" for q in S], float)
+    X = np.zeros((len(S), nb + 2))
+    X[np.arange(len(S)), np.minimum((t // HAZ_BIN_S).astype(int), nb - 1)] = 1.0
+    X[:, nb] = d
+    X[:, nb + 1] = full
+    return X
+
+
+def commit_hazard(R):
+    """When the team commits, as a hazard: h(t) = h0(t) exp(b d(t) + c [full]), h0 piecewise constant in 10 s bins of
+    round time, d = T alive - CT alive (scoreboard), fitted on train (Poisson likelihood of 1 s intervals, rounds without a
+    commit censored). The bots use it to re-time the copied plan: they commit when their accumulated hazard reaches the
+    one the pro team had accumulated at its commit (same class, so c cancels)."""
+    S = commit_samples(R)
+    nb = int(math.ceil(120 / HAZ_BIN_S))
+    X = commit_design(S, nb)
+    y = np.array([q[4] for q in S]); e = np.array([q[5] for q in S])
+    spl = np.array([q[0] for q in S])
+    tr = spl == "train"
+    w, se = poisson_fit(X[tr], y[tr], e[tr])
+    w0, _ = poisson_fit(X[tr][:, :nb], y[tr], e[tr])
+    ho = ~tr
+    # calibration on val + test: observed vs expected commits by the numbers difference
+    mu = e * np.exp(X @ w)
+    d = X[:, nb]
+    cal = {}
+    for lo, hi, nm in ((-5, -1, "behind"), (0, 0, "level"), (1, 5, "ahead")):
+        m = ho & (d >= lo) & (d <= hi)
+        cal[nm] = dict(observed=int(y[m].sum()), expected=r1(mu[m].sum()), exposure_s=r1(e[m].sum()))
+    return dict(definition=commit_hazard.__doc__.strip(), bin_s=HAZ_BIN_S,
+                log_h0=[r3(v) for v in w[:nb]], beta_alive_diff=r3(w[nb]), se_alive_diff=r3(se[nb]),
+                class_full=r3(w[nb + 1]), se_class_full=r3(se[nb + 1]),
+                events={sp: int(y[spl == sp].sum()) for sp in ("train", "val", "test")},
+                heldout_loglik=dict(model=r3(poisson_ll(X[ho], y[ho], e[ho], w)), time_only=r3(poisson_ll(X[ho][:, :nb], y[ho], e[ho], w0))),
+                calibration_val_test=cal, _w=w)
+
+
+def accumulated_hazard(r, H):
+    """The pro team's accumulated commit hazard at its commit (without the class term, which cancels)."""
+    nb = len(H["log_h0"])
+    acc, t = 0.0, 0.0
+    end = r["commit"]["t"]
+    while t < end - 1e-9:
+        dt = min(1.0, end - t)
+        d = alive_at(r, "T", t) - alive_at(r, "CT", t)
+        acc += math.exp(H["_w"][min(int(t // HAZ_BIN_S), nb - 1)] + H["_w"][nb] * d) * dt
+        t += dt
+    return acc
+
+
 def dwell_block(rows, NP, cls=None):
     """Holds before the commit (what the bots copy): their durations by whether the team saw an enemy (or the player
     was hurt) during the hold, per split (all classes, or one class)."""
@@ -672,6 +746,7 @@ def build(use_cache=True):
     train = [r for r in R if r["split"] == "train"]
     held = [r for r in R if r["split"] != "train"]
     W = ipcw(train)
+    H = commit_hazard(R)
     lib = []
     for r in train:
         if r["commit"] is None:
@@ -681,6 +756,7 @@ def build(use_cache=True):
             continue
         L_["w"] = round(W[id(r)], 3)
         L_["lanes"] = describe(r, NP)["lanes"]
+        L_["commit_H"] = round(accumulated_hazard(r, H), 4)
         lib.append(L_)
     desc = [describe(r, NP) for r in R]
     types, by = plan_types([d for d in desc if d["split"] == "train"])
@@ -698,6 +774,14 @@ def build(use_cache=True):
         grp = [[d["commit_t"] for d in trd if f(d) == lv] for lv in levels]
         grp = [g for g in grp if len(g) >= 5]
         dep[nm]["commit_t_kruskal_p"] = round(float(kruskal(*grp).pvalue), 4) if len(grp) >= 2 else None
+    # held out: do val + test rounds have the train plan groups and site split? (chi-square, train vs val + test)
+    hod = [d for d in desc if d["split"] != "train" and d["committed"]]
+    heldout = {}
+    for cls in ("full", "other"):
+        keys = sorted({f"{d['site']} {d['lanes']}" for d in trd + hod if d["cls"] == cls})
+        tab = [[sum(1 for d in dd if d["cls"] == cls and f"{d['site']} {d['lanes']}" == k) for k in keys] for dd in (trd, hod)]
+        heldout[cls] = dict(plan_type=chi2_independence(tab),
+                            site=chi2_independence([[sum(1 for d in dd if d["cls"] == cls and d["site"] == s_) for s_ in SITES] for dd in (trd, hod)]))
     # library: the IPCW-weighted commit times per class against the KM of train, val and test
     commit = {}
     for cls in ("full", "other"):
@@ -726,6 +810,7 @@ def build(use_cache=True):
             places="nav places of the simulator (nav.json; cs2bot/stats/navplaces.py = nav.js placeAt)",
             on_site="nav place BombsiteX inside the map.json bombsite outline",
             commit="target site = the plant site, else the site of the first T entry; commit time = the first T entry onto it",
+            commit_H="the pro team's accumulated commit hazard at its commit (commit_hazard, without the class term)",
             cls=t_class.__doc__.strip(),
             hold=f"holding an area (every position within +-{HOLD_WIN_S:g} s within {HOLD_LOCAL_U:g} u of the current one, "
                  f"build_movement.hold_local) for >= {HOLD_MIN_S:g} s; consecutive holds within {HOLD_LOCAL_U:g} u merged; spot = the "
@@ -740,8 +825,9 @@ def build(use_cache=True):
         library=lib,
         commit=commit,
         plant_t=plant,
+        commit_hazard={k: v for k, v in H.items() if not k.startswith("_")},
         switch=switch_block(R),
-        plan_types=dict(train=types, val_test=types_ho, by_situation=by, dependence_train=dep),
+        plan_types=dict(train=types, val_test=types_ho, by_situation=by, dependence_train=dep, train_vs_val_test=heldout),
         dwell=dwell_block(R, NP),
         dwell_full=dwell_block(R, NP, "full"),
         holding_share_pre_plant=holding_share(R),
@@ -766,6 +852,7 @@ def main(argv=None) -> int:
     for cls, c in out["commit"].items():
         print(cls, json.dumps(c))
     print("switch", json.dumps(out["switch"]))
+    print("commit hazard", json.dumps(out["commit_hazard"]))
     print("dependence", json.dumps(out["plan_types"]["dependence_train"]))
     print("dwell", json.dumps(out["dwell"]))
     print("holding share", out["holding_share_pre_plant"])

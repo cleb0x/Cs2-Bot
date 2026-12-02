@@ -45,10 +45,12 @@ export function prepareTPlans(doc, ctx) {
     });
     let plant = null;
     if (R.plant) { const q = snap(R.plant[0], R.plant[1], R.plant[2]); if (q) plant = { x: q.x, y: q.y, z: q.z, ai: q.ai }; }
-    lib.push({ id: R.id, cls: R.cls, site: R.site, lanes: R.lanes || '', commit: R.commit_t, plantT: R.plant_t, plant, w: R.w, players });
+    lib.push({ id: R.id, cls: R.cls, site: R.site, lanes: R.lanes || '', commit: R.commit_t, commitH: R.commit_H, plantT: R.plant_t, plant, w: R.w, players });
   }
   const sw = doc.switch && doc.switch.sim ? doc.switch.sim.w : null;
-  return { lib, switchW: sw, places };
+  const H = doc.commit_hazard;
+  const haz = H ? { bin: H.bin_s, h0: H.log_h0.map(Math.exp), beta: H.beta_alive_diff } : null;
+  return { lib, switchW: sw, places, haz };
 }
 
 // the team's buy class as the Ts know it at freeze end (build_tplans.t_class): >= 4 rifles / snipers = full
@@ -124,8 +126,17 @@ export class TPlanner {
       }
       if (!R) { R = cand[rng.weighted(cand.map((q) => q.w))]; assign = this._assign(R, mine, t0, true); }
     }
+    // the commit: the pro team's accumulated commit hazard at its commit (E) is what this team must accumulate, with its
+    // own numbers, before it commits (H); until then P.arrive is the predicted commit time (execute utility timing)
     const plan = { kind: 'T', name: `pro round ${R.id} (${R.site} ${R.lanes}, commit ${R.commit} s)`, site: R.site, arrive: R.commit, lib: R.id, cls,
-      smokes: 0, phase: 'default', entered: null, switched: null };
+      smokes: 0, phase: 'default', entered: null, switched: null, tc: R.commit, E: R.commitH, H: 0, hT: t0, commitAt: null, shift: 0 };
+    if (!TP.haz || R.commitH == null) { plan.commitAt = R.commit; plan.H = plan.E = 0; }
+    else if (t0 > 0) {
+      // a scenario that starts later: the hazard of the time before it, with the numbers it starts with
+      const d = mine.length - w.memory[this.b.team].enemiesAlive;
+      for (let tt = 0; tt < t0; tt += 1) plan.H += TP.haz.h0[Math.min(TP.haz.h0.length - 1, Math.floor(tt / TP.haz.bin))] * Math.exp(TP.haz.beta * d) * Math.min(1, t0 - tt);
+      if (plan.H >= plan.E) { plan.commitAt = t0; plan.shift = t0 - plan.tc; }
+    }
     mine.forEach((p, i) => {
       const m = this.b.mind(p.pid);
       const src = R.players[assign.idx[i]];
@@ -174,6 +185,7 @@ export class TPlanner {
   team() {
     const w = this.w, P = this.b.plan;
     if (P.phase === 'planted') return;
+    this._commitClock();
     if (!P.entered) {
       for (const pid of this.b.pids) {
         const p = w.byPid.get(pid);
@@ -191,13 +203,45 @@ export class TPlanner {
     if (this.rng() < 1 - Math.exp(-Math.exp(lh) * dt)) {
       const other = P.site === 'A' ? 'B' : 'A';
       P.switched = { t: w.t, from: P.site };
-      P.site = other; P.entered = null; P.arrive = w.t;
+      P.site = other; P.entered = null; P.arrive = w.t; if (P.commitAt == null) { P.commitAt = w.t; P.shift = w.t - P.tc; }
       for (const pid of this.b.pids) {
         const m = this.b.mind(pid);
         if (m.route) { m.route.steps = []; m.route.planter = false; m.route.plant = null; m.stop = 0; m.orphanGo = true; m.plantSpot = null; }
         m.dirty = true;
       }
     }
+  }
+
+  // the team's commit clock (8 Hz): accumulate h0(t) exp(beta d) with d = own alive - enemies alive (scoreboard); commit
+  // once it reaches the pro team's value at its commit. A pro-like course of numbers commits at the pro's time; picks
+  // bring it forward, losses push it back (tplans.json commit_hazard)
+  _commitClock() {
+    const w = this.w, P = this.b.plan, Z = this.TP.haz;
+    if (P.commitAt != null || !Z) return;
+    const t = w.t, dt = t - P.hT;           // round time (s since freeze end)
+    P.hT = t;
+    const nT = this.b.pids.filter((pid) => { const q = w.byPid.get(pid); return q && q.alive; }).length;
+    const d = nT - w.memory[this.b.team].enemiesAlive;
+    const rate = (tt) => Z.h0[Math.min(Z.h0.length - 1, Math.floor(tt / Z.bin))] * Math.exp(Z.beta * d);
+    if (dt > 0) P.H += rate(t - dt / 2) * dt;
+    if (P.H >= P.E) { P.commitAt = w.t; P.shift = w.t - P.tc; P.arrive = w.t; return; }
+    // predicted commit with the numbers as they are now (times the execute utility while it is not thrown yet)
+    if (P.phase === 'default') {
+      let left = P.E - P.H, tt = t;
+      while (left > 0 && tt < 200) {
+        const r = rate(tt), end = (Math.floor(tt / Z.bin) + 1) * Z.bin;
+        if (r * (end - tt) >= left) { tt += left / r; left = 0; } else { left -= r * (end - tt); tt = end; }
+      }
+      P.arrive = tt;
+    }
+  }
+
+  // sim time of a pro time tau: before his commit it is tau (cut at the bots' commit if that came first); after it,
+  // tau shifted by the difference between the commits; Infinity while the bots have not committed
+  _simTime(tau) {
+    const P = this.b.plan;
+    if (tau < P.tc) return P.commitAt != null ? Math.min(tau, P.commitAt) : tau;
+    return P.commitAt != null ? tau + P.shift : Infinity;
   }
 
   // the route intent of player p before the plant: { intent, goal, holdYaw, mode, action } or null
@@ -208,11 +252,16 @@ export class TPlanner {
     // advance along the pro's steps: a hold is left at the pro's time (absolute), at once if he arrives after it
     while (m.stop < steps.length) {
       const st = steps[m.stop];
+      // once the team has committed, what the pro did before his commit is over: from wherever the bot is he takes
+      // the shortest way to the pro's first step of the execute (a bot behind his pro's timeline cuts the route)
+      if (P.commitAt != null && st.tOut <= P.tc) { m.stop++; continue; }
       const here = this._reached(p, st);
       if (st.hold) {
-        if (w.t >= st.tOut) { m.stop++; continue; }
+        if (w.t >= this._simTime(st.tOut)) { m.stop++; continue; }
         break;
       }
+      // a step of the pro's execute waits for the team's commit
+      if (st.tIn >= P.tc && P.commitAt == null) break;
       // a via is passed once he stands in its place, or is closer to the next step than the via is (he went round it)
       const pl = w.nav.areas[p.ai] ? w.nav.areas[p.ai].place : '';
       const nx = steps[m.stop + 1];
@@ -229,7 +278,7 @@ export class TPlanner {
       const goal = m.plantSpot && m.plantSite === P.site ? m.plantSpot : null;
       const travel = goal ? Math.hypot(goal.x - p.x, goal.y - p.y) * 1.3 / 225 : 0;
       const routeDone = done || !R.planter;
-      if (zone && ((zone === P.site && routeDone && w.t >= P.arrive) || w.timeLeft() < plantS + travel)) {
+      if (zone && ((zone === P.site && routeDone && P.commitAt != null) || w.timeLeft() < plantS + travel)) {
         if (!goal || m.plantSite !== zone) {
           m.plantSite = zone;
           const lib = R.plant && S.plantSite(R.plant.x, R.plant.y, R.plant.z) === zone ? { ...R.plant } : null;
@@ -239,12 +288,20 @@ export class TPlanner {
         if (m.plantSpot) return { intent: 'plant', goal: m.plantSpot, action: 'plant', mode: 'run' };
       }
       // carrying the bomb without the planter's route (picked it up, or the team switched): onto the target site at the commit
-      if ((!R.planter || done) && w.t >= P.arrive - this._travel(p, P.site)) return this._toSite(p, m, P.site, 'push');
+      if ((!R.planter || done) && P.commitAt != null) return this._toSite(p, m, P.site, 'push');
     }
     if (!done) {
       const st = steps[m.stop];
       const d = Math.hypot(p.x - st.spot.x, p.y - st.spot.y);
       if (st.hold && this._reached(p, st)) return { intent: 'hold', goal: st.spot, holdYaw: st.spot.yaw, mode: 'walk' };
+      if (st.tIn >= P.tc && P.commitAt == null) {
+        // waiting for the commit before the pro's execute: hold where the last step left him
+        const prev = steps[m.stop - 1];
+        if (!m.waitAt || m.waitAt.k !== m.stop) m.waitAt = { k: m.stop, spot: prev ? prev.spot : { x: p.x, y: p.y, z: p.z, ai: p.ai, yaw: null } };
+        const q = m.waitAt.spot, dq = Math.hypot(p.x - q.x, p.y - q.y);
+        if (dq > 90) return { intent: 'rotate', goal: q, mode: 'run', dist: dq };
+        return { intent: 'hold', goal: q, holdYaw: q.yaw ?? null, mode: 'walk' };
+      }
       // the step onto the target site is a push (he takes the site where the pro stepped on it)
       return { intent: st.place === 'Bombsite' + P.site ? 'push' : 'rotate', goal: st.spot, mode: 'run', dist: d };
     }
@@ -253,8 +310,8 @@ export class TPlanner {
     // (a pro who outlived the plant ends his route where he was at the plant: if the bots have not planted by then,
     // he goes onto the site too)
     const last = steps[steps.length - 1];
-    const lateForPlant = R.plantT != null && w.t >= R.plantT;
-    if (!m.orphanGo && w.t >= P.arrive && (R.death != null || !last || P.switched || lateForPlant) && onSite(w, p) !== P.site) m.orphanGo = true;
+    const lateForPlant = R.plantT != null && w.t >= this._simTime(R.plantT);
+    if (!m.orphanGo && P.commitAt != null && (R.death != null || !last || P.switched || lateForPlant) && onSite(w, p) !== P.site) m.orphanGo = true;
     if (m.orphanGo) return this._toSite(p, m, P.site, 'push');
     if (last) {
       const d = Math.hypot(p.x - last.spot.x, p.y - last.spot.y);
@@ -291,6 +348,6 @@ export class TPlanner {
   resync(p, m) {
     const R = m.route;
     if (!R) return;
-    while (m.stop < R.steps.length && R.steps[m.stop].tOut <= this.w.t) m.stop++;
+    while (m.stop < R.steps.length && this._simTime(R.steps[m.stop].tOut) <= this.w.t) m.stop++;
   }
 }

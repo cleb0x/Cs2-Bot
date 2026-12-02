@@ -76,11 +76,11 @@ for (let i = 0; i < rounds; i++) {
       const body = w.bodies.get(p.pid);
       const hurt = !!(body && body.hurtBy && w.t - body.hurtBy.t < 3);
       if (!S.has(p.pid)) S.set(p.pid, []);
-      S.get(p.pid).push({ t: w.t - w.t0, x: p.x, y: p.y, c: teamSees || hurt });
+      S.get(p.pid).push({ t: w.t, x: p.x, y: p.y, c: teamSees || hurt });
       const s = onSite(w, p);
-      if (s && entry[s] == null) entry[s] = w.t - w.t0;
+      if (s && entry[s] == null) entry[s] = w.t;
     }
-    for (const p of w.players) if (p.team === 'T' && !p.alive && S.has(p.pid) && !S.get(p.pid).dead) { S.get(p.pid).dead = true; lastDeath = w.t - w.t0; }
+    for (const p of w.players) if (p.team === 'T' && !p.alive && S.has(p.pid) && !S.get(p.pid).dead) { S.get(p.pid).dead = true; lastDeath = w.t; }
   }
   if (w.bomb.state === 'planted' && plantT == null) { plantT = w.bomb.planted_t; plantSite = w.bomb.site; }
   // build_tplans.commit_of: the target site = the plant site (first entry onto it), else the first entry; censored
@@ -89,7 +89,7 @@ for (let i = 0; i < rounds; i++) {
   const commit = first ? { site: first, t: entry[first] } : null;
   const target = plantSite ? (entry[plantSite] != null ? { site: plantSite, t: entry[plantSite] } : null) : commit;
   const allDead = w.players.filter((p) => p.team === 'T').every((p) => !p.alive);
-  const end = w.t - w.t0;
+  const end = w.t;
   const censor = allDead ? Math.min(end, lastDeath || end) : end;
   let holdN = 0, holdT = 0;
   const durC = [], durN = [], nHolds = [];
@@ -107,7 +107,11 @@ for (let i = 0; i < rounds; i++) {
     }
     nHolds.push(n);
   }
-  res.push({ seed: seed0 + i, winner: w.winner, reason: w.reason, commit: target, first_entry: commit, censor, plant_t: plantT != null ? plantT - w.t0 : null,
+  const carrier = w.players.find((p) => p.team === 'T' && p.alive && p.has_bomb);
+  const endState = { T: w.players.filter((p) => p.team === 'T' && p.alive).length, CT: w.players.filter((p) => p.team === 'CT' && p.alive).length,
+    bomb: w.bomb.state, carrier_place: carrier ? w.nav.areas[carrier.ai]?.place ?? '' : null,
+    on_site: w.players.filter((p) => p.team === 'T' && p.alive && onSite(w, p)).length };
+  res.push({ seed: seed0 + i, winner: w.winner, reason: w.reason, commit: target, first_entry: commit, censor, end: endState, plant_t: plantT != null ? plantT - w.t0 : null,
     plant_site: plantSite, holdN, holdT, durC, durN, nHolds, plan: w.brainList.find((b) => b.team === 'T')?.plan?.name ?? null });
   if (!argv.includes('--quiet')) console.log(`round ${i + 1}/${rounds} seed ${seed0 + i}: ${w.winner} ${w.reason} commit ${target ? target.site + ' ' + target.t.toFixed(1) : '-'} plant ${plantT != null ? (plantT - w.t0).toFixed(1) : '-'}`);
 }
@@ -148,7 +152,7 @@ const summary = {
   holds_per_player_before_commit: { ...q(all('nHolds')), mean: Math.round(all('nHolds').reduce((a, b) => a + b, 0) / Math.max(1, all('nHolds').length) * 1000) / 1000 },
   hold_s: { contact: q(all('durC')), no_contact: q(all('durN')) },
   reasons: Object.fromEntries([...new Set(res.map((r) => r.reason))].map((k) => [k, Math.round(res.filter((r) => r.reason === k).length / res.length * 1000) / 1000])),
-  rounds_list: res.map((r) => ({ seed: r.seed, winner: r.winner, reason: r.reason, commit: r.commit, plant_t: r.plant_t, plant_site: r.plant_site, plan: r.plan })),
+  rounds_list: res.map((r) => ({ seed: r.seed, winner: r.winner, reason: r.reason, commit: r.commit, censor: r.censor, end: r.end, plant_t: r.plant_t, plant_site: r.plant_site, plan: r.plan })),
 };
 const P = pro.commit.full, D = pro.dwell;
 const f = (o) => (o ? `${o.p10} / ${o.p25} / ${o.p50} / ${o.p75} / ${o.p90}` : '-');
