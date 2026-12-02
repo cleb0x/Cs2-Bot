@@ -495,6 +495,93 @@ def post_kill(D):
     return out
 
 
+HOLD_WIN = 2 * HZ          # +-2 s
+HOLD_LOCAL_U = 150.0       # holding an area: every position within +-2 s is within this of the current one
+KNOT_QS = tuple(range(0, 96, 5)) + (96, 97, 98, 99, 99.5, 100)     # finer in the tail (the maximum is an outlier)
+
+
+def hold_local(D):
+    """True where the player holds an area: all his positions within +-2 s (16 Hz, every 4th sample, same life)
+    lie within HOLD_LOCAL_U of the current one. Same rule as web/js/sim/movestats.js (holdLocal)."""
+    x, y, brk = D["x"], D["y"], D["brk"]
+    mx = np.zeros(len(x), np.float32)
+    for lag in range(-HOLD_WIN, HOLD_WIN + 1, 4):
+        if lag == 0:
+            continue
+        d = np.hypot(life_shift(x, brk, lag, np.nan) - x, life_shift(y, brk, lag, np.nan) - y)
+        mx = np.maximum(mx, np.where(np.isfinite(d), d, 0.0))
+    return mx < HOLD_LOCAL_U
+
+
+def key_dir(D):
+    """(forward, right) key axes in {-1, 0, 1} from the real inputs."""
+    k = D["keys"].astype(np.int16)
+    return (k & 1) - ((k >> 1) & 1), ((k >> 3) & 1) - ((k >> 2) & 1)
+
+
+def hold_shuffle(D):
+    """Re-positioning while holding an area ('shuffle'): calm (no enemy seen, not hurt in 3 s, not firing), grounded
+    samples that are `hold_local`. Pros press movement keys in short taps with short gaps between them. Per weapon
+    group (sniper / other), from the key inputs: share of the time a movement key is pressed, durations of presses and
+    gaps (16 Hz episodes, quantile knots for the bots' draws), the key direction relative to the view (strafe only,
+    diagonal, forward only, back only), the walk key during presses, the share of lateral presses that reverse the
+    previous lateral press (gap < 2 s), and the distance from the 4 s mean position (the radius of the held area).
+    Validation (speed based, same rule as the bot recorder): mode shares and still episodes in this time."""
+    loc = hold_local(D) & ~D["seesE"] & (D["hurtAge"] >= CONTACT_HURT_S) & ~D["fire"] & D["grounded"]
+    f_, r_ = key_dir(D)
+    press = (f_ != 0) | (r_ != 0)
+    brk = D["brk"]
+    sn = D["cat"] == CATS.index("sniper")
+    life_id = np.cumsum(brk)
+    out = {}
+    for name, g in (("sniper", sn), ("other", ~sn), ("all", np.ones(len(sn), bool))):
+        sel = loc & g
+        st_p, ln_p = runs(sel & press, brk)
+        st_g, ln_g = runs(sel & ~press, brk)
+        m = sel & press
+        lat = np.array([np.sign(r_[a:a + n]).sum() for a, n in zip(st_p, ln_p)])
+        prev_end = np.r_[-10 ** 9, st_p[:-1] + ln_p[:-1]]
+        same = np.r_[False, life_id[st_p[1:]] == life_id[st_p[:-1]]] & (st_p - prev_end < 2 * HZ)
+        prev_lat = np.r_[0, lat[:-1]]
+        rv = same & (lat != 0) & (prev_lat != 0)
+        out[name] = dict(
+            n=int(sel.sum()), press_share=r3(press[sel].mean()),
+            press_s=quantiles(ln_p / HZ, nd=3) | {"n": int(len(ln_p))}, gap_s=quantiles(ln_g / HZ, nd=3) | {"n": int(len(ln_g))},
+            press_knots=[[q, r3(v)] for q, v in zip(KNOT_QS, np.percentile(ln_p / HZ, KNOT_QS))],
+            gap_knots=[[q, r3(v)] for q, v in zip(KNOT_QS, np.percentile(ln_g / HZ, KNOT_QS))],
+            dir_shares=dict(strafe=r3(np.mean((f_[m] == 0) & (r_[m] != 0))), diagonal=r3(np.mean((f_[m] != 0) & (r_[m] != 0))),
+                            forward=r3(np.mean((f_[m] == 1) & (r_[m] == 0))), back=r3(np.mean((f_[m] == -1) & (r_[m] == 0)))),
+            walk_share_press=r3(D["walk"][m].mean()), duck_share=r3(D["duck"][sel].mean()),
+            lateral_reverse_share=r3(np.mean(np.sign(lat[rv]) != np.sign(prev_lat[rv]))), n_lateral_pairs=int(rv.sum()),
+            modes=mode_shares(D, sel), still_s=quantiles(runs(sel & (D["spd"] < STILL_SPEED), brk)[1] / HZ, nd=3))
+    # spread around the 4 s mean position (all groups)
+    x, y = D["x"], D["y"]
+    sx, sy, n = np.zeros(len(x)), np.zeros(len(x)), np.zeros(len(x))
+    for lag in range(-HOLD_WIN, HOLD_WIN + 1, 2):
+        xs, ys = life_shift(x, brk, lag, np.nan), life_shift(y, brk, lag, np.nan)
+        ok = np.isfinite(xs)
+        sx += np.where(ok, xs, 0); sy += np.where(ok, ys, 0); n += ok
+    dc = np.hypot(x - sx / n, y - sy / n)[loc]
+    out["radius_u"] = quantiles(dc, nd=1)
+    # ducking while holding: a standing holder starts to duck at a constant rate (duck episodes in the held area per
+    # second of standing hold time; an episode the player brings into the hold counts too) and stays down for a
+    # duration drawn from those episodes (cut by the end of the hold); the duck share follows as
+    # rate x E[duration] / (1 + rate x E[duration])
+    dk = loc & D["duck"]
+    st_d, ln_d = runs(dk, brk)
+    began = ~brk[st_d] & loc[np.maximum(st_d - 1, 0)]
+    stand_s = (loc & ~D["duck"]).sum() / HZ
+    rate = len(st_d) / max(stand_s, 1e-9)
+    ed = float((ln_d / HZ).mean())
+    out["duck"] = dict(rate_per_s=r3(rate), share_began_standing=r3(began.mean()), duck_s=quantiles(ln_d / HZ, nd=3) | {"n": int(len(ln_d)), "mean": r3(ed)},
+                       duck_knots=[[q, r3(v)] for q, v in zip(KNOT_QS, np.percentile(ln_d / HZ, KNOT_QS))],
+                       share=r3(D["duck"][loc].mean()), share_model=r3(rate * ed / (1 + rate * ed)),
+                       share_still=r3(D["duck"][loc & (D["spd"] < STILL_SPEED)].mean()))
+    out["share_of_alive_time"] = r3(loc.mean())
+    out["by_split_press_share"] = {s: r3(press[loc & (D["spl"] == k)].mean()) for k, s in enumerate(("train", "val", "test"))}
+    return out
+
+
 LIB_MAX = 5000
 PEEK_FEATURES = ["dist_known", "info_age", "sniper", "hp", "advantage", "side_T", "planted"]
 PEEK_COLS = ["speed_frac", "walk", "crouch", "jump", "overshoot_u", "back", "dwell_s"]
@@ -555,11 +642,13 @@ def peeks(D):
         sel = keep
     lib = np.concatenate([feats[sel], prof[sel], typ[sel][:, None]], 1)
     lib_rows = [[round(float(v), 2) for v in r] for r in lib]
-    # what situation leads to each type (pooled): medians of the features per type
-    situ = {nm: {fn: r3(np.median(feats[ok & (typ == k), c])) for c, fn in enumerate(PEEK_FEATURES)} for k, nm in enumerate(names)}
-    return dict(n=int(len(i)), type_mix=mix, by_type=by_type, speed_frac=quantiles(f, nd=2), overshoot_u=quantiles(o8, nd=0),
+    # what situation leads to each type: the mix by own weapon, HP, distance to the known enemy, numbers (pooled)
+    groups = {"sniper": feats[:, 2] > 0, "rifle_or_other": feats[:, 2] == 0, "hp_le_50": feats[:, 3] <= 50, "hp_gt_50": feats[:, 3] > 50,
+              "known_lt_600": dist_known < 600, "known_600_1200": (dist_known >= 600) & (dist_known < 1200), "known_ge_1200": dist_known >= 1200,
+              "no_known_enemy": ~np.isfinite(dist_known), "outnumbered": feats[:, 4] < 0, "even": feats[:, 4] == 0, "advantage": feats[:, 4] > 0}
+    by_situ = {g: {nm: r3(np.mean(typ[m] == k)) for k, nm in enumerate(names)} | {"n": int(m.sum())} for g, m in groups.items()}
+    return dict(n=int(len(i)), type_mix=mix, by_type=by_type, type_mix_by_situation=by_situ, speed_frac=quantiles(f, nd=2), overshoot_u=quantiles(o8, nd=0),
                 share_back=r3(back.mean()), share_walk=r3(wk.mean()), share_crouch=r3(dk.mean()), share_jump=r3(jp.mean()),
-                situation_by_type=situ,
                 type_mix_by_split={s: {nm: r3(np.mean(typ[D["spl"][i] == si] == k)) for k, nm in enumerate(names)}
                                    for si, s in enumerate(("train", "val", "test"))},
                 library=dict(features=PEEK_FEATURES, profile=PEEK_COLS + ["type"], types=names, rows=lib_rows))
@@ -603,6 +692,7 @@ def geometry(D, R, tmp: Path):
     clear = C[:, 1]
     turn = C[:, 2]
     tb = [15, 45, 90, 180]
+    line = corner_line(C, np.array([np.nan if v is None else v for v in g["walked"]], float), spl, tb)
     out = dict(n_windows=int(len(W)), ratio=quantiles(ratio, nd=3) | {"mean": r3(np.nanmean(ratio)), "n": int(np.isfinite(ratio).sum())},
                ratio_by_split={s: quantiles(ratio[spl == k], nd=3) for k, s in enumerate(("train", "val", "test"))},
                corners=dict(n=int(len(C)), all=quantiles(clear, nd=1), danger=quantiles(clear[danger], nd=1) | {"n": int(danger.sum())},
@@ -616,8 +706,51 @@ def geometry(D, R, tmp: Path):
                             # the bots draw per corner from these (train, by the turn of the corner)
                             turn_edges=tb,
                             quantile_knots_by_turn=[[[q, r3(np.percentile(clear[(spl[wi] == 0) & (turn >= tb[k]) & (turn < tb[k + 1])], q))]
-                                                     for q in (0, 5, 10, 25, 50, 75, 90, 95, 100)] for k in range(3)]))
+                                                     for q in (0, 5, 10, 25, 50, 75, 90, 95, 100)] for k in range(3)],
+                            line=line))
     return out
+
+
+LINE_BINS = [0, 25, 50, 100, 200, 400, 800]
+
+
+def corner_line(C, walked, spl, tb):
+    """A pro takes one line through a series of corners: the clearance quantiles (u, within the corner's turn bin, train)
+    of consecutive corners of a window are correlated, more so the closer they are along the walk. Normal scores
+    z = Phi^-1(u); per bin of the walked distance between the two corners' closest points (index gap x walked / 24),
+    the Pearson correlation of z; fitted rho(ds) = s (a + (1 - a) exp(-ds / L)) (least squares over the bins, weighted
+    by the pair counts): s < 1 is the part of each corner's clearance that is its own (a nugget), a the part shared by
+    the whole line, L the distance over which the rest decorrelates. The bots draw z along their path with exactly
+    this correlation (gait.js shapePath)."""
+    from scipy.stats import norm
+    wi = C[:, 0].astype(int)
+    tr = spl[wi] == 0
+    u = np.full(len(C), np.nan)
+    for k in range(3):
+        m = tr & (C[:, 2] >= tb[k]) & (C[:, 2] < tb[k + 1])
+        r = np.argsort(np.argsort(C[m, 1], kind="stable"), kind="stable")
+        u[m] = (r + 0.5) / max(1, m.sum())
+    z = norm.ppf(u)
+    same = (wi[1:] == wi[:-1]) & np.isfinite(z[1:]) & np.isfinite(z[:-1])
+    ds = np.abs(C[1:, 3] - C[:-1, 3]) * walked[wi[1:]] / 24.0
+    bins, rho, cnt, mid = [], [], [], []
+    for lo, hi in zip(LINE_BINS[:-1], LINE_BINS[1:]):
+        m = same & (ds >= lo) & (ds < hi)
+        if m.sum() < 200:
+            continue
+        bins.append([lo, hi]); rho.append(float(np.corrcoef(z[:-1][m], z[1:][m])[0, 1])); cnt.append(int(m.sum()))
+        mid.append(float(np.median(ds[m])))
+    rho, cnt, mid = np.array(rho), np.array(cnt), np.array(mid)
+    best = None
+    for s_ in np.linspace(0.5, 1.0, 51):
+        for a in np.linspace(0, 0.9, 46):
+            for L_ in np.arange(10, 801, 10):
+                e = float(np.sum(cnt * (s_ * (a + (1 - a) * np.exp(-mid / L_)) - rho) ** 2))
+                if best is None or e < best[0]:
+                    best = (e, s_, a, L_)
+    _, s_, a, L_ = best
+    return dict(s=r3(s_), a=r3(a), L_u=float(L_), bins=bins, ds_median=[round(float(v), 1) for v in mid], rho=[r3(v) for v in rho],
+                n_pairs=cnt.tolist(), fit=[r3(s_ * (a + (1 - a) * np.exp(-v / L_))) for v in mid])
 
 
 def first_contacts(match_list) -> dict:
@@ -696,7 +829,8 @@ def build(match_list, use_cache=True, tmp: Path | None = None) -> dict:
     ch = crouch_hold(D)
     stp = stops(D, R, v)
     pk_ = post_kill(D)
-    print(f"crouch, stops, post-kill ({time.time() - t0:.0f} s)", flush=True)
+    hs = hold_shuffle(D)
+    print(f"crouch, stops, post-kill, hold shuffle ({time.time() - t0:.0f} s)", flush=True)
     pk = peeks(D)
     print(f"peeks {pk['n']} ({time.time() - t0:.0f} s)", flush=True)
     geo = geometry(D, R, tmp or (CACHE / "tmp"))
@@ -708,12 +842,14 @@ def build(match_list, use_cache=True, tmp: Path | None = None) -> dict:
         rounds=nrounds, samples=int(len(D["k"])), sample_hz=HZ,
         definitions=dict(still_speed=STILL_SPEED, moving_speed=MOVE_SPEED, speed_bins=SPEED_BINS[:-1],
                          modes="still < 10 u/s; moving > 30 u/s: crouch (ducking), walk (walk key), run; 10-30 u/s uncounted"),
-        modes=modes, speed_hist=sh, episodes=episodes, gait=gait, crouch_hold=ch, stops=stp, post_kill=pk_,
+        modes=modes, speed_hist=sh, episodes=episodes, gait=gait, crouch_hold=ch, stops=stp, post_kill=pk_, hold=hs,
         peeks=pk, path=geo, first_contact=fc,
         notes=dict(
             gait="d_eff = min over living enemies of max(0, distance to the team-memory position - v x info age); the team memory is "
                  "web/js/brain/knowledge.js TeamMemory (seen by any teammate, heard, spawn centroid at t = 0). P(walk) = sigmoid(w . x) "
                  "fitted on train moving samples; bots draw a habit threshold per leg (logistic) and walk while sigmoid(w . x) exceeds it.",
+            hold="holding an area: positions within 150 u over +-2 s, calm, grounded; presses / gaps of the WASD keys (16 Hz episodes); "
+                 "the bots draw press and gap durations and the key direction per press from these (gait.js).",
             crouch_hold="calm still stretches (no enemy seen, not hurt in 3 s, not firing) of >= 1 s; crouched_by = share of holds crouched by t s.",
             path="3 s moving windows; ratio = walked / nav shortest path; corner clearance = closest approach of the walked line to each funnel "
                  "corner (turn >= 15 deg) of the shortest path, same route only (ratio <= 1.6); danger = d_eff < hear_radius at the closest point.",
