@@ -40,6 +40,17 @@ function qfn(q, lo = null, hi = null) {
     return k[k.length - 1][1];
   };
 }
+// piecewise-linear term at x over knots (clamped at the ends), as cs2bot/stats/aim_engaged.py knot_index
+export function knotAt(knots, coef, x) {
+  const n = knots.length;
+  if (x <= knots[0]) return coef[0];
+  if (x >= knots[n - 1]) return coef[n - 1];
+  let i = 0;
+  while (i + 2 < n && x >= knots[i + 1]) i++;
+  const f = (x - knots[i]) / (knots[i + 1] - knots[i]);
+  return coef[i] * (1 - f) + coef[i + 1] * f;
+}
+
 // linear interpolation in log amplitude over a table [{ A, ... }]
 function tableAt(rows, A, key) {
   if (A <= rows[0].A) return rows[0][key];
@@ -86,6 +97,12 @@ export function makeAimModel(aim) {
     return { w: a.omega_rad_s + (b.omega_rad_s - a.omega_rad_s) * f, sh: a.sd_h_deg + (b.sd_h_deg - a.sd_h_deg) * f, sv: a.sd_v_deg + (b.sd_v_deg - a.sd_v_deg) * f };
   };
   const steps = new Map();
+  const tz = aim.trigger || null, rp = aim.repull || null, pulls = aim.pulls || null, pc = pulls ? pulls.continuation : null;
+  // piecewise-linear quantile function through the measured p2..p98
+  const q7 = (q) => { const k = [[0, q.p2], [0.1, q.p10], [0.25, q.p25], [0.5, q.p50], [0.75, q.p75], [0.9, q.p90], [1, q.p98]]; return (u) => { for (let i = 1; i < k.length; i++) if (u <= k[i][0]) return k[i - 1][1] + (k[i][1] - k[i - 1][1]) * (u - k[i - 1][0]) / (k[i][0] - k[i - 1][0]); return k[k.length - 1][1]; }; };
+  const fs = aim.ballistics && aim.ballistics.flick_shots;
+  const jm = fs && /closest_approach_jitter_(\d+)ms/.exec(fs.best || '');
+  const jitterMs = fs && fs.best === 'closest_approach' ? 0 : jm ? +jm[1] : null;
   // measured tracking sd (deg, mean-removed runs, h and v pooled) at the target's distance, interpolated over the
   // measured distance bands
   const ouSdAt = (d) => {
@@ -97,7 +114,8 @@ export function makeAimModel(aim) {
   };
   const rows = fl.endpoint_table.filter((r) => r.A <= 80);
   // correction threshold distribution: P(threshold <= e) = measured share of flicks corrected with error e left
-  const trig = cor.trigger_by_end_error.map((b) => [(b.lo + b.hi) / 2, b.share_corrected]);
+  // (among the flicks followed by a shot when measured: the body always means to shoot its target)
+  const trig = (cor.trigger_by_end_error_given_shot || cor.trigger_by_end_error).map((b) => [(b.lo + b.hi) / 2, b.share_corrected]);
   const ap = aim.aim_point;
   const adj = aim.aimed_adjust.by_amplitude;
   return {
@@ -151,6 +169,54 @@ export function makeAimModel(aim) {
       return st;
     },
     lagTau: aim.tracking.lag_law.tau_s,
+    // the trigger (aim.json trigger, cs2bot/stats/aim_engaged.py): a readiness time after the appearance, then a pull
+    // hazard of the crosshair error (units at the target), the view speed, the own speed and the distance
+    readiness: tz ? (aimed, rng, cat) => { const R = tz.readiness_lognormal, r = cat === 'sniper' && R.sniper ? R.sniper : aimed ? R.aimed : R.flick; return Math.exp(rng.normal(r.mu, r.sigma)); } : null,
+    triggerRate: tz ? (cat, e, v, s, d) => {
+      const ci = tz.categories.indexOf(cat), inp = { e, v, s, d };
+      let x = tz.coef.b[ci < 0 ? tz.categories.indexOf('rifle') : ci];
+      for (const k of Object.keys(tz.knots)) x += knotAt(tz.knots[k], tz.coef[k], inp[k]);
+      return Math.exp(x);
+    } : null,
+    // re-pulls (aim.json repull): the hazard of the next pull after a release, by the time since the last shot
+    repullRate: rp ? (cat, e, v, d, tau) => {
+      const ci = rp.categories.indexOf(cat);
+      const k = rp.knots, c = rp.coef;
+      return Math.exp(c.b[ci < 0 ? rp.categories.indexOf('rifle') : ci] + knotAt(k.e, c.e, e) + knotAt(k.v, c.v, v) + knotAt(k.d, c.d, d) + knotAt(k.tau, c.tau, tau));
+    } : null,
+    // the trigger stays down for the next bullet (aim.json pulls.continuation): eb = where this bullet goes without the
+    // spread (error to the aim point, units at the target), ia = its inaccuracy at the target (units), d = distance
+    continueProb: pc ? (cat, eb, ia, d, n) => {
+      const ci = pc.categories.indexOf(cat), inp = { eb, ia, d, k: n };
+      let x = pc.coef.b[ci < 0 ? pc.categories.indexOf('rifle') : ci];
+      for (const k of Object.keys(pc.knots)) x += knotAt(pc.knots[k], pc.coef[k], inp[k]);
+      return 1 / (1 + Math.exp(-x));
+    } : null,
+    // the trigger release after the target's death ('kill') or loss of sight ('lost'), s (measured quantiles, train)
+    releaseDelay: pulls ? (cat, kind, u) => {
+      const b = (kind === 'kill' ? pulls.release_after_kill_s : pulls.release_after_loss_of_sight_s)[cat === 'pistol' || cat === 'smg' ? cat : 'rifle'];
+      return b && b.train ? q7(b.train)(u) : 0;
+    } : null,
+    // a moving player's stop before the shot (aim.json pulls.stop_to_shot): no stop with the measured share, else the
+    // measured time from the stop input to the shot
+    stopPlan: pulls ? (cat, rng) => {
+      const b = pulls.stop_to_shot.by_category[cat === 'pistol' || cat === 'smg' ? cat : 'rifle'];
+      const tr = b && b.train;
+      if (!tr) return { stop: true, delay: 0.06 };
+      if (rng() < tr.share_no_stop) return { stop: false, delay: 0 };
+      return { stop: true, delay: q7(tr.stop_to_shot_s)(rng()) };
+    } : null,
+    // strafes between pulls (aim.json pulls.strafes_between_pulls): starts per second and how long the key is held
+    strafeRate: pulls ? (cat) => { const b = pulls.strafes_between_pulls.by_category[cat === 'pistol' || cat === 'smg' ? cat : 'rifle']; return b && b.train ? b.train.per_s : 0; } : null,
+    strafeDuration: pulls ? (cat, u) => { const b = pulls.strafes_between_pulls.by_category[cat === 'pistol' || cat === 'smg' ? cat : 'rifle']; return b && b.train && b.train.duration_s ? q7(b.train.duration_s)(u) : 0.1; } : null,
+    // moment of a pull within its tick (0 = the previous tick's view, 1 = this tick's): the closest approach to the
+    // aim point plus the measured click-timing jitter (aim.json ballistics.flick_shots, the best-scoring variant of
+    // the replay), reflected into the tick; uniform when the replay prefers no timing
+    pullMoment: (sStar, rng) => {
+      if (jitterMs == null) return rng();
+      let u = Math.abs(sStar + rng.normal(0, jitterMs / 1000 * 64)) % 2;
+      return u > 1 ? 2 - u : u;
+    },
     // aim point: crosshair height relative to the head centre at the first shot, standing / crouched target
     aimOffsetStand: (ap.offset_units_standing_target || ap.offset_units).p50,
     aimOffsetCrouch: (ap.offset_units_crouched_target || ap.offset_units).p50,
@@ -247,6 +313,7 @@ export class AimController {
       if (s >= 1) {
         this.rh = mv.h1; this.rv = mv.v1; this.mv = null;
         this.nextCheck = t + m.corrGap(this.rng());
+        this.recheck = t + 1.0;
       }
       // the noise builds up only once the movement is over (submovements carry their own endpoint scatter)
       const f = Math.max(0, Math.min(1, s));
@@ -254,7 +321,12 @@ export class AimController {
     }
     if (t >= this.nextCheck) {
       if (Math.hypot(this.rh, this.rv) > this.thr) this._plan(t, this.rh, this.rv, false);
-      else this.nextCheck = Infinity;
+      else {
+        // not corrected within the measured window (1 s after the movement): the next second is another window
+        // with a threshold drawn again from the same measured curve (the body keeps its target)
+        this.nextCheck = this.recheck ?? Infinity; this.recheck = this.nextCheck + 1.0;
+        this.thr = m.corrThreshold(this.rng);
+      }
     }
     return { h: h + this.oh - m.lagTau * omegaH, v: v + this.ov };
   }

@@ -442,7 +442,10 @@ export class World {
     const eye = { x: p.x, y: p.y, z: this.eye(p) };
     const motion = { speed: this.speed(p), walking: p.walking, grounded: true, ducking: p.ducking, scoped: p.scoped };
     const pen = gun.penalty(w, p.weapon_id, mode, p.ducking);
-    const o = { origin: eye, yaw: p.yaw, pitch: p.pitch, weaponId: p.weapon_id, weapon: w, motion, gun, rng: this.rng.combat,
+    // the view at the shot's moment within the tick when the body gives one (sub-tick: body.js _trigger), else this
+    // tick's view
+    const fv = body && body.out && body.out.fireView;
+    const o = { origin: eye, yaw: fv ? fv.yaw : p.yaw, pitch: fv ? fv.pitch : p.pitch, weaponId: p.weapon_id, weapon: w, motion, gun, rng: this.rng.combat,
       shooter: p.pid, players: this.players, los: this.ctx.los, wantWall: true };
     const res = traceShot(this, o);
     const punch = gun.bulletPunch();
