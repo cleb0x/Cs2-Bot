@@ -37,7 +37,7 @@ await test('hitboxes: standing / crouching heights, every capsule keeps its CS2 
     const area = 2 * Math.PI * b.r * b.len + 4 * Math.PI * b.r * b.r;
     assert.ok(Math.abs(area - b.area) < 0.01, `${b.bone} area ${area} vs ${b.area}`);
   }
-  // the head capsule centre (fitted at 67.5) is within 2 u of the reference point HEAD_Z of the aim measurement
+  // the head capsule centre (fitted at 66 on the train shots) is within 2 u of the reference point HEAD_Z of the aim measurement
   // (66, shared with build_aim.py)
   const head = BL.hitboxes(st).find((h) => h.group === 'head');
   assert.ok(Math.abs((head.az + head.bz) / 2 - BL.HEAD_Z) < 2, 'head centre');

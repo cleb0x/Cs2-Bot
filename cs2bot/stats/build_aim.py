@@ -710,7 +710,11 @@ def export_shots(ds, path):
 
 
 NOTES = {
-    "source": "40 annotated matches (cs2bot.data.load.list_matches(), splits pooled); 64 Hz states, weapon_fire / player_hurt events, visibility.parquet",
+    "source": "40 annotated matches (cs2bot.data.load.list_matches()); 64 Hz states, weapon_fire / player_hurt events, visibility.parquet. "
+              "The controller distributions of the first aim pass (reaction, flick, corrections, tracking lag, shots) pool the splits; the fits of "
+              "the trigger pass use the 30 train matches and report val + test as the check: trigger, repull, pulls, tracking_noise, aim_point "
+              "(standing / crouched offsets), corrections.trigger_by_end_error_given_shot, and in ballistics the replay settings, the hitbox "
+              "placements and the flick-shot moment",
     "appearance": "an enemy becomes visible (visibility.parquet, camera known) after >= 0.5 s unseen; the window runs 8 ticks before to 1.5 s after, cut at a death",
     "error": "angle between the view (yaw, pitch) and the direction from the eye (feet + 64.06 - 18.02 x duck_amount) to the enemy's head (feet + 66 - 18 x duck) or chest (feet + 48 - 18 x duck) centre; h = horizontal (scaled by cos pitch), v = vertical (positive = crosshair below)",
     "submovement": "speed of the view toward the target (deg/s) above 60 deg/s for 2 ticks starts a submovement; its onset is traced back to where it first exceeded 20 deg/s; it ends where the speed falls below 20% of its peak or reaches a local minimum below 60% of it",
