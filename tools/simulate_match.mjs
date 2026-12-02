@@ -174,7 +174,7 @@ summary.match = { matches: results.length, seed: SEED0, rounds: allRounds, full_
 summary.economy = economy;
 summary.rounds_list_match = results.flatMap((r) => r.history.map((h) => [r.seed, h.n, h.teams.A.side, h.teams.A.cls_value, h.teams.B.cls_value, h.teams.A.value, h.teams.B.value, h.winner_team, h.reason, h.duration]));
 summary.rounds_list_match_columns = ['seed', 'n', 'A_side', 'A_class', 'B_class', 'A_value', 'B_value', 'winner_team', 'reason', 'duration'];
-summary.reference = proReference(sim.ctx.combat, sim.ctx.proRef, 'full_buy', sim.ctx.utility);
+summary.reference = proReference(sim.ctx.combat, sim.ctx.proRef, 'full_buy', sim.ctx.utility, sim.ctx.behaviour, sim.ctx.aim);
 summary.reference.economy = (sim.ctx.proRef && sim.ctx.proRef.economy) || (econ ? econ.reference : null);   // tools/sim_pro_reference.py
 if (out) {
   const p = resolve(root, out);
