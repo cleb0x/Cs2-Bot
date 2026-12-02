@@ -151,16 +151,20 @@ export class TPlanner {
       for (let tt = 0; tt < t0; tt += 1) plan.H += commitRate(TP.haz, tt, d) * Math.min(1, t0 - tt);
       if (plan.H >= plan.E) { plan.commitAt = t0; plan.shift = t0 - plan.tc; }
     }
+    const plantGo = R.plantT != null ? R.plantT - (w.rules.plantTime ?? 3.125) : null;
     mine.forEach((p, i) => {
       const m = this.b.mind(p.pid);
       const src = R.players[assign.idx[i]];
       // steps still ahead at the start time (a scenario that starts mid-round skips the pro's earlier steps)
-      const steps = src.steps.filter((s) => s.tOut > t0).map((s) => ({ ...s, spot: { ...s.spot } }));
+      let steps = src.steps.filter((s) => s.tOut > t0).map((s) => ({ ...s, spot: { ...s.spot } }));
+      // the pro's plant time is the plant's end (bomb_planted): he stood at his plant spot planting for the game's plant
+      // time before it, so the planter's route ends when the pro began to plant
+      if (src.planter && plantGo != null) steps = steps.filter((s) => s.tIn < plantGo).map((s) => (s.tOut > plantGo ? { ...s, tOut: plantGo } : s));
       m.role = `pro ${assign.idx[i] + 1}` + (src.planter ? ' (planter)' : src.carrier ? ' (bomb)' : '');
       // the planter follows the pro who planted to his plant spot; in a library round without a plant (the Ts died, won
       // by kills or ran out of time) nobody planted, so the bomb carrier copies his pro only until the commit and then
       // goes onto the target site like any carrier without a planter's route
-      m.route = { steps, src: assign.idx[i], planter: src.planter, death: src.death, plant: R.plant, plantT: R.plantT };
+      m.route = { steps, src: assign.idx[i], planter: src.planter, death: src.death, plant: R.plant, plantT: R.plantT, plantGo };
       m.stop = 0; m.orphanGo = false;
     });
     this.R = R;
@@ -322,8 +326,8 @@ export class TPlanner {
       if (!endSpot) m.plantWay = null;
       else if (!m.plantWay || w.t - m.plantWay.t >= 1) m.plantWay = { t: w.t, v: this._pathTime(p, p, endSpot) };
       const travel = endSpot ? m.plantWay.v : 0;
-      // behind his pro: the pro had planted by now (his plant time, shifted like the execute)
-      const behind = R.planter && !done && R.plantT != null && w.t >= this._simTime(R.plantT);
+      // behind his pro: the pro had begun to plant by now (shifted like the execute)
+      const behind = R.planter && !done && R.plantGo != null && w.t >= this._simTime(R.plantGo);
       // the plant needs him standing (< 30 u/s): his braking time with the game's friction, plus one decision period
       let vx = p.vx, vy = p.vy, brake = 0;
       while (Math.hypot(vx, vy) >= 30 && brake < 2) { [vx, vy] = w.ctx.mv.step(vx, vy, 0, 0, 0, 1 / 64); brake += 1 / 64; }

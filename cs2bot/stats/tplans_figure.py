@@ -2,8 +2,9 @@
 
     node tools/simulate.mjs ... --out before.json   (and after.json)        # runner summaries (heatmaps)
     node tools/tplans_check.mjs ... --out check_before.json                 # commit / plant times (and check_after.json)
-    python -m cs2bot.stats.tplans_figure --before before.json --after after.json \\
-        --before-check check_before.json --after-check check_after.json [--out docs/img/sim_tplans.png]
+    python -m cs2bot.stats.tplans_figure --before before*.json --after after*.json \\
+        --before-check check_before*.json --after-check check_after*.json [--out docs/img/sim_tplans.png]
+    (each argument takes one or more files: chunks of one run are pooled)
 
 Rows 1-2: T positions 20-45 s and 45-75 s (heatmaps, each map divided by its maximum): pros (heatmaps.json), bots
 before, bots after. Row 3: the commit time (first T on the target site; Kaplan-Meier, rounds without one censored) and
@@ -29,8 +30,23 @@ PRO, BEFORE, AFTER, VAL = "#333333", "#b0b0b0", "#2a6fdb", "#e08214"
 PHASES = [("T_pos_0_20", "0-20 s"), ("T_pos_20_45", "20-45 s"), ("T_pos_45_75", "45-75 s"), ("T_pos_75_plus", "75 s +"), ("T_pos_post", "after the plant")]
 
 
-def maps_of(summary):
-    return {m["key"]: np.asarray(m["values"], float) for m in summary["heatmaps"]["maps"]}
+def maps_of(summaries):
+    """heatmaps of one or more runner summaries of the same scenario (chunks of a run): each map is divided by its
+    maximum in a summary, so each chunk is turned back into a distribution (divided by its sum) and the chunks are summed
+    weighted by their sample counts n"""
+    out = {}
+    for s in summaries:
+        for m in s["heatmaps"]["maps"]:
+            v = np.asarray(m["values"], float)
+            v = v / max(v.sum(), 1e-12) * (m.get("n") or 1)
+            out[m["key"]] = v if m["key"] not in out else out[m["key"]] + v
+    return out
+
+
+def load_checks(paths):
+    """tplans_check outputs (chunks of a run): one rounds_list"""
+    cc = [json.loads(open(p).read()) for p in paths]
+    return {"rounds": sum(c["rounds"] for c in cc), "rounds_list": [r for c in cc for r in c["rounds_list"]]}
 
 
 def km_curve(times, events, tmax=115.0):
@@ -75,20 +91,20 @@ def heat(ax, v, title):
 
 def main(argv=None):
     ap = argparse.ArgumentParser()
-    ap.add_argument("--before", required=True); ap.add_argument("--after", required=True)
-    ap.add_argument("--before-check", required=True); ap.add_argument("--after-check", required=True)
+    ap.add_argument("--before", required=True, nargs="+"); ap.add_argument("--after", required=True, nargs="+")
+    ap.add_argument("--before-check", required=True, nargs="+"); ap.add_argument("--after-check", required=True, nargs="+")
     ap.add_argument("--out", default=str(ROOT / "docs" / "img" / "sim_tplans.png"))
     a = ap.parse_args(argv)
     pro = {m["key"]: np.asarray(m["values"], float) for m in json.loads((OUT_DIR / "heatmaps.json").read_text())["maps"]}
-    sb, sa = json.loads(open(a.before).read()), json.loads(open(a.after).read())
-    mb, ma = maps_of(sb), maps_of(sa)
-    cb, ca = json.loads(open(a.before_check).read()), json.loads(open(a.after_check).read())
+    mb = maps_of([json.loads(open(f).read()) for f in a.before])
+    ma = maps_of([json.loads(open(f).read()) for f in a.after])
+    cb, ca = load_checks(a.before_check), load_checks(a.after_check)
     R, _ = B.all_rounds()
     for r in R:
         r["cls"] = B.t_class(r); r["commit"] = B.commit_of(r); r["censor"] = B.censor_of(r)
 
-    fig = plt.figure(figsize=(15, 14.5))
-    gs = fig.add_gridspec(3, 3, height_ratios=[1, 1, 0.75], hspace=0.16, wspace=0.18)
+    fig = plt.figure(figsize=(15, 13.4))
+    gs = fig.add_gridspec(3, 3, height_ratios=[1, 1, 0.8], hspace=0.14, wspace=0.24, top=0.95, bottom=0.05, left=0.05, right=0.98)
     for row, (key, lab) in enumerate([PHASES[1], PHASES[2]]):
         for col, (v, who) in enumerate([(pro[key], "pros"), (mb[key], "bots before"), (ma[key], "bots after")]):
             ax = fig.add_subplot(gs[row, col])
@@ -121,7 +137,7 @@ def main(argv=None):
     ax.set_ylim(0, 1.08); ax.set_ylabel("Pearson r with the pro heatmap")
     ax.set_title("T position heatmaps by phase: bots vs pros", fontsize=10)
     ax.legend(fontsize=8, loc="lower left"); ax.grid(alpha=0.3, axis="y")
-    fig.suptitle("T plans copied from pro rounds (tplan.js): positions, commit and plant against the pros", fontsize=13, y=0.91)
+    fig.suptitle("T plans copied from pro rounds (tplan.js): positions, commit and plant against the pros", fontsize=13, y=0.985)
     fig.savefig(a.out, dpi=80, bbox_inches="tight")
     print("wrote", a.out)
 

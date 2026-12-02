@@ -124,7 +124,10 @@ Measured from pro data by `python -m cs2bot.stats.build_tplans` (method in `docs
                  "players": [ { "spawn": [x, y], "bomb0": 0, "planter": 1, "carrier": 1, "death_t": 61.2 | null,
                                 "steps": [[kind, place, t_in, t_out, x, y, z, yaw | null], ...] } x5 ] } ],
   "commit": { "full" | "other": { "train": {...}, "val_test": {...}, "library_weighted": {...} } },
-  "commit_hazard": { "bin_s": 10, "log_h0": [...12], "beta_alive_diff": 0.473, ... },
+  "commit_hazard": { "bin_s": 10, "log_h0": [...12], "form": "behind_ahead_t",
+                     "beta": { "behind": -0.136, "ahead": 0.616, "behind_x_t_min": 0.322 }, "se": {...}, "class_full": -0.499,
+                     "forms": { "symmetric" | "behind_ahead" | "behind_ahead_t": { "beta", "se", "train_aic", "heldout_loglik", ... } },
+                     "calibration_val_test": {...}, ... },
   "switch": { "events": {...}, "sim": { "w": [bias, alive_diff, time_left_min] } },
   "plan_types": {...}, "plant_t": {...}, "dwell": {...}, "dwell_full": {...},
   "holding_share_pre_plant": {...}, "holding_share_pre_plant_full": {...}, "definitions": {...} }
@@ -133,6 +136,7 @@ Measured from pro data by `python -m cs2bot.stats.build_tplans` (method in `docs
 - `steps`: kind 0 = via (the place he passed through, where he entered it; `yaw` null), 1 = hold (>= 1 s holding an area: spot, circular mean view yaw, start and end time), until the player's death, the plant or the round end.
 - `commit_t`: the first T on the target site (the plant site, else the first site entered); `commit_H`: the pro team's accumulated commit hazard at it (`commit_hazard` without the class term); `w`: the sampling weight 1 / G(commit_t) (Kaplan-Meier of not being censored).
 - `planter`: the T who planted; `carrier`: carried the bomb at the commit; `bomb0`: at freeze end.
+- `commit_hazard`: log h = `log_h0[floor(t / bin_s)]` + g(d, t) (+ `class_full` for the full class), d = T alive − CT alive, t = round time (s); g by `form`: `symmetric` = `beta.alive_diff` d; `behind_ahead` = `beta.behind` min(d, 0) + `beta.ahead` max(d, 0); `behind_ahead_t` = that + `beta.behind_x_t_min` min(d, 0) t / 60 (`tplan.js` `commitRate`). `commit_H` uses the same form.
 
 `web/data/stats/movement.json` `peeks.library`: the profile gains a last column `hold_s` (after `type`; seconds from his stop at the peek to his next move or the loss of sight) and `peeks.hold_s` gives it by type and split. Readers address the columns by name (`profile`), so older readers are unaffected.
 
