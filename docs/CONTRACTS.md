@@ -76,23 +76,40 @@ Each replay file:
 ## Heatmaps: `web/data/stats/heatmaps.json`
 ```json
 { "version": 1, "grid": { "nx": 64, "ny": 64, "cell_px": 16 },
-  "maps": [ { "key": "T_pos_0_30", "group": "Positions", "label": "T positions, 0–30 s",
-              "values": [ ...ny*nx floats in [0,1], row-major from the radar's top-left ] } ] }
+  "maps": [ { "key": "T_pos_0_20", "group": "Positions", "label": "T positions, 0-20 s", "n": 597455,
+              "values": [ ...ny*nx floats in [0,1], row-major from the radar's top-left ] } ],
+  "meta": { ... } }
 ```
-The grid is in radar pixel space: cell `(i, j)` covers radar pixels `[j*16, (j+1)*16) × [i*16, (i+1)*16)`.
+The grid is in radar pixel space: cell `(i, j)` covers radar pixels `[j*16, (j+1)*16) x [i*16, (i+1)*16)`. Every map is Gaussian-smoothed (sigma 1 cell) and divided by its own maximum, so the maximum of each map is 1.
+Built by `python -m cs2bot.stats.build_heatmaps`; method in `docs/STATS.md`. Keys (`{S}` = `T` or `CT`):
+`{S}_pos_{0_20,20_45,45_75,75_plus,post}` (group Positions), `{S}_hold_{pre,post}` (Holds), `{S}_deaths`, `{S}_kills`, `{S}_first_contact`, `{S}_util_{smoke,molotov,flash,he}` (Utility), `plant_A`, `plant_B`.
+Extras beyond the first version: `n` (raw sample count), on the hold maps `yaw` (array of 4096, circular mean view yaw in degrees, `null` where fewer than 5 samples) and `yaw_concentration` (0-1), and `meta` (matches, rounds per split, spawn sanity check, dropped off-radar samples).
 
 ## Combat and body stats: `web/data/stats/combat.json`
-Measured from pro data. The simulator's "body" reads these.
+Measured from pro data by `python -m cs2bot.stats.build_combat` (method for every number in `notes` and `docs/STATS.md`). The simulator's "body" reads these.
 ```json
 { "version": 1,
-  "reaction_ms": { "quantiles": { "p10": 0, "p25": 0, "p50": 0, "p75": 0, "p90": 0 }, "samples": [...] },
+  "reaction_ms": { "quantiles": { "p10": 0, "p25": 0, "p50": 0, "p75": 0, "p90": 0 }, "samples": [...<=500], ... },
   "hit_prob": { "<category>": { "bins": [0, 500, 1000, 1500, 2000, 3000], "standing": [...], "moving": [...] } },
   "hs_rate": { "<category>": 0.0 },
   "burst": { "<category>": { "bins": [...distance], "tap": [...], "burst": [...], "spray": [...] } },
   "counter_strafe": { "speed_at_shot_quantiles": {...}, "share_under_34pct_max_speed": 0.0 },
   "speeds": { "run": 0, "walk": 0, "crouch": 0 },
-  "notes": "how each number was measured" }
+  "notes": { "<section>": "how it was measured" } }
 ```
+Categories are `pistol, smg, rifle, sniper, shotgun, mg`. Probabilities are `null` for bins with fewer than 20 samples. Units: milliseconds, game units, units per second, seconds.
+Extensions (all optional for readers; every key above keeps its contract meaning, `notes` is now a dict instead of a string):
+- `reaction_ms`: `n, mean, n_appearances, share_prefired, share_fired_within_1_5s_given_not_prefired, by_split, by_distance, quantiles_given_aimed_at_appearance, quantiles_given_flick_needed`.
+- `time_to_aim_ms`: `quantiles_when_not_already_aimed, share_already_aimed_at_appearance, share_not_aimed_within_1_5s, n, n_flicks`.
+- `hit_prob[cat]`: `n_standing, n_moving, hits_standing, hits_moving, overall` (standing/moving = speed below/above 34% of the weapon's max speed). `hit_prob_population`: shot counts and hit shares with/without a target.
+- `hs_detail[cat]`: kills, headshot kills, hurts and the head share of hurts. `hs_rate` is headshot kills / kills.
+- `burst[cat]`: `n` per bin, `overall` (shares and mean shots per pull over all distances). `burst_method_check`: fire-button runs versus weapon_fire runs.
+- `counter_strafe`: `n, share_standing_still_lt5, by_category, at_target_shots`.
+- `speeds`: `run/walk/crouch` are rifle medians in units/s (steady state); `ratio_of_weapon_max_speed` (run 1.0, walk 0.52, crouch 0.34), `by_category`, `by_weapon`.
+- `bomb`: `plant_s, defuse_kit_s, defuse_nokit_s, plant_to_explosion_s` (quantile dicts plus `n`). These replace the null plant/defuse constants in `constants.json` (3.125 s, 5.0 s, 10.0 s); estimated from button holds because the dataset has no begin events.
+- `duels`: `n_engagements, by_hp` (4x4 P(win) own HP bucket x enemy HP bucket, with `n`), `by_weapon` (`<mine>_vs_<theirs>`), `by_motion`, `first_damage_dealt`.
+- `times`: `{ "T"|"CT": { "<place>": { p25, p50, p75, n_rounds, reach_share } } }` first-arrival seconds since freeze end per place.
+- `counts_by_split`: matches, rounds, shots, appearances per split.
 
 ## Brain: `web/data/brain/model.json` and `web/js/brain/`
 Owned by the brain part and documented in `docs/BRAIN.md`. The browser API is:
