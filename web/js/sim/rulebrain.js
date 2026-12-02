@@ -64,6 +64,8 @@ export const SITE_APPROACH = {
 const SPEED = 225;           // planning speed (u/s) for travel-time estimates
 const PLAN_BONUS = 3.0;      // score of the plan's intent (other intents start at 0)
 const NADE_INFO = 0.6;
+// trades: a teammate killed within r u in the last s seconds, killer known -> peek bonus
+const TRADE = { r: 1000, s: 2.5, peek: 2.2 };
 const CT_REGROUP = true;
 // site entrances (centres of the nav portals between the places): B tunnel exit, short (catwalk -> stairs), long doors
 export const CT_CHOKE = { B: [-1984, 1814, 30], A_site: [245, 1416, 3], A_long: [1266, 957, 3] };
@@ -143,7 +145,7 @@ export class RuleBrain {
         const q = w.byPid.get(pid);
         if (!q || !q.alive) continue;
         const d = Math.hypot(q.x - victim.x, q.y - victim.y);
-        if (d < 1000) { const m = this.mind(pid); m.trade = { until: w.t + 2.5, killer: attacker ? attacker.pid : null, x: victim.x, y: victim.y, z: victim.z }; m.dirty = true; }
+        if (d < TRADE.r) { const m = this.mind(pid); m.trade = { until: w.t + TRADE.s, killer: attacker ? attacker.pid : null, x: victim.x, y: victim.y, z: victim.z }; m.dirty = true; }
       }
     }
   }
@@ -600,8 +602,8 @@ export class RuleBrain {
     // blinded by a flash: back off into cover, do not swing
     if (blind) { S.fall_back += 2.5; S.push -= 2; if (S.peek !== -Infinity) S.peek -= 3; }
     // 3) trade: a teammate died close by within 2.5 s -> swing on the killer
-    if (tradeT && !tradeT.dead && w.t - tradeT.t < 2.5 && hp >= 35) {
-      if (S.peek !== -Infinity) S.peek += 2.2;
+    if (tradeT && !tradeT.dead && w.t - tradeT.t < TRADE.s && hp >= 35) {
+      if (S.peek !== -Infinity) S.peek += TRADE.peek;
       if (S.push !== -Infinity) S.push += 1.0;
       S.hold -= 0.5;
     }

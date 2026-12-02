@@ -149,6 +149,8 @@ export class Body {
     if (th && this.target != null && w.t < th.release - 0.15) w.nades.abortThrow(this.p);
     this._aim(dt);
     this._movement();
+    // snipers move unscoped and scope when they stand (a scoped walk is too slow to beat friction: 52 u/s wish)
+    if (out.scope && (out.wx || out.wy)) out.scope = false;
     this._trigger();
     this._weaponHousekeeping();
   }
