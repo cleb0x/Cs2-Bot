@@ -19,6 +19,14 @@ NODE_PATH=/opt/node22/lib/node_modules node tools/sim_stills.mjs --scenario ten_
     --title "10 HP in a corner (ten_hp_corner, seed 2): the CT's intent probabilities (thoughts) and the CT team's enemy belief from memory only"
 /home/user/cs2-venv/bin/python tools/sim_pro_reference.py                        # web/data/sim/pro_reference.json (3 min)
 /home/user/cs2-venv/bin/python -m cs2bot.stats.build_utility                     # web/data/stats/utility.json (30 s)
+/home/user/cs2-venv/bin/python -m cs2bot.stats.build_comms --jobs 2               # web/data/stats/comms.json: callout delay (5 min; 30 s cached)
+/home/user/cs2-venv/bin/python -m cs2bot.brain.decisions build --jobs 2           # decision samples of the 40 matches (6 min)
+/home/user/cs2-venv/bin/python -m cs2bot.brain.decisions dump && node tools/eval_legacy_decisions.mjs   # former hand-set scores on val/test
+/home/user/cs2-venv/bin/python -m cs2bot.brain.decisions train --epochs 10        # fit on train, metrics on val/test
+/home/user/cs2-venv/bin/python -m cs2bot.brain.decisions export                   # web/data/brain/decisions.json
+/home/user/cs2-venv/bin/python -m cs2bot.brain.decisions figure                   # docs/img/decisions_examples.png
+/home/user/cs2-venv/bin/python -m cs2bot.brain.decide_fixtures && node tests/decide_parity.mjs
+node tools/decisions_report.mjs --rounds 100 --seed 1 --out web/data/sim/decisions_report.json   # before/after numbers below
 node tools/sim_compare.mjs web/data/sim/sim_rules.json                           # realism targets + heatmap correlations
 node tools/sim_timeline.mjs web/data/sim/sim_rules.json                          # deaths by phase, alive at the plant vs pros
 ```
@@ -132,18 +140,42 @@ Every number is from the game files (`weapons.json` = `weapons.vdata`, CS2 `conv
   - a team knows a fire it threw, a fire one of its players hears (within 1100 u) or sees (LOS from an eye to 24 u above the origin, within 3000 u), and a fire it burns in; `knownFires(team)` is the only way brains and bodies reach fires;
   - detonations are information: a team perceives an enemy flash or HE within 3000 u (the gun-shot radius) or a smoke or molotov within 1100 u, or any of them in LOS within 3000 u (`heardNades(team, since)`); CT rotations use them;
   - incoming grenades are perceived as described in the Avoidance row above.
-- **TeamMemory:** one per team, updated every tick with `memory.update(world, seenPairs, sounds)`.
+- **TeamMemory:** one per team, updated every tick with `memory.update(world, seenPairs, sounds, hurts)` (`hurts` = the `hurt` events since the last update). It has two layers (docs/BRAIN.md "TeamMemory"):
+  - **direct**, per player: what he sees or hears himself, known to him at once;
+  - **called**: what any teammate perceived reaches the team **0.8125 s** later (the measured callout delay, see "Callouts" below), also when the observer died in the meantime.
+  - A player decides with `memory.view(pid)` (the newer of the two per enemy). The team layer (rotations, retakes, grenades, the enemy belief, the learned brain's enemy tokens) reads the called layer.
 - **Extra team knowledge:**
-  - damage the team dealt to each enemy (hit feedback: enemy HP estimate = 100 − damage dealt);
+  - damage the team dealt to each enemy (hit feedback: enemy HP estimate = 100 − damage dealt): the shooter knows it at once, his team after the call delay (`world.knownEnemyHp(team, pid, viewer)`, `memory.knownHp`);
   - the weapon of an enemy once seen;
   - the scoreboard (alive counts);
   - the bomb: Ts always know it; CTs only once it is planted (`world.bombView(team)`).
 - **Who may use what:**
-  - The body only targets and shoots enemies its player sees right now. A shot also needs LOS from the eye to the aim point or the head, and no smoke.
+  - The body only targets and shoots enemies its player sees right now; a hit from an unseen attacker turns him toward the attacker only if he himself knows where the shot came from (his view). A shot also needs LOS from the eye to the aim point or the head, and no smoke.
   - The rule brain reads enemies only through the team memory. It reads an enemy's motion state only while that enemy is seen.
   - The learned brain reads only its features (own team and memory).
   - Brains and bodies reach fires only through `knownFires(team)`; the world's lists of fires and of grenades in flight are not read by brains.
   - `tests/sim_engine.mjs` checks this. Over 6 full rounds, every body target and shot was at a currently seen enemy; every rule-brain read of an enemy's x, y, z, velocity, yaw, HP, armor or weapon happened while that enemy was seen by the team; no brain read the world's fire or in-flight lists; every fire a team learned of was its own, heard, seen or burning; and every perceived detonation matched the hearing / sight rule: 5,378 target checks, 1,938 enemy reads, 77 fire discoveries, 119 detonations and 124,604 known-fire reads, 0 violations.
+
+### Callouts (`cs2bot/stats/build_comms.py` → `web/data/stats/comms.json`)
+
+How fast does what one player perceives reach his teammates? Measured on the 40 annotated matches with the brain's perception rules (seen: frustum + line of sight + smokes; heard: per listener), fitted on the 30 train matches, checked on the 10 val + test matches.
+
+- **Event:** player A sees an enemy E whom nobody on his team saw or heard in the previous 5 s.
+- **Response:** a teammate B who does not perceive E himself and whose view is at least 60° away from the bearing to E's position turns his view to within 30° of that bearing (64 Hz, up to 4 s). B is censored when he starts to perceive E himself, dies, or the round ends. The **onset** is the last tick before the response at which B was still within 10° of his starting angle (it removes his own turning time).
+- **Control:** the same response toward an enemy B's team does not know about at all (no perception from 5 s before to 4 s after), every 2 s, matched on the starting angle (4 bands). Players also turn toward real enemies without being told (pre-aiming likely spots), so only the **excess** over the control is the call: F(τ) = 1 − S_event(τ) / S_control(τ) (Kaplan-Meier survival per band, weighted by the event bands).
+
+| Case (train) | n | Excess response by 4 s | Onset delay p10 / p25 / p50 / p75 / p90 (s) |
+|---|---|---|---|
+| New sighting | 2,217 | 26.3% | 0.19 / 0.47 / **0.91** / 1.81 / 2.50 |
+| by a T / by a CT | 1,203 / 1,014 | 26.0 / 27.9% | p50 0.94 / 0.91 |
+| observer still alive 1 s later / every observer died within 1 s | 1,883 / 334 | 26.8 / 23.9% | p50 0.88 / 1.28 |
+| after a teammate's death, toward his killer ("he's at X") | 428 | 26.2% | p50 0.81 |
+| enemy only heard by A | 10,925 | 8.9% | p50 1.19 |
+| val + test, new sighting | 639 | 23.0% | p50 1.13 |
+
+- The knowledge model's delay is the train median onset minus the brain's mean wait for its next 8 Hz decision (1/16 s), on the 1/16 s knowledge grid: **0.8125 s**. It applies to every observation, including those of a player who died in the meantime (dead players' last information still spreads, at about the same rate) and to the damage a player dealt (known to him at once).
+- Damage calls: teammates act on an enemy's known damage (push share 8.2 / 11.0 / 13.1% at 500-900 u for an undamaged / 1-49 / 50+ damaged enemy, train; docs/BRAIN.md). Their timing could not be separated from the fight, so damage uses the same delay.
+- Pro trades (a death whose killer is killed by a teammate of the victim within 5 s): T 24.1%, CT 20.7% of deaths (train; val + test 25.0 / 20.1%).
 
 ### Movement (`movement.js`, `nav.js`)
 
@@ -320,42 +352,24 @@ Test cases:
 - **Post-plant T:** a CT known within 450 u of the bomb (< 1.5 s) or a defuse heard: the closest T with a molotov (else an HE) within 1600 u throws it on the bomb, unless a T fire already burns there.
 - **Retake CT:** a known fire on the bomb is smoked out by the closest CT with a smoke; when the retake goes, every CT with a flash within 2200 u flashes in the next 0-2 s: at a T known near the bomb (pop 70% of the way, 140 u up, with a line of sight to him), else a measured CT flash lineup near the bomb from where he stands, else a pop flash 380 u ahead on his path.
 - **Budget:** a team throws at most round(pro full-buy mean + 0.3) of each kind per round (T: 4 smokes, 6 flashes, 1 HE, 3 molotovs; CT: 4, 4, 3, 4), so it does not throw more than pros do on average.
-- **Blinded:** a blinded player decides at once; fall back is allowed and gets +2.5, push −2, peek −3.
+- **Blinded:** a blinded player decides at once; fall back is possible and his remaining blind time is an input of the measured decision model (no hand-set bonus).
 - **Urgent moves** walk through known fires: the T before the plant with < 12 s left, a retaking CT whose time is short, a forced plan.
 
-**Reactive layer (per player).** Each player decides at 8 Hz, staggered by pid. He decides at once when he sees a new enemy, takes damage, finishes a peek or a teammate dies within 1000 u. Scores for the brain's seven intents (`hold, peek, push, fall_back, rotate, plant, defuse`) are added up, then turned into `intent_probs` with a softmax (temperature 1):
+**Reactive layer (per player): measured decisions** (`decide.js`, `data/brain/decisions.json`, fitted by `cs2bot/brain/decisions.py`). Each player decides at 8 Hz, staggered by pid. The former hand-set additive scores (plan +3, `1.2 + 1.5 logit(P_hold)`, low-HP, enemy-HP, trade, clock and bomb bonuses) are gone. Instead:
 
-| Term | When | Score |
-|---|---|---|
-| Plan | the strategic layer's intent | +3.0 |
-| Masks | peek needs a known threat not in sight (information < 6 s, < 1600 u) or a trade target; push needs a threat or a push plan; fall_back needs an unseen threat, a save or the plan, or (in an open duel) HP ≤ 25 against an enemy above 50, or being outnumbered in sight, or a T in the default spotted at > 900 u; rotate, plant and defuse only when planned | −∞ |
-| Enemy in sight | hold | +1.2 + 1.5 logit(P_hold) |
-| | push | +0.4·adv + 0.8 [enemy HP < 50] − 0.8 [defending] + 1.5 logit(P_peek) |
-| | fall_back | +1.5 logit(1 − P_hold) + 1.2 [HP ≤ 30] − 0.3·adv |
-| | rotate | −2.5 |
-| Fresh unseen threat (< 4 s, < 1600 u) | hold | +1.2 [defending] or +0.4, + 1.2 logit(P_hold) + 0.8 [own AWP] |
-| | peek | +0.3 + 1.5 logit(P_peek) − 0.8 [enemy AWP] − 0.6 [own AWP] + 0.4 [info < 1.5 s] |
-| | peek, information value (info 1-6 s old, < 1200 u) | +2.0 (+0.8 for a T in the default); −2.5 within 4 s of the last peek |
-| | push | +0.4·adv + 1.0 [enemy HP < 50] − 1.0 [defending] − 1.5 [HP ≤ 30] + 0.8 logit(P_peek) |
-| | fall_back | +1.2 [HP ≤ 30] + 0.4·max(0, −adv) − 0.5 |
-| | rotate | −1.5 within 900 u, else −0.3 |
-| T in the default spotted at > 900 u | fall_back +2.0, hold −0.5 | |
-| Trade: a teammate died < 1000 u away in the last 2.5 s, killer known, own HP ≥ 35 | peek +2.2, push +1.0, hold −0.5 | |
-| CT retake impossible in time | fall_back +4, push −2, peek −2, defuse masked | |
-| CT retake, own time is short (left < own travel + defuse + 4 s) | push +1.5, hold −1, fall_back −1 | |
-| CT team chose to save | fall_back +4, push −2, peek −2 | |
-| T, not planted, < 20 s left | push +1.0, hold −0.5 | |
-| T after the plant, defuse heard or seen | push +2.0, peek +2.5, hold −1.5 | |
+1. **Contact gate.** The player has a reason to react when he sees an enemy now, or an enemy in his own view (his perception or a call) is at most 4 s old and 1,600 u away, or he was hit in the last 2 s, or a teammate died within 1,000 u of him in the last 2.5 s (the triggers of the former table). Outside contact the plan's intent stands (its timings are measured, see the strategic layer). In the pro data 48.6% of the player decisions are in contact (train, 4 Hz). There pros hold 72.1%, peek 7.4%, push 7.3%, fall back 5.9%, rotate 6.9% and plant 0.4%; outside contact they hold 66.7% and rotate 28.9% (the plan's moves).
+2. **What is possible** (the plan supplies the goals; nothing here is a preference): hold always; peek only against a known threat not in sight, or the killer of a teammate who just died nearby (an angle to peek); push with a known threat or a push plan; fall back with a known threat, when blind, when the CTs' bomb is planted or when the plan saves; rotate only toward the plan's goal (plan intent rotate or push); plant and defuse only when the plan offers them, and a defuse only if it can finish in the time left.
+3. **What is chosen**: in contact, the intent is sampled from the measured model's distribution restricted to the possible intents (renormalised): what pros chose in the same combination of circumstances. The model sees everything the player knows at that moment, together (85 inputs):
+   - himself: side, HP, armor, helmet, weapon group, bomb, kit, grenades left, speed and velocity toward the nearest known enemy, ducking, walking, scoped, blind time, position (normalised x, y, z, a Fourier code and the distances to both bombsites);
+   - every teammate (HUD): alive count, the nearest one's distance and HP, how many within 500 / 1,000 u, their mean HP;
+   - the enemies in his view: alive count (scoreboard), the man advantage, the nearest and second nearest known enemy (distance, age of the information, seen / heard, seen by him now, known HP, bearing relative to his view, whether it came from a call), known enemies within 1,000 / 2,000 u, how many he sees, the sum of their known HP, the lowest known HP near him, known enemies next to the bomb (a defuse heard or seen);
+   - the clock (round time, time left on the round or the bomb), the bomb as his side knows it (state, site, time since the plant, his distance to it), whether his side is defending;
+   - recent events he saw: a teammate's death near him and how long ago (trade chance), his last kill, the damage he took in the last 3 s and when, smokes within 1,000 u, fires his team knows within 400 u, enemy flashes and HEs his team perceived within 1,500 u in the last 3 s.
+4. **Commitment.** "Pick, don't average": the picked intent is kept for 2 s, the window over which the pros' intent labels describe what they did (docs/BRAIN.md), unless something meaningful changes: a new enemy in his sight, a hit, a finished peek, a teammate's death nearby, the intent becoming impossible, the plan forcing an intent, or the player leaving or entering contact. Outside contact the plan's intent is followed at every decision.
 
-Definitions for the table:
+The thoughts panel shows `intent_probs` (the masked distribution the bot sampled from, or 1 on the plan's intent), plus `decision` (`measured` / `plan`) and `model_probs` (the model's unmasked distribution) in `state().debug`.
 
-- adv = own alive − enemies alive (scoreboard).
-- defending = CT before the plant, or T after it.
-- P_hold = duel(me still, enemy moving); the enemy's motion is observed if he is seen, otherwise assumed moving.
-- P_peek = duel(me moving, enemy still).
-- **duel()** combines the measured tables as independent log-odds: logit P = logit `by_hp[my HP][enemy HP]` + logit `by_weapon[mine_vs_theirs]` + logit `by_motion[...]` (`combat.json` `duels`). The enemy HP is 100 minus the damage the team dealt to him.
-
-**Picking.** "Pick, don't average": one intent is drawn from the probabilities with the brain's seeded RNG. It is kept for 0.8 s (hold), 1.2 s (peek) or 1.0 s (others), plus U(0, 0.6) s, unless its probability falls below 0.2 or the plan forces it.
+**Why a small MLP.** Gradient-boosted trees would need a new dependency (none is installed and the site has none); torch is already the brain's dependency and the export / pure-JS forward pass of the learned brain is reused in miniature. Two hidden layers of 128 ReLU units (XX parameters) capture interactions such as "low HP and the enemy damaged and a teammate close"; a multinomial logistic regression on the same inputs (no interactions) is fitted as a control. Cross-entropy without class weights, so the probabilities follow the pros' frequencies, which sampling needs; AdamW, cosine schedule, early stopping on val log-loss; XX min of CPU. In JS one decision costs XX µs (features + forward), inside the rule brain's budget.
 
 **Turning the intent into a body command:**
 

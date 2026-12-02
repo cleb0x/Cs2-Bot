@@ -340,6 +340,15 @@ Notes for the simulator:
 
 ## Train it on your machine
 
+**What changed for the full (GPU) run in the callouts pass** (`brain-features-v2`). The full training has to be run on the new features; nothing in the commands below changed.
+
+- **Knowledge:** the team memory is now two layers (own perception at once, teammates' calls after the measured 0.8125 s, damage dealt known to the shooter at once and to the team after the delay). The enemy tokens are the team's *called* knowledge, so they lag 0.8 s behind the old instant memory; `seen now` stays instant.
+- **Features:** own token + `near_enemy_hp`, and its nearest enemy now comes from that player's own view (59 features, was 58); enemy token + `hp` (known HP from the called damage; 31, was 30). Global token unchanged (21).
+- **Data:** `rounddata` now also reads `player_hurt` (opposite-team health damage, capped at the victim's HP). Every `.npz` built with v1 is rejected by `samples.load` (feature-version check); rebuild with step 1 below (`--force` is not needed: the manifest version changed).
+- **Labels, model and losses are unchanged.** The shipped smoke model was retrained with the same smoke command on v2 features (see "Smoke run").
+- The rule brain no longer needs this model for its decisions: it uses the small measured decision model of docs/SIM.md ("Rule brain: measured decisions", `web/data/brain/decisions.json`), which is trained on CPU in minutes from all 30 train matches.
+
+
 Everything below runs from the repository root with the project venv. Paths default to `/home/user/cs2-data/...`; set `CS2_HF_DIR` (raw data) and `CS2_BRAIN_DIR` (brain outputs) or pass `--data-dir`/`--out` if your layout differs.
 
 ```bash
