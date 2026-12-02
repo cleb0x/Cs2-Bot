@@ -171,14 +171,10 @@ await test('damage: CS armor formula, hitgroups, range falloff', () => {
   // armor exhausted: rest goes to health (1 armor point absorbs 2 damage)
   const low = cb.damage(7, 0, 'chest', 2, true);
   assert.equal(low.armor, 2); assert.equal(low.health, Math.floor(36 - 2 / 0.5));
-  // hit chance: table value for a first shot, aim error falloff, spray normalisation keeps the table mean
-  const base = ctx.combat.hit_prob.rifle.standing[1];
-  const h1 = cb.hitChance({ cat: 'rifle', moving: false, dist: 700, aimErrDeg: 0, shotIndex: 1 });
-  assert.ok(h1 >= base && h1 < base * 1.3, `first-shot ${h1} vs table ${base}`);
-  assert.ok(cb.hitChance({ cat: 'rifle', moving: false, dist: 700, aimErrDeg: 12 }) === 0);
-  assert.ok(cb.hitChance({ cat: 'rifle', moving: true, dist: 700 }) < h1);
-  // null bins fall back to the nearest non-null bin (SMG 2000-3000 u is null)
-  assert.ok(cb.tableValue('smg', false, 2500) === ctx.combat.hit_prob.smg.standing[3]);
+  // the neck hitgroup of the hitboxes (ballistics.js) takes the chest multiplier (checked on pro hurts)
+  assert.deepEqual(cb.damage(16, 520, 'neck', 100, true), cb.damage(16, 520, 'chest', 100, true));
+  // whether a bullet hits is decided by ray tracing (tests/sim_aim.mjs), not by a table
+  assert.equal(cb.hitChance, undefined);
 });
 
 // ------------------------------------------------------------------ grenades (world without bodies: nobody moves)

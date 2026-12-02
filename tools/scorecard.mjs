@@ -183,6 +183,29 @@ function buildRun(file, S, proHeat, combat) {
   const dm = get(S, 'duels.by_motion.me_still__opp_moving'), rm = get(R, 'duels_by_motion.me_still__opp_moving');
   if (dm && rm) rows.share('Shooting', 'Duel win, I stand and the enemy moves', dm.p_win, rm.p_win, `first damage followed by a kill within 4 s (bot n ${dm.n}, pro n ${rm.n})`, { n: dm.n });
 
+  // aim mechanism (aim.json definitions; the pro side is every appearance of the 40 matches, all rounds)
+  const A = S.aim, RA = R.aim;
+  if (A && RA) {
+    const GA = 'Aim';
+    rows.quantiles(GA, 'Crosshair error to the head at the first shot (deg)', A.head_error_deg_first_shot, RA.head_error_deg_first_shot, 'first shot at an enemy after his appearance', 'deg');
+    rows.quantiles(GA, 'Crosshair error at the first shot, already aimed (deg)', A.head_error_deg_first_shot_given_aimed, RA.head_error_deg_first_shot_given_aimed, 'enemy appeared inside the crosshair (< 5 deg)', 'deg');
+    rows.quantiles(GA, 'Crosshair error at the first shot, after a flick (deg)', A.head_error_deg_first_shot_given_flick, RA.head_error_deg_first_shot_given_flick, 'enemy appeared away from the crosshair', 'deg');
+    rows.quantiles(GA, 'Crosshair error at later shots (deg)', A.head_error_deg_later_shots, RA.head_error_deg_later_shots, 'shots 2+ of the engagement; includes the pull-down against the recoil', 'deg');
+    rows.quantiles(GA, 'Aim height at the first shot, standing target (u)', A.aim_height_first_shot_standing_target, RA.aim_height_first_shot_standing_target, 'crosshair height above the feet, crosshair horizontally on the body; head centre at 66', 'u');
+    const bd = A.head_error_deg_first_shot_by_distance || [], pd = RA.head_error_deg_first_shot_by_distance || [];
+    const lab = pd.map((r) => `${r.lo}-${r.hi}`);
+    const bAt = (r) => bd.find((x) => x.lo === r.lo && x.hi === r.hi);
+    rows.vector(GA, 'Crosshair error at the first shot by distance, p50 (deg)', lab, pd.map((r) => { const x = bAt(r); return x && x.n >= 20 ? x.p50 : null; }), pd.map((r) => r.p50), 'rel', 'bins with at least 20 bot first shots', 'deg');
+    rows.vector(GA, 'First-shot hit rate by distance', lab, pd.map((r) => { const x = bAt(r); return x && x.n >= 20 ? x.hit_rate : null; }), pd.map((r) => r.hit_rate), 'pts', 'share of first shots that hurt the enemy', null);
+    const bs = A.rifle_hit_rate_by_shot_index || [], ps = RA.rifle_hit_rate_by_shot_index || [];
+    rows.vector(GA, 'Rifle hit rate by shot index in the pull', ps.map((r) => r.shots), ps.map((r) => { const x = bs.find((z) => z.shots === r.shots); return x && x.n >= 20 ? x.hit_rate : null; }), ps.map((r) => r.hit_rate), 'pts',
+      'bot: target within 10 deg of the crosshair; pro: an enemy within 10 deg of the recorded view (aim.json ballistic replay population)', null);
+    rows.quantiles(GA, 'Time to kill (s)', A.ttk_s, RA.ttk_s, 'first shot of the engagement to the kill, within 1.5 s of the appearance', 's');
+    if (RA.shots_per_kill) rows.value(GA, 'Shots per kill', S.shots_per_kill, RA.shots_per_kill.all, 'gun shots / kills; pro: all rounds of the 40 matches (eco rounds included)', 'shots');
+  }
+  const hh = get(S, 'aim.hurt_hitgroups.rifle'), rh = get(R, 'hurt_head_share.rifle');
+  if (hh && isNum(rh)) rows.share('Aim', 'Head share of rifle bullet hits', hh.head ?? 0, rh, `hitgroup of player_hurt by rifles (bot n ${hh.n})`, { n: hh.n });
+
   // intents
   const il = get(S, 'intents.labelled'), id = get(S, 'intents.declared'), ip = R.intents_labelled;
   if (ip) {
@@ -305,7 +328,7 @@ function cell(m, which) {
   if (v == null) return '-';
   if (m.kind === 'share') return (v * 100).toFixed(1) + '%';
   if (m.kind === 'value') return f2(v);
-  if (m.kind === 'quantiles') { const d = m.unit === 's' ? 2 : 0; return `${f2(v.p10, d)} / ${f2(v.p50, d)} / ${f2(v.p90, d)}`; }
+  if (m.kind === 'quantiles') { const d = m.unit === 's' ? 2 : m.unit === 'deg' ? 1 : 0; return `${f2(v.p10, d)} / ${f2(v.p50, d)} / ${f2(v.p90, d)}`; }
   if (m.kind === 'vector') return m.labels.length <= 7 ? v.map((x) => (m.measure === 'pts' || m.measure === 'tv' ? (x * 100).toFixed(0) + '%' : f2(x, 1))).join(' / ') : `${m.labels.length} bins`;
   return '-';
 }

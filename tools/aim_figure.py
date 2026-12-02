@@ -1,0 +1,106 @@
+"""docs/img/sim_aim_calibration.png: validation of the ballistics and of the simulated aim (docs/SIM.md "Aim").
+
+    /home/user/cs2-venv/bin/python tools/aim_figure.py [--sim web/data/sim/sim_rules.json] [--out docs/img/sim_aim_calibration.png]
+
+Panels:
+  1. Ballistic replay of recorded pro shots (aim.json ballistics.calibration): predicted vs actual hit rate by distance,
+     rifles standing / moving and pistols standing.
+  2. Crosshair error to the head at the first shot of an engagement by distance: pro (aim.json shots) vs bot (the
+     simulator summary's aim block), median with the 25-75% band.
+  3. Rifle hit rate by shot index within the trigger pull: pro (actual hits of the replay population) vs bot.
+"""
+import argparse
+import json
+from pathlib import Path
+
+import matplotlib
+
+matplotlib.use("Agg")
+import matplotlib.pyplot as plt  # noqa: E402
+
+ROOT = Path(__file__).resolve().parent.parent
+BLUE, ORANGE, AQUA = "#257de0", "#f47230", "#00b894"   # categorical slots 1-3 of the reference palette
+INK, INK2, GRID = "#191919", "#666666", "#e6e6e6"
+
+
+def style(ax, title, xlabel, ylabel):
+    ax.set_title(title, loc="left", fontsize=11, color=INK, pad=16)
+    ax.set_xlabel(xlabel, color=INK2, fontsize=9)
+    ax.set_ylabel(ylabel, color=INK2, fontsize=9)
+    ax.grid(True, color=GRID, linewidth=0.8)
+    ax.set_axisbelow(True)
+    for s in ("top", "right"):
+        ax.spines[s].set_visible(False)
+    for s in ("left", "bottom"):
+        ax.spines[s].set_color("#bbbbbb")
+    ax.tick_params(colors=INK2, labelsize=8)
+
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--sim", default=str(ROOT / "web/data/sim/sim_rules.json"))
+    ap.add_argument("--out", default=str(ROOT / "docs/img/sim_aim_calibration.png"))
+    args = ap.parse_args()
+    aim = json.load(open(ROOT / "web/data/stats/aim.json"))
+    sim = json.load(open(args.sim))
+    cal = aim["ballistics"]["calibration"]
+    fig, axs = plt.subplots(1, 3, figsize=(15, 4.6), dpi=130)
+    fig.patch.set_facecolor("white")
+
+    # 1. predicted vs actual pro hit rate by distance
+    ax = axs[0]
+    for (cat, mot, color, label) in (("rifle", "standing", BLUE, "rifle, standing"), ("rifle", "moving", ORANGE, "rifle, moving"),
+                                     ("pistol", "standing", AQUA, "pistol, standing")):
+        row = cal["by_category"][cat]
+        bins = row["bins"]
+        xs, pr, ac, ns = [], [], [], []
+        for i, b in enumerate(row[mot]):
+            if b.get("n", 0) >= 100 and b.get("pred") is not None:
+                xs.append((bins[i] + bins[i + 1]) / 2); pr.append(b["pred"] * 100); ac.append(b["actual"] * 100); ns.append(b["n"])
+        ax.plot(xs, ac, "-o", color=color, lw=2, ms=6, label=f"{label}: actual")
+        ax.plot(xs, pr, "--", color=color, lw=2, marker="o", ms=6, mfc="white", label=f"{label}: replay")
+    ov = cal["overall"]
+    style(ax, "Pro shots replayed through ballistics.js", "distance to the enemy (units)", "hit rate per shot (%)")
+    ax.text(0.0, 1.0, f"{ov['n']:,} pro shots with an enemy within 10° of the view; overall replay {ov['pred'] * 100:.1f}%, actual {ov['actual'] * 100:.1f}%",
+            transform=ax.transAxes, ha="left", va="bottom", fontsize=7.5, color=INK2)
+    ax.legend(fontsize=7.5, frameon=False, loc="upper right", ncol=1)
+    ax.set_ylim(0, None)
+
+    # 2. crosshair error at the first shot by distance
+    ax = axs[1]
+    pro = aim["shots"]["head_error_deg_first_shot_by_distance"]
+    bot = (sim.get("aim") or {}).get("head_error_deg_first_shot_by_distance") or []
+    for rows, color, label, dx in ((pro, BLUE, "pro", -25), (bot, ORANGE, "bot", 25)):
+        rows = [r for r in rows if r.get("n", 0) >= 20 and r.get("p50") is not None]
+        xs = [(r["lo"] + r["hi"]) / 2 + dx for r in rows]
+        ax.vlines(xs, [r["p25"] for r in rows], [r["p75"] for r in rows], color=color, lw=6, alpha=0.35)
+        ax.plot(xs, [r["p50"] for r in rows], "-o", color=color, lw=2, ms=6, label=f"{label} (median, 25-75% bar)")
+    style(ax, "Crosshair error at the first shot", "distance to the enemy (units)", "angle from the crosshair to the head centre (°)")
+    ax.legend(fontsize=8, frameon=False, loc="upper right")
+    ax.set_ylim(0, None)
+
+    # 3. rifle hit rate by shot index
+    ax = axs[2]
+    pr = cal["by_shot_index"]
+    bs = {r["shots"]: r for r in (sim.get("aim") or {}).get("rifle_hit_rate_by_shot_index", [])}
+    labels = [r["shots"].replace("-99", "+") if r["shots"] != "1-1" else "1" for r in pr]
+    labels = [lb if lb.split("-")[0] != lb.split("-")[-1] else lb.split("-")[0] for lb in labels]
+    x = list(range(len(pr)))
+    ax.plot(x, [r["actual"] * 100 for r in pr], "-o", color=BLUE, lw=2, ms=6, label="pro (recorded hits)")
+    ax.plot(x, [r["pred"] * 100 for r in pr], "--o", color=BLUE, lw=1.5, ms=5, mfc="white", label="pro shots, ballistic replay")
+    yb = [bs[r["shots"]]["hit_rate"] * 100 if r["shots"] in bs and bs[r["shots"]]["n"] >= 20 else None for r in pr]
+    ax.plot([i for i, v in zip(x, yb) if v is not None], [v for v in yb if v is not None], "-o", color=ORANGE, lw=2, ms=6, label="bot")
+    ax.set_xticks(x, labels)
+    style(ax, "Rifle hit rate by bullet of the trigger pull", "bullet number in the pull", "hit rate per shot (%)")
+    ax.legend(fontsize=8, frameon=False, loc="upper right")
+    ax.set_ylim(0, None)
+
+    fig.text(0.01, 0.01, f"Pro: 40 annotated matches (aim.json). Bot: {sim.get('rounds')} rounds of {sim.get('scenario')} ({Path(args.sim).name}), rule brains.",
+             fontsize=8, color=INK2)
+    fig.tight_layout(rect=(0, 0.04, 1, 1))
+    fig.savefig(args.out, facecolor="white")
+    print("wrote", args.out)
+
+
+if __name__ == "__main__":
+    main()
