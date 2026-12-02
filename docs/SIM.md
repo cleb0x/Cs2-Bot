@@ -112,7 +112,7 @@ Every number is from the game files (`weapons.json` = `weapons.vdata`, CS2 `conv
 | Fire | Lifetime 7 s (molotov) / 5.5 s (incendiary); one damage tick every 0.2 s while inside, ramping 1, 2, ... 8 HP per tick (40 HP/s), armor ignored; outside, the ramp falls back by 1 per tick; teammates × 0.85 | `inferno_flame_lifetime 7`, `inferno_flame_lifetime_incendiary 5.5`, `inferno_damage 40`, `inferno_damage_timer 0.2`. Measured: durations p50 7.02 / 5.50 s (n 1,577 / 1,745), 2,233 burn hurts every 13 ticks with 0 armor damage, first hit after ≥ 2 s outside is 1 HP in 308 of 544 cases, 8 HP steady |
 | Fire area | Radius 206 u (T) / 170 u (CT) around the landing point projected on the nav mesh, 80% of it at the start growing to 100% in 1.5 s; z within 90 u | Measured p90 distance of burn hurts from the origin (T 206, CT 170 u), p90 175 / 161 u in the first 0.5 s. Spread speed: **proxy** fitted to these numbers (`inferno_max_range 150` / `_ct 110` are the flame spread ranges) |
 | Extinguish | A smoke popping within 125 u (2-D) of a fire's origin puts it out after 0.28 s; a molotov that lands inside a smoke goes out at once | Measured: of smokes that popped on a burning fire, 79% put it out within 100 u, 50% at 100-150 u, 3% at 150-200 u; delay p50 0.28 s (n 266). In-smoke landing: CS rule |
-| Avoidance | Players perceive a molotov / HE about to land in reach 0.8 s before (line of sight to the landing point or within 600 u, or own team) and step away with P 0.75 (0.3 while fighting); enemies who see a flash in front of them coming or heard the throw turn 110° away and step back with P 0.7 at 0.9 s before the pop; the thrower's team (call) keeps or turns its view at least 110° away from it with P 0.85 at 0.45 s, wherever it faces | **Proxies**, chances calibrated so grenade damage and blinds per round come close to `utility.json` (see Results) |
+| Avoidance | Players perceive a molotov / HE about to land in reach 0.8 s before (line of sight to the landing point or within 600 u, or own team) and step away with P 0.75 (0.3 while fighting); enemies who see a flash in front of them coming or heard the throw turn 110° away and step back with P 0.7 at 0.9 s before the pop; the thrower's team (call) keeps or turns its view at least 110° away from it with P 0.85 at 0.45 s, wherever it faces | **Proxies**, chances calibrated so grenade damage and blinds per round come close to `utility.json` (see Results). Note: the blind target they were calibrated to was wrong (see the Results correction). |
 
 ### Perception and knowledge (no wallhack)
 
@@ -557,7 +557,7 @@ Built by `python -m cs2bot.stats.build_utility` (30 s; per-match samples cached 
 - **Usage, full buy, per round** (detonations): T 3.5 smokes, 5.3 flashes, 0.9 HE, 2.7 molotovs; CT 3.6 smokes, 3.3 flashes, 3.0 HE, 3.2 incendiaries. CTs throw most of theirs in the first 20 s (CT HE 1.6 and incendiaries 1.9 per round before 20 s).
 - **Lineups:** greedy density clusters of the detonation points (radius 160 u smokes, 260 u flashes, 220 u HE, 180 u molotovs; at least 8 detonations), 207 lineups covering 84-97% of the detonations of each kind and side; named after the nav place under the landing point. The most common: CT smoke on Long doors (82% of rounds), CT incendiary in upper tunnel (69%, at 9.5 s), T smoke on mid doors (72%, 13 s), CT HE on mid doors (66%, 4 s), T flash over Long doors (84%, 9 s).
 - **Loadouts** at 1 s after freeze end, full buy: T smoke 0.90, flash 1.38, molotov 0.77, HE 0.28 per player (most common set smoke + 2 flashes + molotov, 40%); CT smoke 0.95, flash 0.94, incendiary 0.80, HE 0.72 (smoke + flash + incendiary + HE, 57%).
-- **Damage to enemies per full-buy round:** HE T 5.4 / CT 21.6, fire T 8.0 / CT 6.8. Enemies blinded per flash T 0.18 / CT 0.16 (blind p50 2.65 / 3.03 s), teammates 0.16 / 0.18 (p50 0.97 s).
+- **Damage to enemies per full-buy round:** HE T 5.4 / CT 21.6, fire T 8.0 / CT 6.8. Enemies blinded per flash T 0.87 / CT 0.74 (blind p50 2.65 / 3.03 s), teammates 0.67 / 0.85 (p50 0.97 s). These rates come from the 6 matches that log `player_blind` (`utility.json` `flash.per_flash`).
 
 ## Results: rule brain on `full_round_rifles`
 
@@ -599,14 +599,14 @@ Grenades, 1,200 rounds (per round, by the thrower's side; pro = full-buy rounds 
 | Measure | T sim | T pro | CT sim | CT pro |
 |---|---|---|---|---|
 | Smokes / flashes / HE / molotovs thrown | 2.3 / 3.0 / 0.75 / 2.9 | 3.5 / 5.3 / 0.87 / 2.7 | 2.7 / 1.9 / 2.8 / 3.6 | 3.6 / 3.3 / 3.0 / 3.2 |
-| Enemies blinded per flash | 0.41 | 0.18 | 0.36 | 0.16 |
-| Teammates blinded per flash | 0.41 | 0.16 | 0.35 | 0.18 |
+| Enemies blinded per flash | 0.41 | 0.87 | 0.36 | 0.74 |
+| Teammates blinded per flash | 0.41 | 0.67 | 0.35 | 0.85 |
 | Enemy blind duration p50 (s) | 0.92 (both sides) | 2.65 | | 3.03 |
 | HE damage to enemies | 4.0 | 5.4 | 20.9 | 21.6 |
 | Fire damage to enemies | 6.1 | 8.0 | 5.9 | 6.8 |
 
 - Grenade counts and HE / fire damage are close to pro. Smokes and flashes are thrown less (no flash-peeks, fewer mid-round smokes).
-- Flashes reach about twice as many players as pro flashes, mostly as short back-flashes (p50 0.9 s against 2.65 s); a flash shorter than 1.2 s does not blind (see Grenades). Pro players are rarely in view of a flash; the sim's players are in view more often and then turn away.
+- **Correction:** the pro blinded-per-flash numbers first used here (0.18 / 0.16) were about 5× too low. `player_blind` is logged in only 6 of the 40 matches, but the blinds were divided by the flashes of all 40 (fixed in `build_utility.py`; the pro values above are now the 6-match full-buy rates). Bot flashes reach about half as many enemies as pro flashes, not twice as many. They are mostly short back-flashes (p50 0.9 s against 2.65 s); a flash shorter than 1.2 s does not blind (see Grenades). The flash-avoidance chances in the Grenades table were calibrated toward the wrong number, and the flash-peek experiment was reverted for the same wrong reason; both need redoing against the corrected rates.
 - Turning the planned utility off for one side on 1,200 rounds (measured before the last two fixes: retake flashes, flash calls): T utility off → T win 55.3 ± 1.4%, CT utility off → 59.4 ± 1.4%, against 57.2 ± 1.4% with all utility on the same seeds (that run had the throw sound off, which made no difference).
 
 Positions and timings:
@@ -716,7 +716,7 @@ There are 15 tests, all passing:
 - **Grenades:**
   - Throws are not ballistic: a grenade lands at its measured lineup point (with the measured scatter) or flies straight to a point in line of sight; bounces and wall throws are not simulated. Lineups need the thrower near the measured release point.
   - Proxies without a file or data source: the 0.5 s throw preparation, the direct-throw scatter, the fire spread speed, the linear flash fade with the 0.7 blind threshold and the 1.2 s minimum, the chest-only × 0.15 partial flash, the avoidance chances and timings, the throw sound radius (1100 u), the 125 u extinguish radius taken from the measured 50% point.
-  - Flashes reach about twice as many players as pro flashes (mostly short back-flashes); smokes and flashes are thrown less than by pros (no flash-peeks, few mid-round smokes). Decoys are not simulated. Fire does not block vision.
+  - Flashes reach about half as many enemies as pro flashes (corrected pro rate, see Results), mostly as short back-flashes; smokes and flashes are thrown less than by pros (no flash-peeks, few mid-round smokes). Decoys are not simulated. Fire does not block vision.
   - The learned brain throws no grenades.
 - **No wallbangs:** penetration is ignored, and a shot needs LOS to the aim point or the head. HE needs LOS from the explosion to the body centre.
 - **Hit model:** it is the measured per-shot table, not ballistics. Spray patterns, first-shot inaccuracy, crouching and target movement only act through the table and the aim error. The body hitgroup split (chest, stomach, arms, legs) is an assumption. Aim punch and tagging are not modelled (both were tried and did not change the duel statistics).
