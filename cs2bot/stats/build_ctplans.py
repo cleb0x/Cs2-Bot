@@ -63,6 +63,7 @@ def load_all(limit=None, jobs=2, use_cache=True):
 
 # ============================================================================ shared per-round derived arrays
 HOLD_U = 150.0             # holding an area: every position within +-2 s within this of the current one (movement.json rule)
+VIA_U = 300.0              # the pro's path to a station is kept as the positions at least this far apart (a spacing, not tuned)
 HOLD_W = 2 * E.HZ          # +-2 s
 R_AT = 1000.0              # 'at a site': path distance to its centre below this (u); event definition of a rotation
 ROT_WIN = 25.0             # s: a rotation reaches the target site (or dies on the way) within this after leaving the station
@@ -465,6 +466,23 @@ def signature(r, tr):
     return tuple(c.get(z, 0) for z in ZONE_NAMES)
 
 
+def via_points(r, j, a, b, dest):
+    """The path of player j from sample a to sample b as positions at least VIA_U apart (not the start, not within
+    VIA_U of the destination): flat [x, y, z, x, y, z, ...]."""
+    if a >= min(b, r["S"]):
+        return []
+    out, last = [], r["pos"][a, j, :2]
+    for s in range(a + 1, b):
+        if not r["alive"][s, j]:
+            break
+        xy = r["pos"][s, j, :2]
+        if np.hypot(*(xy - last)) >= VIA_U:
+            last = xy
+            if np.hypot(*(xy - dest[:2])) >= VIA_U:
+                out += [round(float(v)) for v in r["pos"][s, j]]
+    return out
+
+
 def setups_block(R, N):
     lib = []
     sigs = defaultdict(list)
@@ -473,9 +491,12 @@ def setups_block(R, N):
         players = []
         for j in cts:
             q = r["tracks"][j]
-            sts = []
+            sts, via = [], []
+            prev = 0
             for k in q["track"]:
                 st = q["stn"][k]
+                via.append(via_points(r, j, prev, st["s0"], st["c"]))
+                prev = st["s1"]
                 a = N.find(*st["c"])
                 s1 = st["s1"]
                 ended = s1 >= min(r["plant_s"], r["S"]) or not r["alive"][min(s1, r["S"] - 1), j] or q["rots"][k] is not None
@@ -488,7 +509,8 @@ def setups_block(R, N):
                 a = N.find(*c)
                 sts.append([round(float(c[0])), round(float(c[1])), round(float(c[2])), round(float(r["yaw"][s_end, j])), N.place[a],
                             round(s_end / E.HZ, 2), round(s_end / E.HZ, 2), 1])
-            players.append(dict(awp=bool(r["awp"][min(8, r["S"] - 1), j]), st=sts))
+                via.append(via_points(r, j, 0, s_end, c))
+            players.append(dict(awp=bool(r["awp"][min(8, r["S"] - 1), j]), st=sts, v=via))
         # the CT team's planned throws of the round (not reactive, released before the plant), by pro index in p:
         # [pro, kind, release s, landing x, y, z, release x, y, z, lineup id or null]
         th = []
@@ -562,7 +584,10 @@ def setups_block(R, N):
         note="each entry is one pro round (train): per CT his stations (x, y, z, yaw, place, arrive s, leave s, ended) from the "
              "round start until his first own contact (plus the station he went to after it), his first rotation, the plant "
              "or his death; ended = the last station was left by a rotation / the plant / death / round end (censored); th = the "
-             "round's planned CT throws before the plant (not reactive): [pro index, kind, release s, landing x y z, release x y z, lineup]",
+             "round's planned CT throws before the plant (not reactive): [pro index, kind, release s, landing x y z, release x y z, lineup]; "
+             "v = per station the pro's path to it (from the round start or the previous station) as flat [x, y, z, ...] positions "
+             "at least VIA_U apart",
+        via_u=VIA_U,
     )
 
 
