@@ -114,6 +114,32 @@ Extensions (all optional for readers; every key above keeps its contract meaning
 - `times`: `{ "T"|"CT": { "<place>": { p25, p50, p75, n_rounds, reach_share } } }` first-arrival seconds since freeze end per place.
 - `counts_by_split`: matches, rounds, shots, appearances per split.
 
+## T plans: `web/data/stats/tplans.json`
+Measured from pro data by `python -m cs2bot.stats.build_tplans` (method in `docs/SIM.md` "T plans: copied from pro rounds"); read by `web/js/sim/tplan.js` (required: `loadContext` fails without the file and `prepareTPlans` throws without a library). The library and every fit are from the 30 train matches.
+```json
+{ "version": 1, "places": ["", "ARamp", ...],
+  "library": [ { "id": "550503_r17", "cls": "full" | "other", "site": "A" | "B", "lanes": "short",
+                 "commit_t": 78.6, "commit_H": 1.24, "plant_t": 84.1 | null, "plant": [x, y, z] | null, "end_t": 120.3,
+                 "reason": "bomb_exploded", "w": 1.07,
+                 "players": [ { "spawn": [x, y], "bomb0": 0, "planter": 1, "carrier": 1, "death_t": 61.2 | null,
+                                "steps": [[kind, place, t_in, t_out, x, y, z, yaw | null], ...] } x5 ] } ],
+  "commit": { "full" | "other": { "train": {...}, "val_test": {...}, "library_weighted": {...} } },
+  "commit_hazard": { "bin_s": 10, "log_h0": [...12], "form": "behind_ahead_t",
+                     "beta": { "behind": -0.136, "ahead": 0.616, "behind_x_t_min": 0.322 }, "se": {...}, "class_full": -0.499,
+                     "forms": { "symmetric" | "behind_ahead" | "behind_ahead_t": { "beta", "se", "train_aic", "heldout_loglik", ... } },
+                     "calibration_val_test": {...}, ... },
+  "switch": { "events": {...}, "sim": { "w": [bias, alive_diff, time_left_min] } },
+  "plan_types": {...}, "plant_t": {...}, "dwell": {...}, "dwell_full": {...},
+  "holding_share_pre_plant": {...}, "holding_share_pre_plant_full": {...}, "definitions": {...} }
+```
+- Times are seconds since freeze end (round clock); positions in game units; `place` indexes `places` (nav places of `nav.json`).
+- `steps`: kind 0 = via (the place he passed through, where he entered it; `yaw` null), 1 = hold (>= 1 s holding an area: spot, circular mean view yaw, start and end time), until the player's death, the plant or the round end.
+- `commit_t`: the first T on the target site (the plant site, else the first site entered); `commit_H`: the pro team's accumulated commit hazard at it (`commit_hazard` without the class term); `w`: the sampling weight 1 / G(commit_t) (Kaplan-Meier of not being censored).
+- `planter`: the T who planted; `carrier`: carried the bomb at the commit; `bomb0`: at freeze end.
+- `commit_hazard`: log h = `log_h0[floor(t / bin_s)]` + g(d, t) (+ `class_full` for the full class), d = T alive − CT alive, t = round time (s); g by `form`: `symmetric` = `beta.alive_diff` d; `behind_ahead` = `beta.behind` min(d, 0) + `beta.ahead` max(d, 0); `behind_ahead_t` = that + `beta.behind_x_t_min` min(d, 0) t / 60 (`tplan.js` `commitRate`). `commit_H` uses the same form.
+
+`web/data/stats/movement.json` `peeks.library`: the profile gains a last column `hold_s` (after `type`; seconds from his stop at the peek to his next move or the loss of sight) and `peeks.hold_s` gives it by type and split. Readers address the columns by name (`profile`), so older readers are unaffected.
+
 ## Brain: `web/data/brain/model.json` and `web/js/brain/`
 Owned by the brain part and documented in `docs/BRAIN.md`. No dependencies; works in browsers and Node. The browser API is:
 ```js

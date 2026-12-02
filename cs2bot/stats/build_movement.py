@@ -743,12 +743,47 @@ PEEK_FEATURES = ["dist_known", "info_age", "sniper", "hp", "advantage", "side_T"
 PEEK_COLS = ["speed_frac", "walk", "crouch", "jump", "overshoot_u", "back", "dwell_s"]
 
 
-def peeks(D):
+PEEK_HOLD_MAX_S = 6.0       # window of the peek hold (longer holds are recorded as 6 s: right-censored)
+
+
+def peek_hold(D, i, hold_r):
+    """Time a peeker stays out (hold_s, s) for the exposures i: from his stop at the peek (the first sample from the
+    exposure on with speed < 30 u/s while he still sees an enemy) to his next move (more than hold_r from where he
+    stopped: the p90 radius of a holding pro around his 4 s mean position, hold.radius_u) or the loss of sight or the
+    end of his life, whichever comes first; 0 if he lost sight before stopping; at most PEEK_HOLD_MAX_S (censored)."""
+    n, W = len(D["spd"]), int(PEEK_HOLD_MAX_S * HZ)
+    life, los, spd, x, y = D["life"], D["losE"], D["spd"], D["x"], D["y"]
+    m = len(i)
+    stop = np.full(m, -1)
+    lost = np.zeros(m, bool)
+    for k in range(W + 1):
+        j = np.minimum(i + k, n - 1)
+        ok = (i + k < n) & (life[j] == life[i])
+        und = (stop < 0) & ~lost
+        lost |= und & (~ok | ~los[j])
+        st = und & ok & los[j] & (spd[j] < MOVE_SPEED)
+        stop = np.where(st, k, stop)
+    has = stop >= 0
+    s0 = i + np.maximum(stop, 0)
+    sx, sy = x[np.minimum(s0, n - 1)], y[np.minimum(s0, n - 1)]
+    end = np.full(m, -1)
+    for k in range(1, W + 1):
+        j = np.minimum(s0 + k, n - 1)
+        ok = (s0 + k < n) & (life[j] == life[i])
+        und = has & (end < 0)
+        e = und & (~ok | ~los[j] | (np.hypot(x[j] - sx, y[j] - sy) > hold_r))
+        end = np.where(e, k, end)
+    end = np.where(has & (end < 0), W, end)
+    return np.where(has, end / HZ, 0.0)
+
+
+def peeks(D, hold_r=None):
     """Exposures: a player gains line of sight (eye to any enemy body point, true positions, FOV ignored, smoke
     aware: the pro 'peek' label's LOS) after >= 0.5 s without, while moving (> 30 u/s at or 0.25 s before).
     Profile: speed / max speed, walk, crouch, jump (key or airborne +-0.25 s), overshoot = displacement along the
     approach direction 0.5 s later, back = LOS lost again within 0.75 s while moving back, dwell = time to that loss.
-    Type (first match): jump, crouch, jiggle (back), wide (>= 0.7 x max and >= 40 u past), slow (< 0.6 x max), stop."""
+    Type (first match): jump, crouch, jiggle (back), wide (>= 0.7 x max and >= 40 u past), slow (< 0.6 x max), stop.
+    hold_s (library column after `type`, and `hold_s` by type): peek_hold, how long he stayed out at the peek."""
     brk, n = D["brk"], len(D["spd"])
     los = D["losE"]
     prevno = np.ones(n, bool)
@@ -787,6 +822,7 @@ def peeks(D):
     feats = np.stack([dist_known, age, (D["cat"][i] == CATS.index("sniper")).astype(float), D["hp"][i].astype(float),
                       D["nmate"][i].astype(float) - D["nen"][i], (D["side"][i] == 0).astype(float), D["planted"][i].astype(float)], 1)
     prof = np.stack([f, wk, dk, jp, o8, back, np.where(back, lost[i] / HZ, 0.0)], 1)
+    hold = peek_hold(D, i, hold_r) if hold_r is not None else None
     mix = {nm: r3(np.mean(typ == k)) for k, nm in enumerate(names)}
     by_type = {nm: dict(n=int((typ == k).sum()), speed_frac=quantiles(f[typ == k], nd=2), overshoot_u=quantiles(o8[typ == k], nd=0))
                for k, nm in enumerate(names)}
@@ -796,7 +832,7 @@ def peeks(D):
         keep = np.zeros(len(sel), bool)
         keep[np.random.default_rng(0).choice(cand, LIB_MAX, replace=False)] = True
         sel = keep
-    lib = np.concatenate([feats[sel], prof[sel], typ[sel][:, None]], 1)
+    lib = np.concatenate([feats[sel], prof[sel], typ[sel][:, None]] + ([hold[sel][:, None]] if hold is not None else []), 1)
     lib_rows = [[round(float(v), 2) for v in r] for r in lib]
     # what situation leads to each type: the mix by own weapon, HP, distance to the known enemy, numbers (pooled)
     groups = {"sniper": feats[:, 2] > 0, "rifle_or_other": feats[:, 2] == 0, "hp_le_50": feats[:, 3] <= 50, "hp_gt_50": feats[:, 3] > 50,
@@ -807,7 +843,14 @@ def peeks(D):
                 share_back=r3(back.mean()), share_walk=r3(wk.mean()), share_crouch=r3(dk.mean()), share_jump=r3(jp.mean()),
                 type_mix_by_split={s: {nm: r3(np.mean(typ[D["spl"][i] == si] == k)) for k, nm in enumerate(names)}
                                    for si, s in enumerate(("train", "val", "test"))},
-                library=dict(features=PEEK_FEATURES, profile=PEEK_COLS + ["type"], types=names, rows=lib_rows))
+                library=dict(features=PEEK_FEATURES, profile=PEEK_COLS + ["type"] + (["hold_s"] if hold is not None else []), types=names, rows=lib_rows),
+                **(dict(hold_s=dict(definition=peek_hold.__doc__.split(":", 1)[1].strip(), hold_r_u=hold_r, censored_at_s=PEEK_HOLD_MAX_S,
+                                    by_type={nm: quantiles(hold[typ == k], nd=2) | {"n": int((typ == k).sum()), "share_censored": r3(np.mean(hold[typ == k] >= PEEK_HOLD_MAX_S - 1e-6))}
+                                             for k, nm in enumerate(names)},
+                                    by_type_split={s: {nm: quantiles(hold[(typ == k) & (D["spl"][i] == si)], nd=2) for k, nm in enumerate(names)}
+                                                   for si, s in enumerate(("train", "val", "test"))},
+                                    library_train=quantiles(hold[sel], nd=2)))
+                   if hold is not None else {}))
 
 
 def path_windows(D):
@@ -988,7 +1031,7 @@ def build(match_list, use_cache=True, tmp: Path | None = None) -> dict:
     hs = hold_shuffle(D)
     acc = accel_profiles(D)
     print(f"crouch, stops, post-kill, hold shuffle ({time.time() - t0:.0f} s)", flush=True)
-    pk = peeks(D)
+    pk = peeks(D, hold_r=hs["fit"]["radius_u"]["p90"])
     print(f"peeks {pk['n']} ({time.time() - t0:.0f} s)", flush=True)
     geo = geometry(D, R, tmp or (CACHE / "tmp"))
     print(f"geometry {geo['n_windows']} windows ({time.time() - t0:.0f} s)", flush=True)

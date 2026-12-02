@@ -6,7 +6,7 @@
 Rounds: the 40 annotated 1k matches (train/val/test), every round with a winner and end_tick > start_tick
 (799 rounds). 'full_buy' = both teams have at least 4 players with armor and a rifle or sniper in the inventory
 1 s after freeze end (364 rounds); 'other' = the rest (pistol, eco, force, half buys). Durations are live time
-(freeze end -> round_end) and include tactical pauses. The simulator reads plant_t of full_buy to time T executes.
+(freeze end -> round_end); live time has no tactical pauses (rounds without a plant end by 115 s; longer rounds had a plant).
 'economy' = the economy reference over ALL rounds of the 40 matches (cs2bot.stats.build_economy.pro_reference: buy class
 mix by round and side, win rate by buy matchup, money, saves, drops, rounds per match, pistol conversion); the match
 runner (tools/simulate_match.mjs) and the scorecard compare simulated matches with it.
