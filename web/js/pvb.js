@@ -277,7 +277,7 @@ export function init(app, root) {
     $('.hud-ct').textContent = `CT ${aliveC}${pvb.botSide === 'CT' ? ' bots' : ''}`;
     // per bot
     const dbg = w.brainList;
-    const rows = [];
+    const rows = [];   // [pid, class, inner HTML]
     for (const p of w.players.filter((q) => q.team === pvb.botSide)) {
       const inBot = pvb.t0 != null && (S.rec.deathT.get(p.pid) > pvb.t0);
       if (!inBot) continue;
@@ -287,15 +287,23 @@ export function init(app, root) {
       const sel = p.pid === S.selected ? ' on' : '';
       const dist = info.dist != null ? `${info.dist} u` : '-';
       const state = !p.alive ? '<span class="bad">dead</span>' : `${p.hp} HP · ${esc(wName(p.weapon_id))}`;
-      const ghost = !info.ghost_alive ? '<span class="muted">real player dead</span>' : esc(info.ghost_place || '?');
-      rows.push(`<button type="button" class="pv-row ${p.team}${sel}${p.alive ? '' : ' dead'}" data-pid="${p.pid}">
+      const ghost = !info.ghost_alive ? '<span class="muted">dead</span>' : esc(info.ghost_place || '?');
+      rows.push([p.pid, `pv-row ${p.team}${sel}${p.alive ? '' : ' dead'}`, `
         <span class="pv-r1"><b class="nm">P${p.pid}</b><span>${state}</span><span class="mono pv-dist" title="distance to the real player">${dist}</span></span>
         <span class="pv-r2"><span>bot <b>${esc(info.place || '?')}</b></span><span>real <b>${ghost}</b></span></span>
         <span class="pv-r2"><span>bot ${lbl(info.bot_label)}${d && d.intent ? ` <small class="muted">(brain: ${esc(INTENT_LABEL[d.intent] || d.intent)})</small>` : ''}</span><span>real ${lbl(info.ghost_label)}</span></span>
-        <span class="pv-r2 muted"><span>kills ${p.stats.kills}, deaths ${p.alive ? 0 : 1}</span><span>damage ${p.stats.dmg}</span></span>
-      </button>`);
+        <span class="pv-r2 muted"><span>kills ${p.stats.kills}, deaths ${p.alive ? 0 : 1}</span><span>damage ${p.stats.dmg}</span></span>`]);
     }
-    el.bots.innerHTML = rows.join('') || '<div class="muted">No bot alive at the start.</div>';
+    // the row buttons stay in place (only their contents change), so a click is never lost to a re-render
+    const btns = [...el.bots.querySelectorAll('.pv-row')];
+    if (!rows.length) { if (btns.length || !el.bots.firstElementChild) el.bots.innerHTML = '<div class="muted">No bot alive at the start.</div>'; }
+    else if (btns.length !== rows.length || btns.some((b, i) => +b.dataset.pid !== rows[i][0])) {
+      el.bots.innerHTML = rows.map(([pid]) => `<button type="button" class="pv-row" data-pid="${pid}"></button>`).join('');
+    }
+    el.bots.querySelectorAll('.pv-row').forEach((b, i) => {
+      if (b.className !== rows[i][1]) b.className = rows[i][1];
+      if (b._html !== rows[i][2]) { b._html = rows[i][2]; b.innerHTML = rows[i][2]; }
+    });
     // score
     const r = pvb.result();
     el.score.innerHTML = `<div class="pv-kd"><span>Bots (${pvb.botSide}) killed <b>${r.kills.bots}</b> pros</span><span>Pros (${pvb.proSide}) killed <b>${r.kills.pros}</b> bots</span>
@@ -361,13 +369,13 @@ export function init(app, root) {
   function showAggregate(s) {
     const m = s && s.main && s.main.windows;
     if (!m || !m.rules) return;
-    const d = (k, h) => (m[k] && m[k].all.dist_to_real[h] ? Math.round(m[k].all.dist_to_real[h].p50) : '-');
+    const ROWS = [['rules', 'bots'], ['still', 'stand still'], ['other_pro', 'another pro'], ['nearest_pro', 'nearest-spot pro']];
+    const d = (k, part, h) => { const a = m[k] && m[k].by_start && m[k].by_start[part]; const x = a && a.dist_to_real[h]; return x && x.p50 != null ? Math.round(x.p50) : '-'; };
+    const sec = (part, title) => `<tr><th colspan="4" class="pv-tsec">${title}</th></tr>` + ROWS.filter(([k]) => m[k]).map(([k, name]) =>
+      `<tr><td>${name}</td><td>${d(k, part, 2)}</td><td>${d(k, part, 5)}</td><td>${d(k, part, 10)}</td></tr>`).join('');
     const fr = s.main.full_rounds && s.main.full_rounds.rules ? s.main.full_rounds.rules.all : null;
-    $('.pv-aggb').innerHTML = `<div class="muted">${s.main.rounds} val+test rounds, both sides (data/pvb/summary.json). Median distance to the real player:</div>
-      <table class="pv-tab"><tr><th></th><th>+2 s</th><th>+5 s</th><th>+10 s</th></tr>
-      <tr><td>bots</td><td>${d('rules', 2)}</td><td>${d('rules', 5)}</td><td>${d('rules', 10)}</td></tr>
-      <tr><td>stand still</td><td>${d('still', 2)}</td><td>${d('still', 5)}</td><td>${d('still', 10)}</td></tr>
-      <tr><td>other pro</td><td>${d('other_pro', 2)}</td><td>${d('other_pro', 5)}</td><td>${d('other_pro', 10)}</td></tr></table>
+    $('.pv-aggb').innerHTML = `<div class="muted">${s.main.rounds} val+test rounds, both sides (data/pvb/summary.json). Median distance (u) to the real player after the hand-over:</div>
+      <table class="pv-tab"><tr><th></th><th>+2 s</th><th>+5 s</th><th>+10 s</th></tr>${sec('start', 'round start')}${sec('mid', 'mid-round take-over')}</table>
       ${fr ? `<div class="muted">Full rounds: bots killed ${fr.kills.bots} pros, pros killed ${fr.kills.pros} bots (the pros cannot react).</div>` : ''}`;
     $('.pv-agg').hidden = false;
   }
