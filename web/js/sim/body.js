@@ -14,6 +14,17 @@ import { quantileFn } from './rng.js';
 const D2R = Math.PI / 180, R2D = 180 / Math.PI;
 const wrap = wrap180;
 const AIMED_DEG = 5;              // 'already aimed' / time-to-aim threshold (combat.json time_to_aim_ms)
+// chance to turn away from a flash in front: thrower and teammates (called), enemies who see it coming.
+// Calibrated so that blinded teammates / enemies per flash come close to utility.json (docs/SIM.md).
+// bursts and sprays: keep firing while the error is <= max(errMult x the fire threshold, minDeg); after a kill or loss
+// of sight `tail` more bullets (+1 with chance tailP: ~0.2-0.3 s to react to it at 600 rpm), never beyond the planned
+// pull length (calibrated toward the measured rifle pull lengths, combat.json burst)
+export const SPRAY_HOLD = { errMult: 2.5, minDeg: 6, tail: 2, tailP: 0.5 };
+// crosshair-placement spring (rad/s, critically damped): a 30 deg change of angle is within 5 deg after ~0.22 s
+export const PLACE_OMEGA = 15;
+export const FLASH_AVOID = { team: 0.85, enemy: 0.7, dodge: 0.75, dodgeFight: 0.3 };
+
+export const RT_MECH_S = 0.04;   // s, mean simulated mechanical delay (calibration: the realized reaction given aimed / flick matches combat.json)
 
 // Human timing model from combat.json (reaction_ms, time_to_aim_ms). Quantile knots are linear between the
 // measured p10..p90; the tails go to 0.6 x p10 and to the 99th percentile of the measured samples.
@@ -25,8 +36,13 @@ export function makeHumanModel(combat) {
   const rtAimed = quantileFn(knots(rm.quantiles_given_aimed_at_appearance || rm.quantiles, tail));
   const rtFlick = quantileFn(knots(rm.quantiles_given_flick_needed || rm.quantiles, tail));
   const tAim = quantileFn(knots(ta.quantiles_when_not_already_aimed, 1500));
+  // The measured reaction includes the mechanical delays the body simulates on top of the drawn time (2-tick
+  // perception, the last aim correction, the counter-strafe stop): the drawn decision time is the measured
+  // distribution shifted by RT_MECH_S, floored at 0.6 x p10, so the realized reaction comes out like the measured one.
+  const shift = (v, q) => Math.max(0.6 * q.p10, v - RT_MECH_S * 1000);
+  const qa = rm.quantiles_given_aimed_at_appearance || rm.quantiles, qf = rm.quantiles_given_flick_needed || rm.quantiles;
   return {
-    rtAimed: (u) => rtAimed(u) / 1000, rtFlick: (u) => rtFlick(u) / 1000, timeToAim: (u) => tAim(u) / 1000,
+    rtAimed: (u) => shift(rtAimed(u), qa) / 1000, rtFlick: (u) => shift(rtFlick(u), qf) / 1000, timeToAim: (u) => tAim(u) / 1000,
     shareAimed: ta.share_already_aimed_at_appearance,
   };
 }
@@ -64,6 +80,8 @@ export class Body {
     this.strafe = null;
     this.peekState = null;
     this.hurtBy = null;
+    this.flashedAt = -1e9;
+    this.fireEpoch = 0;
     this.log = { reactions: [] };
   }
 
@@ -91,6 +109,29 @@ export class Body {
 
   onHurt(attackerPid) { this.hurtBy = { pid: attackerPid, t: this.w.t }; }
 
+  onFlash(dur) { this.flashedAt = this.w.t; this.flashDur = dur; }
+
+  // a flash will pop in WARN_S s in front of this player: turn away (yaw 110 deg off the flash), unless he is
+  // fighting. Teammates of the thrower ('flash out' call) do it with P_TEAM, enemies who see the grenade with P_ENEMY.
+  onFlashIncoming(g, yawTo, own) {
+    if (this.target != null) return;
+    if (this.rng() >= (own ? FLASH_AVOID.team : FLASH_AVOID.enemy)) return;
+    const rel = wrap(this.p.yaw - yawTo);
+    // already facing at least 110 deg away: keep the view; else turn to 110 deg off on the nearer side
+    this.avoidFlash = { yaw: Math.abs(rel) >= 110 ? this.p.yaw : wrap(yawTo + (rel >= 0 ? 1 : -1) * 110), until: g.t_det + 0.2 };
+    // an enemy who sees it coming also steps back, away from the flash point (out of its line of sight if he can)
+    if (!own && !this.p.planting && !this.p.defusing && !this.cmd.urgent) this.dodge = { x: g.x, y: g.y, until: g.t_det };
+  }
+
+  // a molotov / HE is about to land next to this player: step away from the landing point (not while planting or
+  // defusing; while fighting only with P_FIGHT)
+  onNadeIncoming(g, own) {
+    const p = this.p;
+    if (p.planting || p.defusing || this.cmd.urgent) return;
+    if (this.rng() >= (this.target != null ? FLASH_AVOID.dodgeFight : FLASH_AVOID.dodge)) return;
+    this.dodge = { x: g.x, y: g.y, until: g.t_det + (g.kind === 'he' ? 0.2 : 0.9) };
+  }
+
   shotIndexInPull() {
     if (!this.pull) return 1;
     this.pull.fired++;
@@ -104,8 +145,13 @@ export class Body {
     out.mode = this.cmd.mode || 'run';
     out.scope = !!this.cmd.scope;
     this._engagement();
+    // an enemy shows up while the grenade is still in hand: keep it and take the gun back
+    const th = this.p.throwing;
+    if (th && this.target != null && w.t < th.release - 0.15) w.nades.abortThrow(this.p);
     this._aim(dt);
     this._movement();
+    // snipers move unscoped and scope when they stand (a scoped walk is too slow to beat friction: 52 u/s wish)
+    if (out.scope && (out.wx || out.wy)) out.scope = false;
     this._trigger();
     this._weaponHousekeeping();
   }
@@ -118,11 +164,12 @@ export class Body {
       const tg = w.byPid.get(this.target);
       if (tg && tg.alive) this.lost = { pid: this.target, x: tg.x, y: tg.y, z: tg.z, t: w.t };
       else this.lost = null;
+      this._sprayTail();
       this.target = null; this.pull = null; this.flick = null;
     }
     if (this.target != null) {
       const tg = w.byPid.get(this.target);
-      if (!tg || !tg.alive) { this.target = null; this.pull = null; this.flick = null; this.lost = null; }
+      if (!tg || !tg.alive) { this._sprayTail(); this.target = null; this.pull = null; this.flick = null; this.lost = null; }
     }
     if (this.target == null && vis.size) {
       let best = null, bs = Infinity;
@@ -156,6 +203,8 @@ export class Body {
   _desiredAngles() {
     const w = this.w, p = this.p, ez = w.eye(p);
     const angTo = (x, y, z) => [Math.atan2(y - p.y, x - p.x) * R2D, -Math.atan2(z - ez, Math.hypot(x - p.x, y - p.y)) * R2D];
+    if (p.throwing) { const g = p.throwing.target; return { ang: angTo(g.x, g.y, g.z), engage: false }; }
+    if (this.avoidFlash && this.target == null && w.t < this.avoidFlash.until) return { ang: [this.avoidFlash.yaw, 0], engage: false, fast: true };
     if (this.target != null) {
       const tg = w.byPid.get(this.target);
       const [x, y, z] = aimPoint(tg);
@@ -180,7 +229,7 @@ export class Body {
 
   _aim(dt) {
     const w = this.w, p = this.p;
-    const { ang, engage } = this._desiredAngles();
+    const { ang, engage, fast } = this._desiredAngles();
     let [ty, tp] = ang;
     // tremor (Ornstein-Uhlenbeck, sd ~0.3 deg, tau 0.15 s) -> micro-corrections around the target
     const a = Math.exp(-dt / 0.15), sd = 0.3 * Math.sqrt(1 - a * a);
@@ -199,8 +248,8 @@ export class Body {
       this.flick = null;
     }
     // critically damped spring: tracking (omega 22) when engaged, crosshair placement (omega 9) otherwise
-    const om = engage ? 22 : 9;
-    const maxRate = engage ? 900 : 540;
+    const om = engage || fast ? 22 : PLACE_OMEGA;
+    const maxRate = engage || fast ? 900 : 540;
     const ey = wrap(ty + (engage ? this.tremY : 0) - p.yaw), ep = tp + (engage ? this.tremP : 0) - p.pitch;
     this.yv += (om * om * ey - 2 * om * this.yv) * dt;
     this.pv += (om * om * ep - 2 * om * this.pv) * dt;
@@ -220,7 +269,17 @@ export class Body {
 
   _plan(goal) {
     const w = this.w, p = this.p;
-    const path = w.nav.findPath({ x: p.x, y: p.y, z: p.z, ai: p.ai }, goal);
+    // fires the team knows about cost 12x per area crossed: paths go around them when there is a way
+    const G = w.nades;
+    this.fireEpoch = G.epoch[p.team];
+    let opts;
+    const fires = G.knownFires(p.team);
+    if (fires && fires.length) {
+      const blocked = new Set();
+      for (const f of fires) for (const a of f.areas) blocked.add(a);
+      opts = { cost: (ai) => (blocked.has(ai) ? 12 : 1) };
+    }
+    const path = w.nav.findPath({ x: p.x, y: p.y, z: p.z, ai: p.ai }, goal, opts);
     this.pathGoal = { x: goal.x, y: goal.y, z: goal.z };
     this.lastReplan = w.t;
     this.progT = w.t; this.progD = Infinity;
@@ -288,7 +347,11 @@ export class Body {
     let wish = null;
     if (cmd.action === 'plant' || cmd.action === 'defuse') {
       const busy = cmd.action === 'plant' ? p.planting : p.defusing;
-      if (busy || this._atActionSpot()) { out.use = cmd.action; wish = this._counterStrafe(0); this._setWish(wish); return; }
+      if (busy || this._atActionSpot()) {
+        out.use = cmd.action; wish = this._counterStrafe(0);
+        wish = this._fireAvoid(wish);
+        this._setWish(wish); return;
+      }
     }
     if (cmd.peek && !cmd.peek.done) wish = this._peek();
     else if (cmd.dir) {
@@ -296,8 +359,14 @@ export class Body {
       wish = cmd.dir.deg == null ? null : [Math.cos(r), Math.sin(r)];
       out.mode = cmd.dir.mode || out.mode;
     } else if (cmd.goal) {
+      if (this.path && this.pathGoal && this.fireEpoch !== w.nades.epoch[p.team]) this._plan(this.pathGoal);
       this.setGoal(cmd.goal);
       wish = this._steer(cmd.stopDist ?? 8);
+    }
+    wish = this._fireAvoid(wish);
+    if (this.dodge) {
+      if (w.t > this.dodge.until) this.dodge = null;
+      else { const dx = p.x - this.dodge.x, dy = p.y - this.dodge.y, L = Math.hypot(dx, dy) || 1; wish = [dx / L, dy / L]; this.out.mode = 'run'; }
     }
     // the trigger layer may override with a counter-strafe (stop to shoot)
     if (this.pull && this.pull.cs !== Infinity && this.target != null) {
@@ -311,6 +380,52 @@ export class Body {
   }
 
   _setWish(wish) { if (wish) { this.out.wx = wish[0]; this.out.wy = wish[1]; } }
+
+  // the closest straight-line walkable way out of a fire (16 directions), preferring the current direction of travel
+  _fireExit(f, wish) {
+    const w = this.w, p = this.p, G = w.nades;
+    if (this.exit && this.exit.fire === f.id && w.t < this.exit.until && Math.hypot(this.exit.x - p.x, this.exit.y - p.y) > 12) return this.exit;
+    const r = G.fireRadius(f) + 30;
+    let best = null, bs = Infinity;
+    for (let k = 0; k < 16; k++) {
+      const a = k * Math.PI / 8, cx = Math.cos(a), cy = Math.sin(a);
+      for (const L of [60, 120, 200, 300, 420]) {
+        const x = p.x + cx * L, y = p.y + cy * L;
+        if ((x - f.x) ** 2 + (y - f.y) ** 2 < r * r) continue;
+        const wk = w.nav.walkable(p.ai, p.x, p.y, x, y);
+        if (!wk.ok) break;
+        const s = L - (wish ? 60 * (cx * wish[0] + cy * wish[1]) : 0);
+        if (s < bs) { bs = s; best = { x: wk.x, y: wk.y, fire: f.id, until: w.t + 0.6 }; }
+        break;
+      }
+    }
+    this.exit = best;
+    return best;
+  }
+
+  // Known fires (team knowledge): step out of one, and wait in front of one that lies on the path ahead,
+  // unless the brain marks the move as urgent (clock) or a defuse is in its last second.
+  _fireAvoid(wish) {
+    const w = this.w, p = this.p, G = w.nades;
+    const fires = G.knownFires(p.team);
+    if (!fires.length || this.cmd.urgent) return wish;
+    for (const f of fires) {
+      if (!G.inFire(f, p.x, p.y, p.z, 10)) continue;
+      if (p.defusing && w.t - p.defuse_start > p.defuse_needed - 1) return wish;
+      this.out.use = null; this.out.mode = 'run';
+      this.waitingFire = f.id;
+      const e = this._fireExit(f, wish);
+      return e ? [(e.x - p.x) / (Math.hypot(e.x - p.x, e.y - p.y) || 1), (e.y - p.y) / (Math.hypot(e.x - p.x, e.y - p.y) || 1)] : wish;
+    }
+    if (this.path && this.pathIdx < this.path.length) {
+      const q = this._lookAhead(110) || this.path[this.path.length - 1];
+      for (const f of fires) {
+        if (G.inFire(f, q[0], q[1], q[2] ?? p.z, 28)) { this.waitingFire = f.id; return this._counterStrafe(0); }
+      }
+    }
+    this.waitingFire = null;
+    return wish;
+  }
 
   // input that brings speed below `thr` fast: press against the velocity, then release
   _counterStrafe(thr) {
@@ -378,6 +493,13 @@ export class Body {
   // ---------------------------------------------------------------- trigger discipline
   _trigger() {
     const w = this.w, p = this.p, out = this.out;
+    if (p.throwing) return;
+    if (this.target == null && this.tail && !this.cmd.holdFire && !p.planting && !p.defusing) {
+      // the last bullets of a spray after the target died or went out of sight (reaction to the kill / loss)
+      if (w.t > this.tail.until || this.tail.n <= 0) this.tail = null;
+      else if (w.t + 1e-9 >= p.next_fire && w.cb.isGun(p.weapon_id) && !p.reloading && (p.ammo[p.weapon_id]?.clip ?? 0) > 0) { out.fire = -1; this.tail.n--; }
+      return;
+    }
     if (this.target == null || this.cmd.holdFire || p.planting || p.defusing) { if (this.target == null) this.pull = null; return; }
     const r = this.react.get(this.target);
     if (!r || w.t < r.notice) return;
@@ -393,7 +515,9 @@ export class Body {
     const cat = wpn.category;
     const a = p.ammo[p.weapon_id];
     if (!a || a.clip <= 0 || p.reloading) return;
-    if (!this.pull && w.t >= this.nextPull && w.t >= r.fire - 0.12 && err < fireThr * 2.5) {
+    // the pull (and with it the counter-strafe) is planned as soon as the enemy is noticed, so stopping and the last
+    // aim correction overlap the reaction time instead of adding to it (the measured reaction includes both)
+    if (!this.pull && w.t >= this.nextPull && w.t >= Math.min(r.notice + 0.02, r.fire - 0.12) && err < Math.max(fireThr * 2.5, 12)) {
       const pl = w.cb.samplePull(this.rng, cat, dist);
       // counter-strafe discipline (combat.json counter_strafe): the measured share of shots fired below 34% of
       // max speed is reached by letting only shooters who are moving at the start of a pull skip the stop, with
@@ -409,7 +533,10 @@ export class Body {
     }
     if (this.pull) {
       const sp = w.speed(p);
-      const ready = w.t >= r.fire && err <= fireThr && (this.pull.cs === Infinity || sp <= Math.max(this.pull.cs, 2));
+      // a burst or spray in progress keeps going while the crosshair stays near the target (the hit chance falls
+      // with the error); a new pull needs the crosshair on the target
+      const thr = this.pull.fired > 0 ? Math.max(fireThr * SPRAY_HOLD.errMult, SPRAY_HOLD.minDeg) : fireThr;
+      const ready = w.t >= r.fire && err <= thr && (this.pull.cs === Infinity || sp <= Math.max(this.pull.cs, 2));
       if (ready && w.t + 1e-9 >= p.next_fire) out.fire = this.target;
       if (this.pull.fired >= this.pull.shots) {
         const rec = w.cb.recoveryTime(p.weapon_id);
@@ -420,9 +547,16 @@ export class Body {
     }
   }
 
+  // a burst or spray cut by the target's death or loss of sight goes on for 2-3 more bullets (the shooter's reaction)
+  _sprayTail() {
+    const pl = this.pull;
+    if (pl && pl.kind !== 'tap' && pl.fired >= 1 && pl.fired < pl.shots) this.tail = { n: Math.min(pl.shots - pl.fired, SPRAY_HOLD.tail + (this.rng() < SPRAY_HOLD.tailP ? 1 : 0)), until: this.w.t + 0.35 };
+  }
+
   _weaponHousekeeping() {
     const w = this.w, p = this.p, out = this.out;
     out.switchTo = null;
+    if (p.throwing) return;
     // knife out while running a long way with no known enemy close (pros run with the knife: 250 u/s,
     // combat.json speeds.by_category.run.knife); the gun comes back on any sign of danger
     const wantKnife = this._wantKnife();

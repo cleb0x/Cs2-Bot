@@ -1,7 +1,7 @@
 {
  "version": 1,
  "name": "full_round_rifles",
- "description": "5v5 full buy from the spawns: Ts with AK-47 (Glock), CTs with M4A1-S / M4A4 (USP-S), kevlar + helmet, four CT defuse kits, one smoke each. The bomb goes to a random T.",
+ "description": "5v5 full buy from the spawns: Ts with AK-47 (Glock), CTs with M4A1-S / M4A4 (USP-S), kevlar + helmet, four CT defuse kits. Grenades follow the measured pro full-buy loadouts (utility.json): T 5 smokes, 7 flashes, 4 molotovs, 2 HE; CT 5 smokes, 5 flashes, 4 incendiaries, 4 HE. The bomb goes to a random T.",
  "t": 0,
  "bomb": {
   "state": "carried"
@@ -18,7 +18,9 @@
    "armor": 100,
    "helmet": true,
    "utility": {
-    "smoke": 1
+    "smoke": 1,
+    "flash": 2,
+    "molotov": 1
    }
   },
   {
@@ -32,7 +34,9 @@
    "armor": 100,
    "helmet": true,
    "utility": {
-    "smoke": 1
+    "smoke": 1,
+    "flash": 2,
+    "molotov": 1
    }
   },
   {
@@ -46,7 +50,10 @@
    "armor": 100,
    "helmet": true,
    "utility": {
-    "smoke": 1
+    "smoke": 1,
+    "flash": 1,
+    "molotov": 1,
+    "he": 1
    }
   },
   {
@@ -60,7 +67,9 @@
    "armor": 100,
    "helmet": true,
    "utility": {
-    "smoke": 1
+    "smoke": 1,
+    "flash": 2,
+    "molotov": 1
    }
   },
   {
@@ -74,7 +83,9 @@
    "armor": 100,
    "helmet": true,
    "utility": {
-    "smoke": 1
+    "smoke": 1,
+    "flash": 1,
+    "he": 1
    }
   },
   {
@@ -89,7 +100,10 @@
    "helmet": true,
    "has_defuser": true,
    "utility": {
-    "smoke": 1
+    "smoke": 1,
+    "flash": 1,
+    "molotov": 1,
+    "he": 1
    }
   },
   {
@@ -104,7 +118,10 @@
    "helmet": true,
    "has_defuser": true,
    "utility": {
-    "smoke": 1
+    "smoke": 1,
+    "flash": 1,
+    "molotov": 1,
+    "he": 1
    }
   },
   {
@@ -119,7 +136,10 @@
    "helmet": true,
    "has_defuser": true,
    "utility": {
-    "smoke": 1
+    "smoke": 1,
+    "flash": 1,
+    "molotov": 1,
+    "he": 1
    }
   },
   {
@@ -134,7 +154,9 @@
    "helmet": true,
    "has_defuser": true,
    "utility": {
-    "smoke": 1
+    "smoke": 1,
+    "flash": 2,
+    "molotov": 1
    }
   },
   {
@@ -149,7 +171,8 @@
    "helmet": true,
    "has_defuser": false,
    "utility": {
-    "smoke": 1
+    "smoke": 1,
+    "he": 1
    }
   }
  ],

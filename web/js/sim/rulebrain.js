@@ -8,9 +8,10 @@
 // Knowledge: only this team's memory (seen / heard / last known), the scoreboard, the team's own players and
 // the bomb as the team can know it. Never the true enemy positions.
 
-import { makeDuel, findPeekSpot, findCoverSpot, likelyAngle, sigmoid, logit } from './tactics.js';
+import { makeDuel, findPeekSpot, findCoverSpot, likelyAngle, appearancePoint, sigmoid, logit } from './tactics.js';
 import { R2D, wrap180 } from './geom.js';
 import { quantileFn } from './rng.js';
+import { UtilityPlanner } from './utility.js';
 
 export const INTENTS = ['hold', 'peek', 'push', 'fall_back', 'rotate', 'plant', 'defuse'];
 
@@ -50,6 +51,10 @@ export const CT_SETUPS = [
   { w: 0.15, zones: ['A_long', 'B', 'A_site', 'A_site', 'B'] },
 ];
 const ZONE_SITE = { A_long: 'A', A_site: 'A', Mid: null, B: 'B' };
+// CT info plays: a forward spot taken early and held a few seconds, then back to the setup spot. Per zone, the
+// options are tried in order with these chances (calibrated toward the measured CT reach shares of LongDoors,
+// Catwalk and Middle, combat.json times.CT; docs/SIM.md).
+export const CT_INFO = { A_long: [['LongDoors', 0.45]], Mid: [['Middle', 0.3], ['Catwalk', 0.35]], A_site: [['Catwalk', 0.3]], B: [['UpperTunnel', 0.2]] };
 // places from which a site is being hit (CT rotation trigger)
 export const SITE_APPROACH = {
   A: ['LongA', 'ARamp', 'Pit', 'Side', 'ShortStairs', 'Catwalk', 'ExtendedA', 'BombsiteA', 'UnderA'],
@@ -58,6 +63,14 @@ export const SITE_APPROACH = {
 
 const SPEED = 225;           // planning speed (u/s) for travel-time estimates
 const PLAN_BONUS = 3.0;      // score of the plan's intent (other intents start at 0)
+const NADE_INFO = 0.6;
+// trades: a teammate killed within r u in the last s seconds, killer known -> peek bonus
+const TRADE = { r: 1000, s: 2.5, peek: 2.2 };
+const CT_REGROUP = true;
+// site entrances (centres of the nav portals between the places): B tunnel exit, short (catwalk -> stairs), long doors
+export const CT_CHOKE = { B: [-1984, 1814, 30], A_site: [245, 1416, 3], A_long: [1266, 957, 3] };
+const CT_CROSS = true;
+const ROT_ALL = 3.5;             // rotation score of a confirmed hit: every CT but one anchor of the other site rotates       // rotation score per enemy grenade the team perceived on a site's approach (last 5 s)
 const PEEK_INFO = 2.0;       // peek score for checking a recent (1-6 s), close (< 1200 u) enemy position
 const EXPOSURE_K = 1.5;      // T default hold spots: weight exp(-1.5 x exposure to strong CT holds)
 const DECIDE_EVERY = 8;      // ticks (8 Hz)
@@ -79,6 +92,7 @@ export class RuleBrain {
     const postKey = team === 'T' ? 'CT_pos_post' : 'T_pos_post';
     this.angleSpotsPost = this.S.spotsOf(postKey).filter((s) => s.w >= 0.1).sort((a, b) => b.w - a.w).slice(0, 200);
     this.pids = [];
+    this.util = new UtilityPlanner(this);
   }
 
   // pids this brain controls (set by index.js; a scenario can mix brains per player)
@@ -131,7 +145,7 @@ export class RuleBrain {
         const q = w.byPid.get(pid);
         if (!q || !q.alive) continue;
         const d = Math.hypot(q.x - victim.x, q.y - victim.y);
-        if (d < 1000) { const m = this.mind(pid); m.trade = { until: w.t + 2.5, killer: attacker ? attacker.pid : null, x: victim.x, y: victim.y, z: victim.z }; m.dirty = true; }
+        if (d < TRADE.r) { const m = this.mind(pid); m.trade = { until: w.t + TRADE.s, killer: attacker ? attacker.pid : null, x: victim.x, y: victim.y, z: victim.z }; m.dirty = true; }
       }
     }
   }
@@ -172,11 +186,13 @@ export class RuleBrain {
         m.stop = 0;
       });
       if (w.bomb.state === 'planted') this.plan.phase = 'planted';
+      this.util.initRound();
     } else {
       const fixed = w.scenario.plan && w.scenario.plan.CT;
       const setup = CT_SETUPS[rng.weighted(CT_SETUPS.map((q) => q.w))];
       this.plan = { kind: 'CT', setup, rotated: { A: false, B: false }, retake: null, phase: 'setup' };
       const taken = [];
+      const zoneMain = new Map();
       mine.forEach((p, i) => {
         const m = this.mind(p.pid);
         const zone = (fixed && fixed.zones && fixed.zones[i]) || setup.zones[i % setup.zones.length];
@@ -184,12 +200,30 @@ export class RuleBrain {
         // two-phase setup: an early spot weighted by where CTs are at 0-20 s (aggressive info positions), then
         // the main spot weighted by the 20-45 s positions, moved to at 12-30 s (pros give up early aggression)
         const early = this._ctSpot(zone, taken, 'CT_pos_0_20');
-        const main = this._ctSpot(zone, taken, 'CT_pos_20_45');
+        let main = this._ctSpot(zone, taken, 'CT_pos_20_45');
+        // crossfire: the main spots of a zone cover its entrance (nav portal between the places, CT_CHOKE) with line
+        // of sight, a second CT of the zone from an angle at least 35 deg away from the first
+        if (CT_CROSS && CT_CHOKE[zone]) {
+          const ch = CT_CHOKE[zone], first = zoneMain.get(zone);
+          const sees = (s) => w.los(s.x, s.y, s.z + 64, ch[0], ch[1], ch[2] + 40, false);
+          const ang = (s) => Math.atan2(ch[1] - s.y, ch[0] - s.x) * R2D;
+          const ok = (s) => s && sees(s) && (!first || (Math.abs(wrap180(ang(s) - ang(first))) >= 35 && Math.hypot(s.x - first.x, s.y - first.y) >= 300));
+          for (let k = 0; k < 12 && !ok(main); k++) main = this._ctSpot(zone, taken, 'CT_pos_20_45') || main;
+          if (ok(main) && !first) zoneMain.set(zone, main);
+        }
         m.setup = { zone, spot: early || main };
         m.mainSpot = main; m.switchAt = w.t + 12 + rng() * 18;
         if (early) taken.push(early);
         m.reposition = w.t + 35 + rng() * 25;
+        // info play: forward spot (CT hold spots of that place, weighted by the 0-20 s CT positions)
+        for (const [place, pr] of CT_INFO[zone] || []) {
+          if (rng() >= pr) continue;
+          const spot = this.S.sample(rng, 'CT_hold_pre', (s) => s.place === place, { sharpen: 1.2, weight: (s) => this.S.value('CT_pos_0_20', s.x, s.y) + 0.02 }) ||
+            this.S.sample(rng, 'CT_pos_0_20', (s) => s.place === place, { sharpen: 1.2 });
+          if (spot) { m.info = { place, spot, goAt: w.t + 3 + rng() * 9, hold: 3 + rng() * 7, state: 'pending' }; break; }
+        }
       });
+      this.util.initRound();
     }
   }
 
@@ -246,12 +280,19 @@ export class RuleBrain {
       if (P.phase !== 'planted' && w.timeLeft() < 28) { P.phase = 'execute'; P.forced = true; }
       // execute smokes: one or two smokes on the measured T smoke spots around the target site
       if (P.phase === 'execute' && P.smokes < 2 && w.t >= P.arrive - 6) this._execSmoke();
+      if (P.phase === 'execute' && !P.forced) this.util.planExecute(P.site, P.arrive);
     } else {
       const P = this.plan;
       if (bomb.state === 'planted' && !P.retake) this._startRetake(bomb);
-      if (!P.retake) this._rotations();
+      if (!P.retake) { this._rotations(); this._regroup(); }
       else this._retakeGroup();
     }
+    this.util.tick();
+  }
+
+  // own players blinded by a flash decide again at once
+  onFlash(world, g, blinded) {
+    for (const b of blinded) if (this.pids.includes(b.pid) && b.dur > 0.6) this.mind(b.pid).dirty = true;
   }
 
   _execSmoke() {
@@ -296,8 +337,9 @@ export class RuleBrain {
 
   _rotations() {
     const w = this.w, P = this.plan, mem = w.memory[this.team];
+    const level = P.rotLevel || (P.rotLevel = { A: 0, B: 0 });
     for (const site of ['A', 'B']) {
-      if (P.rotated[site]) continue;
+      if (level[site] >= 2) continue;
       let score = 0;
       for (const e of mem.enemies.values()) {
         if (e.dead || e.source === 'none' || w.t - e.t > 4) continue;
@@ -306,15 +348,34 @@ export class RuleBrain {
       }
       // a teammate killed at the site is information too
       for (const k of this.teamKills) if (w.t - k.t < 4 && SITE_APPROACH[site].includes(w.nav.placeAt(k.x, k.y, k.z))) score += 0.8;
-      if (score < 1.6) continue;
-      P.rotated[site] = true;
-      this._delaySmoke(site);
-      const n = score >= 2.6 ? 2 : 1;
-      const cands = this.pids.map((pid) => w.byPid.get(pid)).filter((p) => p && p.alive && ZONE_SITE[this.mind(p.pid).setup?.zone] !== site);
+      // so is enemy utility landing on the site or its approaches (heard or seen detonations, last 5 s)
+      const sc = this.S.siteCenter[site];
+      for (const g of w.nades.heardNades(this.team, w.t - 5)) {
+        if (g.team === this.team || !sc) continue;
+        if (Math.hypot(g.x - sc.x, g.y - sc.y) < 1300 || SITE_APPROACH[site].includes(w.nav.placeAt(g.x, g.y, g.kind === 'flash' ? g.z - 150 : g.z))) score += NADE_INFO;
+      }
+      // first call (>= 1.6): the mid player and/or the closest (2 if >= 2.6); a confirmed hit (>= ROT_ALL) later
+      // pulls every other CT except one anchor of the other site
+      let n = 0;
+      if (level[site] === 0 && score >= 1.6) { n = score >= 2.6 ? 2 : 1; level[site] = 1; P.rotated[site] = true; this._delaySmoke(site); }
+      if (score >= ROT_ALL) { n = 4; level[site] = 2; }
+      if (!n) continue;
+      const other = site === 'A' ? 'B' : 'A';
+      let cands = this.pids.map((pid) => w.byPid.get(pid)).filter((p) => p && p.alive && ZONE_SITE[this.mind(p.pid).setup?.zone] !== site &&
+        !(this.mind(p.pid).rotate && this.mind(p.pid).rotate.site === site));
       // mid player first, then the closest
       const c = this.S.siteCenter[site];
       cands.sort((a, b) => ((this.mind(a.pid).setup?.zone === 'Mid' ? 0 : 1) - (this.mind(b.pid).setup?.zone === 'Mid' ? 0 : 1)) ||
         (Math.hypot(a.x - c.x, a.y - c.y) - Math.hypot(b.x - c.x, b.y - c.y)));
+      if (level[site] === 2) {
+        // keep one anchor on the other site (the one closest to it)
+        const anchors = cands.filter((p) => ZONE_SITE[this.mind(p.pid).setup?.zone] === other);
+        if (anchors.length) {
+          const oc = this.S.siteCenter[other];
+          anchors.sort((a, b) => Math.hypot(a.x - oc.x, a.y - oc.y) - Math.hypot(b.x - oc.x, b.y - oc.y));
+          cands = cands.filter((p) => p !== anchors[0]);
+        }
+      }
       const taken = [];
       for (const p of cands.slice(0, n)) {
         const m = this.mind(p.pid);
@@ -324,6 +385,47 @@ export class RuleBrain {
         taken.push(spot);
         m.rotate = { site, at: w.t + 0.5 + this.rng() * 2, spot };
         m.dirty = true;
+      }
+    }
+  }
+
+  // Man advantage (scoreboard: at least 2 more CTs than Ts, at most 3 Ts left): the CTs regroup so that each site
+  // is held by at least two, the extra player going to the site closer to where the Ts were last known; re-evaluated
+  // whenever the alive counts change.
+  _regroup() {
+    const w = this.w, P = this.plan, mem = w.memory[this.team];
+    if (!CT_REGROUP) return;
+    const mine = this.pids.map((pid) => w.byPid.get(pid)).filter((p) => p && p.alive);
+    const nE = mem.enemiesAlive;
+    const sig = mine.length + ':' + nE;
+    if (P.regroupSig === sig || !(mine.length >= nE + 2 && nE <= 3 && nE > 0)) return;
+    P.regroupSig = sig;
+    const siteOf = (p) => { const m = this.mind(p.pid); const z = m.rotate ? (m.rotate.site === 'A' ? 'A_site' : 'B') : m.setup?.zone; return ZONE_SITE[z] ?? null; };
+    // where the Ts are believed to be: the latest known positions
+    let sx = 0, sy = 0, sn = 0;
+    for (const e of mem.enemies.values()) if (!e.dead && e.source !== 'none' && w.t - e.t < 20) { sx += e.x; sy += e.y; sn++; }
+    const cA = this.S.siteCenter.A, cB = this.S.siteCenter.B;
+    const lean = sn ? (Math.hypot(sx / sn - cA.x, sy / sn - cA.y) < Math.hypot(sx / sn - cB.x, sy / sn - cB.y) ? 'A' : 'B') : null;
+    const want = { A: Math.floor(mine.length / 2), B: Math.floor(mine.length / 2) };
+    if (mine.length % 2) want[lean || 'A']++;
+    const count = { A: 0, B: 0 };
+    for (const p of mine) { const s = siteOf(p); if (s) count[s]++; }
+    for (const site of ['A', 'B']) {
+      const other = site === 'A' ? 'B' : 'A';
+      while (count[site] < want[site]) {
+        // the closest player who is not needed elsewhere (mid first, then from the site with more than it needs)
+        const c = this.S.siteCenter[site];
+        const pool = mine.filter((p) => siteOf(p) == null || (siteOf(p) === other && count[other] > want[other]));
+        if (!pool.length) break;
+        pool.sort((a, b) => Math.hypot(a.x - c.x, a.y - c.y) - Math.hypot(b.x - c.x, b.y - c.y));
+        const p = pool[0], m = this.mind(p.pid);
+        const from = siteOf(p);
+        const spot = this._ctSpot(site === 'A' ? 'A_site' : 'B', []);
+        if (!spot) break;
+        m.rotate = { site, at: w.t + 0.3 + this.rng() * 1.5, spot };
+        if (m.info) m.info.state = 'done';
+        m.dirty = true;
+        count[site]++; if (from) count[from]--;
       }
     }
   }
@@ -453,13 +555,14 @@ export class RuleBrain {
     const defaultLong = this.team === 'T' && this.plan.phase === 'default' && !!(th0 && th0.visible && th0.d > 900);
     // 1) the plan's intent is the default (+PLAN_BONUS); intents that make no sense here are masked out
     S[plan.intent] += PLAN_BONUS;
+    const blind = w.nades.isBlind(p);
     const avail = {
       hold: true,
       peek: !!((hasThreat && !th0.visible) || (tradeT && !tradeT.dead)),
       push: hasThreat || plan.intent === 'push',
       // in an open duel a player commits (moving shooters miss); falling back mid-fight only when it is lost:
       // very low HP against a healthy enemy, or outnumbered in sight
-      fall_back: (hasThreat && !(th0 && th0.visible)) || saveCond || plan.intent === 'fall_back' ||
+      fall_back: blind || (hasThreat && !(th0 && th0.visible)) || saveCond || plan.intent === 'fall_back' ||
         (!!(th0 && th0.visible) && ((p.hp <= 25 && info.enHp > 50) || (info.vis.size >= 2 && info.nMates < info.nEnemies) || defaultLong)),
       rotate: plan.intent === 'rotate',
       plant: plan.intent === 'plant',
@@ -496,9 +599,11 @@ export class RuleBrain {
       }
     }
     if (defaultLong && S.fall_back !== -Infinity) { S.fall_back += 2.0; S.hold -= 0.5; }
+    // blinded by a flash: back off into cover, do not swing
+    if (blind) { S.fall_back += 2.5; S.push -= 2; if (S.peek !== -Infinity) S.peek -= 3; }
     // 3) trade: a teammate died close by within 2.5 s -> swing on the killer
-    if (tradeT && !tradeT.dead && w.t - tradeT.t < 2.5 && hp >= 35) {
-      if (S.peek !== -Infinity) S.peek += 2.2;
+    if (tradeT && !tradeT.dead && w.t - tradeT.t < TRADE.s && hp >= 35) {
+      if (S.peek !== -Infinity) S.peek += TRADE.peek;
       if (S.push !== -Infinity) S.push += 1.0;
       S.hold -= 0.5;
     }
@@ -714,6 +819,29 @@ export class RuleBrain {
       if (Math.hypot(p.x - s.x, p.y - s.y) > 120) return { intent: 'rotate', goal: s, mode: 'run' };
       return { intent: 'hold', goal: s, look: { x: R.x, y: R.y, z: R.z }, mode: 'walk' };
     }
+    // info play: go forward, hold a few seconds, come back (aborted on a rotation, on damage, or when two or
+    // more Ts are known close to the spot)
+    if (m.info && m.info.state !== 'done') {
+      const I = m.info;
+      const near = (q, r) => info.fresh.filter((e) => e.age < 4 && Math.hypot(e.x - q.x, e.y - q.y) < r).length;
+      const body = w.bodies.get(p.pid);
+      if (I.state === 'pending' && w.t >= I.goAt) {
+        I.state = near(I.spot, 900) <= 1 ? 'go' : 'done';
+        // flash for the peek first (a measured CT flash lineup from here, or a pop flash past the spot)
+        if (I.state === 'go' && p.utility.flash > 0) {
+          const pop = this.util.infoFlash(p, I.spot);
+          if (pop != null) { I.state = 'flash'; I.goAt = pop - 0.25; }
+        }
+      }
+      if (I.state === 'flash' && w.t >= I.goAt) I.state = 'go';
+      if (I.state === 'flash') return { intent: 'hold', goal: { x: p.x, y: p.y, z: p.z }, holdYaw: I.spot.yaw, mode: 'walk' };
+      if (I.state !== 'pending' && (m.rotate || near(p, 700) >= 2 || (body && body.hurtBy && w.t - body.hurtBy.t < 2))) I.state = 'done';
+      const d = Math.hypot(p.x - I.spot.x, p.y - I.spot.y);
+      if (I.state === 'go' && d < 70) { I.state = 'hold'; I.until = w.t + I.hold; }
+      if (I.state === 'hold' && w.t > I.until) I.state = 'done';
+      if (I.state === 'go') return { intent: 'rotate', goal: I.spot, mode: d > 450 ? 'run' : 'walk' };
+      if (I.state === 'hold') return { intent: 'hold', goal: I.spot, holdYaw: I.spot.yaw, mode: 'walk' };
+    }
     // rotation on information
     if (m.rotate && w.t >= m.rotate.at) {
       m.setup = { zone: m.rotate.site === 'A' ? 'A_site' : 'B', spot: m.rotate.spot };
@@ -743,7 +871,7 @@ export class RuleBrain {
     if (!body) return;
     const th = info.threat;
     const cmd = { intent, goal: null, mode: plan.mode || 'run', look: null, dir: null, action: null, peek: null,
-      scope: info.myCat === 'sniper', stopDist: plan.stopDist };
+      scope: info.myCat === 'sniper', stopDist: plan.stopDist, urgent: this._urgent(p, plan, info) };
     const keepPeek = body.cmd.peek && !body.cmd.peek.done && intent === 'peek' && body.cmd.intent === 'peek';
     switch (intent) {
       case 'plant':
@@ -812,34 +940,114 @@ export class RuleBrain {
     m.goal = cmd.goal; m.look = cmd.look;
   }
 
+  // urgent moves walk through known fires: the clock forces the defuse / the plant, or the retake is late
+  _urgent(p, plan, info) {
+    if (plan.force) return true;
+    const w = this.w;
+    if (this.team === 'T') return info.bomb.state !== 'planted' && info.left < 12;
+    const R = this.plan.retake;
+    if (!R || info.bomb.state !== 'planted') return false;
+    const need = Math.hypot(p.x - R.x, p.y - R.y) * 1.25 / SPEED + (p.has_defuser ? w.rules.defuseKit : w.rules.defuseNoKit);
+    return info.left < need + 2;
+  }
+
+  // where an enemy at `src` coming toward p would first become visible (nav path, static LOS; tactics.js)
+  _appear(p, src, grid = 32) {
+    const w = this.w;
+    const cache = w.ctx.appearCache || (w.ctx.appearCache = new Map());
+    return appearancePoint(w, { x: src.x, y: src.y, z: src.z }, { x: p.x, y: p.y, z: p.z, ai: p.ai }, { x: p.x, y: p.y, z: p.z + (p.ducking ? 46 : 64) }, { cache, grid });
+  }
+
+  // holding: the appearance points of the enemies the team remembers (< 8 s) and of the top measured enemy spots
+  // around, inside +-60 deg of the measured hold yaw; the most likely one (70%) or the second
+  _holdAngle(p, yaw, cone = 60, nTop = 6, grid = 32) {
+    const w = this.w;
+    const ex = p.x, ey = p.y;
+    const spots = w.bomb.state === 'planted' ? this.angleSpotsPost : this.angleSpots;
+    const cand = [];
+    for (const e of w.memory[this.team].enemies.values()) {
+      if (e.dead || e.source === 'none' || w.t - e.t > 8) continue;
+      cand.push({ x: e.x, y: e.y, z: e.z, w: 3 * Math.exp(-(w.t - e.t) / 6) });
+    }
+    const top = [];
+    for (const s of spots) {
+      const d = Math.hypot(s.x - ex, s.y - ey);
+      if (d < 200 || d > 2500) continue;
+      top.push({ x: s.x, y: s.y, z: s.z, w: s.w * (1.2 - d / 2600) });
+    }
+    top.sort((a, b) => b.w - a.w);
+    cand.push(...top.slice(0, nTop));
+    const out = [];
+    for (const c of cand) {
+      if (yaw != null && Math.abs(wrap180(Math.atan2(c.y - ey, c.x - ex) * R2D - yaw)) > cone + 60) continue;
+      const a = this._appear(p, c, grid);
+      if (!a) continue;
+      const ay = Math.atan2(a.y - ey, a.x - ex) * R2D;
+      if (yaw != null && Math.abs(wrap180(ay - yaw)) > cone) continue;
+      out.push({ ...a, w: c.w });
+    }
+    if (!out.length) return null;
+    // merge points within 6 deg (the same corner)
+    out.sort((a, b) => b.w - a.w);
+    const merged = [];
+    for (const o of out) {
+      const ay = Math.atan2(o.y - ey, o.x - ex) * R2D;
+      const m = merged.find((q) => Math.abs(wrap180(q.yaw - ay)) < 6);
+      if (m) m.w += o.w; else merged.push({ ...o, yaw: ay });
+    }
+    merged.sort((a, b) => b.w - a.w);
+    return merged.length > 1 && this.rng() < 0.3 ? merged[1] : merged[0];
+  }
+
   // Crosshair placement: threat (team memory) > hold yaw (measured) > likely angle (measured enemy holds) > path
   _look(p, m, info, plan) {
     const w = this.w, th = info.threat;
-    if (th && !th.visible && th.age < 3 && th.d < 1800) return { at: { x: th.x, y: th.y, z: th.z } };
+    if (th && !th.visible && th.age < 3 && th.d < 1800) {
+      // pre-aim the corner he would come around (his appearance point on the way to me), else his position;
+      // recomputed when he moved > 100 u or after 0.5 s
+      const A = m.thAim;
+      if (!A || A.pid !== th.pid || w.t - A.t > 0.5 || Math.hypot(A.x - th.x, A.y - th.y) > 100) {
+        const a = this._appear(p, th);
+        m.thAim = { pid: th.pid, x: th.x, y: th.y, t: w.t, at: a ? { x: a.x, y: a.y, z: a.z } : null };
+      }
+      return { at: m.thAim.at || { x: th.x, y: th.y, z: th.z } };
+    }
     if (plan.look) return { at: plan.look };
     if (plan.intent === 'hold' && plan.holdYaw != null && Math.hypot(p.x - plan.goal.x, p.y - plan.goal.y) < 120) {
-      // holding: pre-aim the most likely visible enemy appearance point within 55 deg of the measured hold yaw,
-      // re-chosen every 1.5-4 s (pros switch between the angles of their position); else the measured yaw
+      // holding: pre-aim where an enemy would first appear (appearance points of remembered enemies and of the
+      // measured enemy spots, within 60 deg of the measured hold yaw), re-chosen every 1.5-4 s (pros switch
+      // between the angles of their position); else the most likely visible spot, else the measured yaw
       if (!m.holdAim || w.t > m.holdAim.until) {
-        const spots = w.bomb.state === 'planted' ? this.angleSpotsPost : this.angleSpots;
-        const a = likelyAngle(w, p, plan.holdYaw, w.memory[this.team], spots, { cone: 55, maxLos: 10 });
+        let a = this._holdAngle(p, plan.holdYaw);
+        if (!a) {
+          const spots = w.bomb.state === 'planted' ? this.angleSpotsPost : this.angleSpots;
+          a = likelyAngle(w, p, plan.holdYaw, w.memory[this.team], spots, { cone: 55, maxLos: 10 });
+        }
         m.holdAim = { at: a ? { x: a.x, y: a.y, z: a.z } : null, d: (this.rng() - 0.5) * 16, until: w.t + 1.5 + this.rng() * 2.5 };
       }
       if (m.holdAim.at) return { at: m.holdAim.at };
       return { yaw: wrap180(plan.holdYaw + m.holdAim.d), pitch: 0 };
     }
-    // moving or holding without a measured yaw: likely enemy angle in front (refreshed every 0.4-0.8 s)
+    // moving or holding without a measured yaw: likely enemy angle in front, re-chosen every 0.4-0.8 s; the
+    // current angle is kept (hysteresis, up to 1.6 s) while it stays in front and farther than 250 u
     if (w.t - m.lastAngleT > 0.4 + this.rng() * 0.4) {
-      m.lastAngleT = w.t;
       const body = w.bodies.get(p.pid);
       let facing = p.yaw;
       if (body && body.path && body.pathIdx < body.path.length) {
         const q = body.path[Math.min(body.path.length - 1, body.pathIdx)];
         facing = Math.atan2(q[1] - p.y, q[0] - p.x) * R2D;
       } else if (plan.holdYaw != null) facing = plan.holdYaw;
-      const spots = w.bomb.state === 'planted' ? this.angleSpotsPost : this.angleSpots;
-      const a = likelyAngle(w, p, facing, w.memory[this.team], spots, { cone: plan.intent === 'hold' ? 120 : 85, maxLos: 8 });
-      m.angle = a ? { x: a.x, y: a.y, z: a.z } : null;
+      const cone = plan.intent === 'hold' ? 120 : 110;
+      const A = m.angle;
+      const keep = A && w.t - (m.angleSince ?? -9) < 1.6 && Math.hypot(A.x - p.x, A.y - p.y) > 250 &&
+        Math.abs(wrap180(Math.atan2(A.y - p.y, A.x - p.x) * R2D - facing)) < cone;
+      m.lastAngleT = w.t;
+      if (!keep) {
+        const spots = w.bomb.state === 'planted' ? this.angleSpotsPost : this.angleSpots;
+        const a = likelyAngle(w, p, facing, w.memory[this.team], spots, { cone, maxLos: 12 });
+        m.angle = a ? { x: a.x, y: a.y, z: a.z } : null;
+        m.angleSince = w.t;
+      }
     }
     if (m.angle) return { at: m.angle };
     if (plan.holdYaw != null) return { yaw: plan.holdYaw, pitch: 0 };
@@ -855,7 +1063,7 @@ export class RuleBrain {
       intent: m.intent, intent_pick: m.intent, intent_probs: m.probs ? roundObj(m.probs) : null,
       scores: m.scores ? roundObj(m.scores) : null, role: m.role || null,
       move_target: m.goal ? { x: Math.round(m.goal.x), y: Math.round(m.goal.y), z: Math.round(m.goal.z ?? 0) } : null,
-      look_yaw: lookYaw, survive: m.survive ?? null,
+      look_yaw: lookYaw, survive: m.survive ?? null, nade: m.lastNade || null,
       stop: m.route ? { i: m.stop, place: m.route.stops[m.stop]?.place, release: m.route.stops[m.stop]?.release ?? null } : null,
     };
   }

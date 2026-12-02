@@ -4,13 +4,14 @@
 //   w.step()                                        // one tick; brains and bodies are attached by index.js
 //   w.players, w.bomb, w.smokes, w.t, w.over, w.winner, w.reason, w.events (replay vocabulary)
 //
-// Tick order: smokes -> perception (seen pairs every `perceptionEvery` ticks, sounds, team memories) ->
+// Tick order: smokes -> grenades (throws, flashes, HE, fires) -> perception (seen pairs every `perceptionEvery` ticks, sounds, team memories) ->
 // brains -> bodies (aim, steering, trigger) -> movement -> actions (fire, reload, plant, defuse) -> bomb clock
 // -> round end. Everything random draws from seeded streams, players are processed in pid order.
 
 import { TeamMemory, computeSeenPairs, footstepSounds, shotSound, smokeBlocked, isShotWeapon, K as KN } from '../brain/knowledge.js';
 import { makeRng } from './rng.js';
 import { aimError, aimPoint, wrap180 } from './geom.js';
+import { Grenades, GRENADE_LIMITS } from './grenades.js';
 
 export const TICK_HZ = 64;
 export const DT = 1 / TICK_HZ;
@@ -73,6 +74,7 @@ export class World {
     this._initPlayers(scenario);
     this._initBomb(scenario);
     this._initSmokes(scenario);
+    this.nades = new Grenades(this);
     this.memory = { T: new TeamMemory('T'), CT: new TeamMemory('CT') };
     this._seedKnowledge(scenario);
   }
@@ -105,7 +107,8 @@ export class World {
         has_bomb: !!s.has_bomb, has_defuser: !!s.has_defuser,
         flash: 0, ducking: false, walking: false, scoped: false, grounded: true,
         reloading: false, reload_end: 0, next_fire: 0, firing: false,
-        utility: { smoke: s.utility && s.utility.smoke != null ? s.utility.smoke : (Array.isArray(s.utility) ? s.utility.filter((u) => u === 'smoke').length : 0) },
+        utility: parseUtility(s.utility),
+        flashTotal: 0, throwing: null, burn: null,
         brain: s.brain || null, role: s.role || null,
         planting: 0, defusing: 0, plant_start: null, defuse_start: null,
         stats: { kills: 0, deaths: 0, dmg: 0, shots: 0, hits: 0, hs: 0 },
@@ -204,6 +207,7 @@ export class World {
     this.t = this.t0 + this.tick * DT;
     for (const p of this.players) p.firing = false;
     this._smokes();
+    this.nades.step();
     this._perception();
     for (const b of this.brainList) b.tick(this, b.team);
     const living = this.players.filter((p) => p.alive);
@@ -223,8 +227,10 @@ export class World {
       const s = this.pendingSmokes[i];
       if (this.t >= s.t_pop) {
         this.pendingSmokes.splice(i, 1);
-        this.smokes.push({ x: s.x, y: s.y, z: s.z, t_end: this.t + SMOKE_DURATION, by: s.by, team: s.team });
+        const sm = { x: s.x, y: s.y, z: s.z, t_end: this.t + SMOKE_DURATION, by: s.by, team: s.team };
+        this.smokes.push(sm);
         this.emit({ type: 'smoke', pid: s.by, x: Math.round(s.x), y: Math.round(s.y), z: Math.round(s.z) });
+        this.nades.onSmoke(sm);
       }
     }
     for (let i = this.smokes.length - 1; i >= 0; i--) {
@@ -245,10 +251,15 @@ export class World {
     return true;
   }
 
+  // Flash, HE or molotov/incendiary (grenades.js): the grenade is out for 0.5 s, then flies to `target`.
+  throwGrenade(p, kind, target, why = null) { return kind === 'smoke' ? this.throwSmoke(p, target.x, target.y, target.z) : this.nades.throwGrenade(p, kind, target, why); }
+
   _perception() {
     const K = this.ctx.knowledge;
     if (this.tick % this.perceptionEvery === 0 || this.tick === 1) {
       this.seenPairs = computeSeenPairs(this, this.ctx.los, this.smokes.length ? this.smokes : null);
+      // a flashed player sees nothing while the flash amount is >= 0.7 (grenades.js)
+      if (this.players.some((p) => p.flash > 0)) this.seenPairs = this.seenPairs.filter(([o]) => !this.nades.isBlind(this.byPid.get(o)));
       const sees = new Map();
       for (const p of this.players) sees.set(p.pid, new Set());
       for (const [o, e] of this.seenPairs) {
@@ -432,8 +443,8 @@ export class World {
     return true;
   }
 
-  applyDamage(victim, attacker, weaponId, dist, hitgroup, raw = null) {
-    const d = raw != null ? { health: raw, armor: 0 } : this.cb.damage(weaponId, dist, hitgroup, victim.armor, victim.helmet);
+  applyDamage(victim, attacker, weaponId, dist, hitgroup, raw = null, rawArmor = 0) {
+    const d = raw != null ? { health: raw, armor: rawArmor } : this.cb.damage(weaponId, dist, hitgroup, victim.armor, victim.helmet);
     const dmg = Math.min(victim.hp, d.health);
     victim.hp -= dmg;
     victim.armor = Math.max(0, victim.armor - d.armor);
@@ -452,7 +463,8 @@ export class World {
 
   kill(victim, attacker, weaponId, hs) {
     victim.alive = false; victim.hp = 0; victim.vx = 0; victim.vy = 0;
-    victim.planting = 0; victim.defusing = 0; victim.reloading = false;
+    victim.planting = 0; victim.defusing = 0; victim.reloading = false; victim.flash = 0;
+    if (victim.throwing) { victim.weapon_id = victim.throwing.prev; victim.throwing = null; }
     if (this.bomb.defuser === victim.pid) this.bomb.defuser = null;
     victim.stats.deaths++;
     if (attacker && attacker.team !== victim.team) attacker.stats.kills++;
@@ -501,6 +513,20 @@ export class World {
     this.over = true; this.winner = winner; this.reason = reason; this.endT = this.t;
     this.emit({ type: 'round_end', winner, reason });
   }
+}
+
+// Scenario utility { smoke, flash, he, molotov } (or a list of names; 'incendiary' = molotov), clamped to the
+// competitive grenade limits: 4 in total, 2 flashes, 1 of each other kind (gamemode_competitive.cfg).
+export function parseUtility(u) {
+  const out = { smoke: 0, flash: 0, he: 0, molotov: 0 };
+  if (Array.isArray(u)) for (const k of u) { const n = k === 'incendiary' ? 'molotov' : k; if (n in out) out[n]++; }
+  else if (u && typeof u === 'object') for (const k of Object.keys(u)) { const n = k === 'incendiary' ? 'molotov' : k; if (n in out) out[n] += Math.max(0, Math.floor(+u[k] || 0)); }
+  let total = 0;
+  for (const k of ['smoke', 'flash', 'molotov', 'he']) {
+    out[k] = Math.min(out[k], GRENADE_LIMITS[k], GRENADE_LIMITS.total - total);
+    total += out[k];
+  }
+  return out;
 }
 
 export { aimError, aimPoint, wrap180 };

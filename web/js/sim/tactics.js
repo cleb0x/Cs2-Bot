@@ -113,7 +113,7 @@ export function likelyAngle(world, p, facingDeg, memory, holdSpots, opts = {}) {
   const cand = [];
   const consider = (x, y, z, w, kind) => {
     const d = Math.hypot(x - ex, y - ey);
-    if (d < 150 || d > 2200) return;
+    if (d < 150 || d > (opts.maxDist ?? 2200)) return;
     const yaw = Math.atan2(y - ey, x - ex) * R2D;
     if (Math.abs(wrap180(yaw - facingDeg)) > (opts.cone ?? 100)) return;
     cand.push({ x, y, z, w, s: w * (1.2 - d / 2600), kind });
@@ -132,11 +132,47 @@ export function likelyAngle(world, p, facingDeg, memory, holdSpots, opts = {}) {
   }
   cand.sort((a, b) => b.s - a.s);
   const maxLos = opts.maxLos ?? 10;
+  // opts.hidden: the best candidate that is NOT in line of sight (an angle still to clear)
   for (let i = 0; i < cand.length && i < maxLos; i++) {
     const c = cand[i];
-    if (world.los(ex, ey, ez, c.x, c.y, c.z + EYE)) return c;
+    if (world.los(ex, ey, ez, c.x, c.y, c.z + EYE) !== !!opts.hidden) return c;
   }
   return null;
 }
 
 export { sigmoid, logit };
+
+// Appearance point (crosshair placement): where an enemy coming from `src` toward `dst` (the holder's position)
+// first becomes visible from the eye at `eye` (head height, static geometry and smokes): the nav path from src
+// to dst is walked in 32 u steps from src. Returns { x, y, z, along } (z = floor height) or null (never visible
+// within maxAlong). Results depend only on geometry and the active smokes' count, so they are cached by the cells
+// of src and dst (64 u) when no smoke is active.
+export function appearancePoint(world, src, dst, eye, opts = {}) {
+  const cache = opts.cache;
+  const g = opts.grid ?? 32;
+  const key = cache && !world.smokes.length ? `${Math.round(src.x / 64)},${Math.round(src.y / 64)},${Math.round(src.z / 48)}>${Math.round(dst.x / g)},${Math.round(dst.y / g)},${Math.round(eye.z / 24)}` : null;
+  if (key && cache.has(key)) return cache.get(key);
+  const res = _appear(world, src, dst, eye, opts.maxAlong ?? 2600);
+  if (key) { if (cache.size > 60000) cache.clear(); cache.set(key, res); }
+  return res;
+}
+
+function _appear(world, src, dst, eye, maxAlong) {
+  const path = world.nav.findPath(src, dst, { maxNodes: 4000 });
+  if (!path) return null;
+  const pts = path.pts;
+  let along = 0;
+  for (let i = 0; i + 1 < pts.length; i++) {
+    const [ax, ay, az] = pts[i], [bx, by, bz] = pts[i + 1];
+    const L = Math.hypot(bx - ax, by - ay);
+    const n = Math.max(1, Math.ceil(L / 32));
+    for (let k = 0; k < n; k++) {
+      const f = k / n, x = ax + (bx - ax) * f, y = ay + (by - ay) * f, z = az + (bz - az) * f;
+      if (along + f * L > maxAlong) return null;
+      if (Math.hypot(x - eye.x, y - eye.y) < 120) return null;
+      if (world.los(eye.x, eye.y, eye.z, x, y, z + EYE)) return { x, y, z, along: along + f * L };
+    }
+    along += L;
+  }
+  return null;
+}

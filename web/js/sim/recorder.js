@@ -185,10 +185,24 @@ export function attachRecorder(world, opts = {}) {
         pos: { T: mapToObj(rec.pos.T), CT: mapToObj(rec.pos.CT) },
         firstArrival: rec.firstArrival, declared: rec.declared, duels: rec.duels, stuck: rec.stuck,
         labels: opts.labels !== false ? labelIntents(rec.frames, w.events) : null,
+        util: utilityRecord(w),
       };
       return out;
     },
   };
+}
+
+// grenades of one round: thrown per side and kind (detonations, like utility.json), flash victims, grenade damage
+function utilityRecord(w) {
+  const team = (pid) => (w.byPid.get(pid) || {}).team;
+  const thrown = { T: { smoke: 0, flash: 0, he: 0, molotov: 0 }, CT: { smoke: 0, flash: 0, he: 0, molotov: 0 } };
+  const kind = { smoke: 'smoke', flash: 'flash', he: 'he', molotov: 'molotov' };
+  for (const e of w.events) if (kind[e.type] && team(e.pid)) thrown[team(e.pid)][kind[e.type]]++;
+  const L = w.nades ? w.nades.log : { blinds: [], damage: [] };
+  const blinds = L.blinds.map((b) => [b.team, b.vteam === b.team ? (b.victim === b.thrower ? 2 : 1) : 0, Math.round(b.dur * 100) / 100]);
+  const dmg = { he: { T: 0, CT: 0 }, fire: { T: 0, CT: 0 } };
+  for (const d of L.damage) if (d.vteam !== d.team) dmg[d.kind][d.team] += d.dmg;
+  return { thrown, blinds, dmg };
 }
 
 function mapToObj(m) { const o = {}; for (const [k, g] of m) o[k] = [...g.entries()]; return o; }
@@ -412,14 +426,43 @@ export class Aggregator {
     const dec = sumObj(R.map((r) => r.declared));
     const lab = sumObj(R.map((r) => r.labels));
     out.intents = { declared: norm(dec), declared_n: Object.values(dec).reduce((a, b) => a + b, 0), labelled: norm(lab), labelled_n: Object.values(lab).reduce((a, b) => a + b, 0) };
+    // grenades (same definitions as utility.json)
+    const U = R.filter((r) => r.util).map((r) => r.util);
+    if (U.length) {
+      const per = { T: {}, CT: {} };
+      for (const s of ['T', 'CT']) for (const k of ['smoke', 'flash', 'he', 'molotov']) per[s][k] = r3(U.reduce((a, u) => a + u.thrown[s][k], 0) / U.length);
+      const bl = U.flatMap((u) => u.blinds);
+      const nFl = (s) => U.reduce((a, u) => a + u.thrown[s].flash, 0);
+      out.utility = {
+        per_round: per,
+        enemies_blinded_per_flash: { T: r3(bl.filter((b) => b[0] === 'T' && b[1] === 0).length / Math.max(1, nFl('T'))), CT: r3(bl.filter((b) => b[0] === 'CT' && b[1] === 0).length / Math.max(1, nFl('CT'))) },
+        teammates_blinded_per_flash: { T: r3(bl.filter((b) => b[0] === 'T' && b[1] === 1).length / Math.max(1, nFl('T'))), CT: r3(bl.filter((b) => b[0] === 'CT' && b[1] === 1).length / Math.max(1, nFl('CT'))) },
+        enemy_blind_s: quants(bl.filter((b) => b[1] === 0).map((b) => b[2])),
+        team_blind_s: quants(bl.filter((b) => b[1] === 1).map((b) => b[2])),
+        he_enemy_damage_per_round: { T: r3(U.reduce((a, u) => a + u.dmg.he.T, 0) / U.length), CT: r3(U.reduce((a, u) => a + u.dmg.he.CT, 0) / U.length) },
+        fire_enemy_damage_per_round: { T: r3(U.reduce((a, u) => a + u.dmg.fire.T, 0) / U.length), CT: r3(U.reduce((a, u) => a + u.dmg.fire.CT, 0) / U.length) },
+      };
+    }
     return out;
   }
+}
+
+// pro grenade numbers (utility.json) in the layout of the summary's `utility` block
+export function utilityReference(U, g = 'full_buy') {
+  const per = { T: {}, CT: {} };
+  for (const s of ['T', 'CT']) for (const k of ['smoke', 'flash', 'he', 'molotov']) per[s][k] = U.usage[g][s][k].per_round;
+  return {
+    group: g, per_round: per,
+    enemies_blinded_per_flash: U.flash.enemies_blinded_per_flash, teammates_blinded_per_flash: U.flash.teammates_blinded_per_flash,
+    enemy_blind_s: { p50: { T: U.flash.enemy_blind_s.T.p50, CT: U.flash.enemy_blind_s.CT.p50 } }, team_blind_s: U.flash.team_blind_s,
+    he_enemy_damage_per_round: U.he.enemy_damage_per_round[g], fire_enemy_damage_per_round: U.molotov.enemy_damage_per_round[g],
+  };
 }
 
 // Pro reference numbers printed next to the simulated ones (docs/SIM.md "Runner output"). Round outcomes come
 // from data/sim/pro_reference.json (tools/sim_pro_reference.py; group 'full_buy', 'other' or 'all'); body and
 // combat numbers from combat.json; intent label frequencies from docs/BRAIN.md.
-export function proReference(combat, proRef, group = 'all') {
+export function proReference(combat, proRef, group = 'all', utility = null) {
   const g = proRef && proRef.groups ? (proRef.groups[group] || proRef.groups.all) : null;
   return {
     source: 'data/sim/pro_reference.json (group ' + (g ? group : 'n/a') + '), combat.json, docs/BRAIN.md label distribution',
@@ -436,5 +479,6 @@ export function proReference(combat, proRef, group = 'all') {
     hit_prob_rifle: combat.hit_prob.rifle, burst_rifle_overall: combat.burst.rifle.overall, duels_by_motion: combat.duels.by_motion,
     times: combat.times,
     intents_labelled: { hold: 0.688, peek: 0.047, push: 0.046, fall_back: 0.033, rotate: 0.182, plant: 0.0033, defuse: 0.0012 },
+    utility: utility ? utilityReference(utility, group === 'full_buy' ? 'full_buy' : 'all') : null,
   };
 }

@@ -33,6 +33,7 @@ const FILES = {
   weapons: 'assets/weapons.json', constants: 'assets/constants.json',
   combat: 'data/stats/combat.json', heatmaps: 'data/stats/heatmaps.json',
   model: 'data/brain/model.json', scenarios: 'data/scenarios/', proRef: 'data/sim/pro_reference.json',
+  utility: 'data/stats/utility.json',
 };
 
 // Build a fetch-like function from an injected file reader (Node): readFile(path) -> Promise<Buffer|Uint8Array>.
@@ -67,6 +68,10 @@ export async function loadContext(opts = {}) {
   // optional: pro round outcomes (tools/sim_pro_reference.py); the T plan times its execute with the plant times
   let proRef = opts.proRef ?? null;
   if (!proRef) { try { const r = await f(base + FILES.proRef); if (r.ok) proRef = await r.json(); } catch { proRef = null; } }
+  // optional: measured pro grenade usage and rules (cs2bot/stats/build_utility.py); without it the grenade rules
+  // fall back to the same numbers and the rule brain throws no flashes, HE or molotovs
+  let utility = opts.utility ?? null;
+  if (!utility) { try { const r = await f(base + FILES.utility); if (r.ok) utility = await r.json(); } catch { utility = null; } }
   let los = opts.los;
   if (!los) {
     const r = await f(base + FILES.geometry);
@@ -79,7 +84,7 @@ export async function loadContext(opts = {}) {
     base, fetch: f, map, nav, los, weapons, constants, combat, heatmaps,
     cb: makeCombat(weapons, combat), mv: makeMovement(constants, combat),
     duel: makeDuel(combat), arrival: arrivalSampler(combat.times), human: makeHumanModel(combat),
-    knowledge: KNOWLEDGE, brainModel: opts.brainModel || null, proRef,
+    knowledge: KNOWLEDGE, brainModel: opts.brainModel || null, proRef, utility,
   };
   ctx.spots = buildSpots({ nav, map, heatmaps });
   ctx.belief = makeBelief(ctx.spots, nav);
@@ -268,10 +273,12 @@ export class Sim {
         vx: p.vx, vy: p.vy, hp: p.hp, armor: p.armor, helmet: p.helmet, alive: p.alive,
         weapon: wpn ? wpn.name : '', weapon_id: p.weapon_id, flags, has_bomb: p.has_bomb, has_defuser: p.has_defuser,
         clip: a.clip, reserve: a.reserve, reloading: p.reloading, planting: !!p.planting, defusing: !!p.defusing,
+        flash: Math.round(p.flash * 100) / 100, utility: { ...p.utility }, throwing: p.throwing ? p.throwing.kind : null,
         brain: p.brain, place: ctx.nav.areas[p.ai] ? ctx.nav.areas[p.ai].place : '', stats: { ...p.stats },
       };
     });
     const smokes = w.smokes.map((s) => ({ x: s.x, y: s.y, z: s.z, r: 144, t_left: Math.max(0, s.t_end - w.t) }));
+    const { molotovs, flashes } = w.nades.renderState();
     const b = w.bomb;
     const def = b.defuser != null ? w.byPid.get(b.defuser) : null;
     const carrier = w.players.find((p) => p.planting);
@@ -318,7 +325,7 @@ export class Sim {
     }) : undefined;
     return {
       t: w.t, tick: w.tick, time_left: w.timeLeft(), round_time: w.rules.roundTime, over: w.over, winner: w.winner, reason: w.reason,
-      players, smokes, bomb, events,
+      players, smokes, molotovs, flashes, bomb, events,
       overlays: { paths, ...(losLines ? { losLines } : {}) },
       debug: { players: dbgPlayers, teams },
     };

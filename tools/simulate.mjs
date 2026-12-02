@@ -45,7 +45,7 @@ const summary = agg.summary({
   perf: { ticks, ms_per_tick: Math.round(simMs / ticks * 1000) / 1000, wall_s: Math.round(wall * 10) / 10,
     decide_ms: decideN ? Math.round(decideMs / decideN * 100) / 100 : null, note: 'ms_per_tick includes the recorder (LOS for intent labels at 8 Hz)' },
 });
-summary.reference = proReference(sim.ctx.combat, sim.ctx.proRef, sim.scenario.reference || 'all');
+summary.reference = proReference(sim.ctx.combat, sim.ctx.proRef, sim.scenario.reference || 'all', sim.ctx.utility);
 if (out) {
   const p = resolve(root, out);
   await fs.mkdir(dirname(p), { recursive: true });
@@ -74,3 +74,9 @@ console.log(`stuck episodes ${summary.stuck.episodes} (${summary.stuck.seconds} 
 console.log('intents labelled', JSON.stringify(summary.intents.labelled));
 console.log('intents declared', JSON.stringify(summary.intents.declared));
 console.log('pro labelled    ', JSON.stringify(summary.reference.intents_labelled));
+if (summary.utility) {
+  const u = summary.utility, ru = summary.reference.utility;
+  for (const s of ['T', 'CT']) console.log(`grenades/round ${s.padEnd(2)} ${JSON.stringify(u.per_round[s])}` + (ru ? ` (pro ${JSON.stringify(ru.per_round[s])})` : ''));
+  console.log(`enemies blinded/flash ${JSON.stringify(u.enemies_blinded_per_flash)} team ${JSON.stringify(u.teammates_blinded_per_flash)}; enemy blind p50 ${u.enemy_blind_s.p50} s` + (ru ? ` (pro ${JSON.stringify(ru.enemies_blinded_per_flash)} team ${JSON.stringify(ru.teammates_blinded_per_flash)}, p50 ${JSON.stringify(ru.enemy_blind_s.p50)})` : ''));
+  console.log(`HE dmg/round ${JSON.stringify(u.he_enemy_damage_per_round)}, fire dmg/round ${JSON.stringify(u.fire_enemy_damage_per_round)}` + (ru ? ` (pro ${JSON.stringify(ru.he_enemy_damage_per_round)}, ${JSON.stringify(ru.fire_enemy_damage_per_round)})` : ''));
+}
