@@ -42,3 +42,17 @@ def test_movement_json_shape():
     lib = M["peeks"]["library"]
     assert len(lib["rows"]) <= B.LIB_MAX and all(len(r) == len(lib["features"]) + len(lib["profile"]) for r in lib["rows"][:50])
     assert len(M["path"]["corners"]["quantile_knots_by_turn"]) == 3
+    h = M["hold"]
+    assert 0.3 < h["other"]["press_share"] < 0.8 and abs(h["other"]["press_mean"] - h["other"]["press_knot_mean"]) < 0.05
+    assert abs(h["duck"]["share"] - h["duck"]["share_model"]) < 0.02
+    line = M["path"]["corners"]["line"]
+    assert 0 < line["s"] <= 1 and 0 <= line["a"] < 1 and line["L_u"] > 0
+    assert set(M["post_kill"]["3s"]["by_group"]) == {"T_pre", "T_post", "CT_pre", "CT_post"}
+    assert M["gait"]["habit"]["tau_s"] > 0 and len(M["accel"]["walk"]["speed_frac_p50"]) == 9
+    assert "license" in M and "attribution" in M
+
+
+def test_knot_mean_matches_uniform_draws():
+    kn = [[q, float(q)] for q in B.KNOT_QS]          # value = quantile in percent -> mean 50 over [0, 99.9] + clamp
+    m = B.knot_mean(kn)
+    assert abs(m - 50.0) < 0.2
