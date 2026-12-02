@@ -194,7 +194,7 @@ By channel: sight 0.174 observed / 0.196 fitted (n 1,615), call 0.552 / 0.504 (n
 | Friction | `speed -= max(speed, sv_stopspeed) × sv_friction × dt` | Source `CGameMovement::Friction`; sv_friction 5.2, sv_stopspeed 80 (`constants.json`) |
 | Acceleration | `v += wishdir × min(wishspeed − v·wishdir, sv_accelerate × dt × wishspeed)` | Source `Accelerate`; sv_accelerate 5.5 |
 | Wish speed | Weapon `max_speed` (`max_speed_alt` when scoped) × 1.0 run / 0.52 walk / 0.34 crouch | `weapons.json`; ratios from `combat.json` `speeds.ratio_of_weapon_max_speed` |
-| Counter-strafe | The wish direction is set opposite to the velocity until the speed is below the shot threshold | |
+| Counter-strafe | The wish direction is set opposite to the velocity until the speed is below the shot threshold. Out of a fight, a stop is braked this way in the measured share of stops and else by releasing the keys (`gait.js`, see "Movement: how pros drive the physics") | `movement.json` `stops` |
 | Knife running | The knife is out while running at least 500 u along a path with no enemy known within 1600 u (last 6 s), no target and no hit. Knife speed is 250 u/s; the gun comes back on any sign of danger and needs 0.5 s before its first shot. | Pros run with the knife: 228k of 337k run samples are the knife (`combat.json` `speeds.by_category`). The 0.5 s deploy is a proxy (no game-file source). |
 | Walkable space | The player's centre stays on the nav mesh: | `nav.json` (CS2 nav areas are inset from walls by the player hull) |
 | | – positions are projected onto the current or a neighbouring area, so players slide along walls; | |
@@ -219,6 +219,7 @@ Measured in the tests:
 | Below 34% of max speed by counter-strafing | 5 ticks = 78 ms (13 ticks by releasing) |
 | 10,000 random movement steps | All stay inside their area, and no step crosses geometry (LOS at knee height) |
 | Stuck episodes (pressing a direction at < 20 u/s for > 3 s) | 0 in 100 full rounds |
+| Starts from standstill against pros pressing a key (`movement.json` `accel`, 16 Hz medians) | within 0.05 of max speed every 1/16 s: walk 0.10-0.49 against 0.13-0.47, crouch 0.04-0.13 against 0.05-0.11, the first 0.19 s of running 0.27 / 0.49 / 0.65 against 0.32 / 0.51 / 0.64 (`tests/sim_movement.mjs`) |
 
 ### Combat (`combat.js`, `world.fire`)
 
@@ -692,6 +693,82 @@ Built by `python -m cs2bot.stats.build_utility` (30 s; per-match samples cached 
 - **Loadouts** at 1 s after freeze end, full buy: T smoke 0.90, flash 1.38, molotov 0.77, HE 0.28 per player (most common set smoke + 2 flashes + molotov, 40%); CT smoke 0.95, flash 0.94, incendiary 0.80, HE 0.72 (smoke + flash + incendiary + HE, 57%).
 - **Damage to enemies per full-buy round:** HE T 5.4 / CT 21.6, fire T 8.0 / CT 6.8. Enemies blinded per flash T 0.87 / CT 0.74 (blind p50 2.65 / 3.03 s), teammates 0.67 / 0.85 (p50 0.97 s). These rates come from the 6 matches that log `player_blind` (`utility.json` `flash.per_flash`).
 
+## Movement: how pros drive the physics (`gait.js`, `movement.json`)
+
+The owner: "do the movement the same way, measure it." The physics above (friction, acceleration, mode speeds) is the game's. What was hand-set is how the bots *drive* it: when they walk or crouch, how they take corners, how they stop, how they peek, what they do at a hold and after a kill. Each of these is now a mechanism with parameters measured from the pros' 64 Hz states and key inputs:
+
+```
+/home/user/cs2-venv/bin/python -m cs2bot.stats.build_movement     # web/data/stats/movement.json (2 min cached, 8 min fresh)
+node tools/movement_geometry.mjs <windows.f32> <out.json>          # called by it: path geometry with the sim's own nav code
+node tests/sim_movement.mjs                                         # 10 tests, about 15 s
+node tools/simulate.mjs ... [--no-gait] [--gait-off walk,crouch,shuffle,stops,corners,peek,afterKill]
+node tools/movement_traj.mjs --out traj_after.json [--no-gait]      # trajectories for the figure
+/home/user/cs2-venv/bin/python -m cs2bot.stats.movement_figure --after-traj ... --before-traj ... --after ... --before ...
+```
+
+**Data.** The 40 annotated matches (766 rounds, 8.0 M samples): every alive player in the live window (freeze end to round end) at the 16 Hz knowledge steps of `cs2bot.brain.knowledge` (tick 4 k). What a player knows is his **team memory** (`TeamMemory` in `web/js/brain/knowledge.js`: seen by any teammate, heard footsteps and shots, last known position, the spawn centroid when nothing is known), the same object the bots read, so a threshold fitted on it applies to the simulator unchanged. Mechanism parameters are fitted on the 30 train matches and checked on val / test; descriptive pro distributions (the validation targets) pool all 40. The bots are measured by `web/js/sim/movestats.js` with the same definitions (one code path for the path geometry: `windowGeometry`, run on pro windows by `tools/movement_geometry.mjs`).
+
+Knowledge only: every gait input is the team memory, the scoreboard (players alive) or the player's own state. `tests/sim_movement.mjs` checks that moving an enemy the team does not know about changes nothing.
+
+### The mechanisms and their measured parameters
+
+| Mechanism (`gait.js`) | What the bot does | Measured parameters (`movement.json`) |
+|---|---|---|
+| **Walk or run** (`drive`, `stealth`) | A moving player walks (shift: no footsteps) while his stealth drive s = w · x beats his habit: Φ(z) < sigmoid(s). x: d_eff = the closest any living enemy could be by the team memory (distance to his last known position − v × the age of that information, ≥ 0), a hinge at the footstep radius R, team contact age (s since any teammate saw an enemy, cap 20 s), own contact (sees an enemy or was hit in the last 3 s), time pressure (max(0, 20 − time left) / 20), AWP, numbers advantage. z is an Ornstein-Uhlenbeck process in time (the habit). An urgent move (clock) runs. | v = 150 u/s and R = 1,100 u (grid search on the train likelihood of walk ~ [d_eff < R]; R is the step radius of `knowledge.js`); w = −0.53 bias, −0.52 per km of d_eff, −1.62 per km beyond R, +0.40 per 10 s of team contact age, −1.39 own contact, −1.37 time pressure, −0.92 AWP, −0.16 per 2 players of advantage (logistic fit, 4.1 M train moving samples; val/test log-likelihood −0.538 against −0.565 for d_eff alone and −0.641 constant, calibrated in deciles). Habit time constant τ = 18.5 s: pros switch the walk key in 2.1% of 1/16 s steps, and τ is solved so that a thresholded OU process with the fitted P(walk) switches that often (`habit_persistence`). |
+| **Holding an area: the shuffle** (`shuffle`) | A calm bot at his hold spot taps his movement keys: a press, a gap, a press... Durations and the key direction relative to his view (strafe, diagonal, forward, back) are drawn per press; a lateral press reverses the previous one with the measured share; walk / run of a press from the stealth drive. A press outside the held area goes back toward the spot, a press is cut at 1.5 × the radius, turns around at a wall, and ends if it has not got him moving after 0.5 s (see the crouch-start gap); beyond 2 × the radius the path steering brings him back. His view stays on the line from the hold spot (no re-aim for a few units of parallax). | Holding an area = all positions within ± 2 s inside 150 u, calm (no enemy seen, not hurt in 3 s, not firing), grounded: 31% of pro alive time. From the WASD inputs (rifles / AWP): a key is pressed 59.6 / 50.5% of the time; presses p50 0.25 / 0.19 s (mean 0.41 / 0.36 s), gaps p50 0.125 / 0.125 s (mean 0.33 / 0.40 s), 63 / 57% strafe only, 20 / 20% diagonal, 10 / 15% forward, 7 / 9% back; 61 / 57% of lateral presses reverse the previous one; radius p90 35 u from the 4 s mean position. Quantile knots (finer in the tail, the outlier maximum left out: the knot means equal the data means). |
+| **Ducking at a hold** (`drive`) | A standing holder ducks after an exponential wait at the measured rate and stays down for a drawn duration, only where his crouched eye (46 u) still sees the head of a standing enemy at the point he watches. Presses while down are crouch steps. | 0.182 duck episodes per second of standing hold time, durations p50 0.44 s (mean 1.34 s); duck share 19.6% of holding time (27.6% of the still part). Replaces the old "crouched by t" onset curve. |
+| **Stops** (`drive`) | The body brakes every stop with a counter-strafe; out of a fight (no target, peek or dodge) a stop instead releases the keys with the measured share, decided once per stop. | Stops from ≥ 0.6 × max speed to still (≥ 0.25 s) with no shot within 0.5 s: 61% counter-strafed (the key wish against the velocity), 64% when an enemy could be within R by the team memory, 50% otherwise (14,909 stops). Durations p50 0.31 s. |
+| **Corners** (`shapePath`) | After A* + funnel, every corner of a path of ≥ 300 u is pushed out along its outer bisector so that the new legs pass it at a clearance drawn from the pro clearance of corners with the same turn. A corner = funnel vertices < 24 u apart (one geometric corner) turning by ≥ 15°. The clearance quantiles along the path follow the measured line correlation (one line through a series of corners); the pushes are solved jointly (16 relaxation sweeps of push += target − clearance to the whole polyline), capped by the walkable space on the outer side and by the path before / after, and shrunk by bisection where a leg of the chain is not walkable. A shaped path is followed without the 70 u corner blend (a corner counts as reached within 8 u or once passed). | 61,333 pro 3 s moving windows (≥ 90% of samples > 60 u/s, net ≥ 300 u), 83,729 corners of their nav shortest paths: clearance p10 / p50 / p90 = 1.3 / 8.3 / 75.7 u (turn 15-45°), 3.7 / 34.5 / 125 u (45-90°), 4.9 / 37.0 / 144 u (90-180°). Line correlation of consecutive corners' normal scores ρ(ds) = 0.84 (0.40 + 0.60 exp(−ds / 60 u)) (fit to 0.84 / 0.65 / 0.47 / 0.41 / 0.35 / 0.25 at 0 / 29 / 72 / 137 / 274 / 452 u). |
+| **Peeks** (`peekPlan`, rule brain `peek`) | The rule brain's peek takes the profile of one of the 16 most similar train pro peeks (standardised distance in: distance to the known enemy, age of that information, AWP, HP, numbers, side, bomb planted): jiggle (back out) or swing, overshoot past the edge, walk / run / crouch, dwell. | 15,979 exposures (line of sight to an enemy gained after ≥ 0.5 s without, while moving): jump 11.7%, crouch 5.1%, jiggle 12.7%, wide 25.0%, slow 24.9%, stop 20.6%; speed p50 by type 0.89 / 0.34 / 0.41 / 0.97 / 0.44 / 0.88 of max; overshoot p50 76 / 18 / −16 / 80 / 25 / 22 u. Library: 5,000 train exposures with a known enemy. By situation: AWPers jiggle 21.5% (rifles 11.7%) and swing wide 13.5% (26.3%); against a known enemy ≥ 1,200 u away 22% are jump peeks. |
+| **After a kill** (`afterKill`, `anchor`) | A killer who was holding (< 60 u/s, enemies left) moves: distance from the measured 3 s displacement, direction from the measured angle between that displacement and his view at the kill (he faces his victim), either side, the walkable direction nearest to it; both from his own group (side, bomb planted or not). The rule brain moves its stored hold spot; other hold goals get a body anchor until the brain gives a new goal. | 2,778 kills: 3 s displacement p10 / p50 / p90 = 48 / 232 / 486 u (67% > 150 u; calm baseline 46 u, 27%). Direction within 60° of the view at the kill / sideways / back: T before the plant 57 / 30 / 13% (n 1,182, p50 258 u), T after 46 / 38 / 16% (196, 191 u), CT before 40 / 40 / 20% (1,190, 204 u), CT after 57 / 26 / 18% (210, 294 u). The old hand-set rule (out of LOS of the victim, away from him, by a weighted score) is gone. |
+| **Physics check** | (no change) | Starts from standstill (key pressed after < 5 u/s, held 0.5 s): speed / max every 1/16 s, run 0.32 / 0.51 / 0.64, walk 0.13 / 0.20 / 0.28 / 0.34 / 0.40 / 0.43 / 0.46 / 0.47, crouch 0.05 / 0.06 / 0.07 / 0.08 / 0.09 / 0.10 / 0.11 / 0.11. `movement.js` gives the same within 0.05 (test). |
+
+Proxies and choices that are not measurements: the 150 u "holding an area" window and the 300 u / 3 s path windows (definitions, the same for pros and bots); the 24 u corner grouping; the 1.5 × / 2 × radius limits of the hold area around the brain's fixed spot (the pro radius is around a moving 4 s centre); the 8-direction key quantisation of a press back toward the spot; the 16 nearest peeks of the library (K) and its feature scaling (each feature divided by its spread). The hold dwell after a non-jiggle peek (0.8-1.6 s, uniform) is still hand-set.
+
+### Validation: bots against pros
+
+![Movement: pros vs bots](img/sim_movement.png)
+
+The figure: top two rows, the paths of T players through two corners in the first 40 s of a round (pros from 6 val matches; bots from 20 rounds, seeds 300-319, the same seeds before and after). Before, the bots run one tight line through each corner and stand still where they stop (grey dots); after, they walk (green) where an enemy could hear them, take wider and more varied lines, and tap their keys at the doors they hold (the green / orange tangles at Long doors; the pros' doors show the same). Right: speed-mode shares over all alive time and while holding an area. Bottom: the walk share against d_eff, corner clearance and path-length quantiles.
+
+"Before" = this branch with `--no-gait` (identical to main `2f2513a`: the same kills, heatmaps and outcomes on the checked seeds 5-6), "after" = the measured gait; 300 rounds each (seeds 1-300, `--no-labels`), the same recorder (`movestats.js`, the pro definitions) on both sides. Pro = `movement.json` (all 40 matches) except where noted.
+
+| Movement | Before | After | Pro |
+|---|---|---|---|
+| Still / walk / run / crouch, all alive time | 0.664 / 0.098 / 0.225 / 0.000 | 0.382 / 0.224 / 0.334 / 0.005 | 0.195 / 0.228 / 0.476 / 0.045 |
+| Walk share of moving time | 0.304 | 0.401 | 0.344 |
+| Walk share by d_eff 0-250 / 750-1000 / 1250-1500 / 2000-2500 u | 0.43 / 0.34 / 0.12 / 0.06 | 0.51 / 0.43 / 0.32 / 0.13 | 0.47 / 0.34 / 0.20 / 0.06 |
+| Walk / run / hold (< 20 u/s) episode p50 (s) | 1.06 / 2.00 / 2.25 | 0.44 / 0.38 / 0.81 | 0.75 / 0.50 / 0.50 |
+| Hold episode p90 (s) | 22.88 | 3.56 | 2.50 |
+| Holding an area: share of alive time | 57.5% | 56.4% | 30.9% |
+| Holding an area: still / walk / run / crouch | 0.961 / 0.023 / 0.008 / 0.000 | 0.518 / 0.206 / 0.189 / 0.007 | 0.449 / 0.130 / 0.265 / 0.047 |
+| Holding an area: still stretch p50 / p90 (s) | 2.25 / 22.81 | 0.19 / 1.94 | 0.13 / 0.81 |
+| Crouched share of calm still time | 0.000 | 0.158 | 0.248 |
+| Stops with a counter-strafe (near / far) | 97.4% (98.3% / 93.9%) | 57.1% (58.2% / 51.6%) | 61.0% (64.4% / 49.5%) |
+| Stop duration p10 / p50 / p90 (s) | 0.19 / 0.19 / 0.63 | 0.13 / 0.31 / 0.56 | 0.13 / 0.31 / 0.69 |
+| Path length / shortest p10 / p50 / p90 | 0.993 / 1.001 / 1.051 | 1.000 / 1.023 / 1.242 | 0.985 / 1.028 / 1.260 |
+| Path length / shortest p75 | 1.012 | 1.093 | 1.091 |
+| Corner clearance p10 / p25 / p50 / p75 / p90 (u) | 1.2 / 2.6 / 4.4 / 7.7 / 20.7 | 0.9 / 2.3 / 6.5 / 16.9 / 37.1 | 1.5 / 3.9 / 10.5 / 39.8 / 90.6 |
+| Corner clearance p50, enemy could hear / not | 4.60 / 4.00 | 6.80 / 6.10 | 9.60 / 12.40 |
+| Peek types jump / crouch / jiggle / wide / slow / stop | 0.00 / 0.00 / 0.06 / 0.36 / 0.36 / 0.22 | 0.00 / 0.00 / 0.08 / 0.30 / 0.40 / 0.23 | 0.12 / 0.05 / 0.13 / 0.25 / 0.25 / 0.21 |
+| Peek speed (fraction of max) p10 / p50 / p90 | 0.36 / 0.83 / 1.00 | 0.15 / 0.68 / 1.00 | 0.18 / 0.75 / 1.00 |
+| Displacement 3 s after a kill p10 / p50 / p90 (u) | 0 / 91 / 577 | 3 / 161 / 516 | 48 / 232 / 486 |
+| Moved > 150 u within 3 s of a kill | 42.7% | 51.9% | 67.0% |
+| First contact time p10 / p50 / p90 (s) | 10.0 / 13.4 / 25.7 | 8.4 / 13.8 / 23.1 | 5.8 / 13.8 / 48.0 |
+| T callout of the first contact: TopofMid / LongDoors / UpperTunnel / LowerTunnel | 0.17 / 0.28 / 0.33 / 0.14 | 0.21 / 0.30 / 0.32 / 0.10 | 0.26 / 0.23 / 0.14 / 0.06 |
+| CT callout of the first contact: MidDoors / LongA / BombsiteB / Catwalk | 0.17 / 0.19 / 0.33 / 0.06 | 0.23 / 0.19 / 0.31 / 0.03 | 0.26 / 0.22 / 0.15 / 0.06 |
+| Stuck episodes (s) | 2 (1.266) | 0 (0) |  |
+
+Reading it:
+
+- **Speed and stance.** Standing still drops from 66% to 38% of alive time (pro 20%), walking doubles to the pro share (22.4% against 22.8%), and walk / run / hold episodes now last as long as pros' (p50 0.44 / 0.38 / 0.81 s against 0.75 / 0.50 / 0.50 s; before 1.06 / 2.00 / 2.25 s, holds p90 23 s against 2.5 s). The remaining still excess is time composition: the rule brain holds an area 56% of the time against the pros' 31%, and within a held area the bots are still 52% of the time against 45%.
+- **Walk mechanism.** The curve rises toward short d_eff as the pros' does, from the same model; at 750-2,500 u the bots walk more than pros (0.43 / 0.32 / 0.13 against 0.34 / 0.20 / 0.06). Under the model the bots' own situations predict 0.37 / 0.25 / 0.06 there (checked on 6 rounds); the rest is feedback: a walking player stays longer in the situations where he walks. Walk share of all moving time 0.40 against 0.34.
+- **Stops** are counter-strafed in 57% of cases (pro 61%; 58 / 52% when an enemy could / could not be near, pro 64 / 50%) instead of 97%, with the pro stop durations (p50 0.31 s).
+- **Paths.** The path-length ratio now matches the pros at every quantile (p50 1.023 against 1.028, p75 1.093 against 1.091, p90 1.242 against 1.260; before 1.001 / 1.012 / 1.051). Corner clearance moved toward pros (p50 6.5 u, p75 17 u, p90 37 u; before 4.4 / 7.7 / 21; pro 10.5 / 40 / 91), but the upper half is still about half the pros' (see Known gaps).
+- **Peeks.** The exposures are mostly path following, not the brain's rare peek intent, so the type mix moves little (jiggles 6 → 8%, pro 13%) and there are no jump peeks (pro 12%: no jump physics). The peek speed spread now covers the pros' (p10 0.15 against 0.18; before 0.36).
+- **After a kill** the killer moves more than 150 u in 52% of cases (pro 67%, before 43%), p50 161 u (pro 232 u).
+- **First contact** comes at the pro median (13.8 s) with a narrower spread (p90 23 s against 48 s). Its callouts change little and are still off where the brain's plans are: Ts meet the first enemy in upper tunnels in 32% of rounds (pro 14%), CTs on B site in 31% (pro 15%).
+
 ## Movement, view and grenade reactions (64 Hz)
 
 The owner watched the Sandbox and said the bots "are wiggling around a lot" and "look into the wall where enemies usually are flashing … without a flash being there". These metrics track that from now on (scorecard group "Movement and view"). The definitions are the docstring of `cs2bot/stats/build_behaviour.py` (pros, 64 Hz Parquet, 40 matches, 768 rounds, 140 h of alive time) and `recorder.js` `behaviourMetrics` (bots, the same code paths on the simulated 64 Hz trajectories):
@@ -750,6 +827,35 @@ Reading it:
 ## Results: rule brain on `full_round_rifles`
 
 `sim_rules.json` is the committed 100-round run (seeds 1-100, intent labels on). A 100-round win rate has a standard error of about 5 points, so each before/after comparison uses more rounds: 300 rounds for the aim pass (seeds 1-100 and 20001-20200) and for the behaviour pass (seeds 1-300), and 1,200 rounds (seeds 20001-21200, `--no-labels`) for the earlier pass (main `5b5a62e` against its result; there the code before that pass gave a T win rate of 56.1 ± 1.4%, and the 51% of the earlier `sim_rules.json` was a favourable draw of seeds 1-100). The comparison group is the pro **full-buy** rounds (both teams with at least 4 players with armor and a rifle or sniper); pro durations and plant times are live time, so they include tactical pauses (17% of full-buy rounds last more than 120 s).
+
+### Movement pass: before / after
+
+"Before" = this branch with `--no-gait` (identical to main `2f2513a`), "after" = the measured gait (`gait.js`, docs "Movement: how pros drive the physics"); 300 rounds each (seeds 1-300, `--no-labels`, the same recorder). Pro = full-buy rounds (outcomes) or the `behaviour.json` / `combat.json` reference.
+
+| Measure | Before | After | Pro |
+|---|---|---|---|
+| T win | 49.7% ± 2.9 | 54.0% ± 2.9 | 50.8% |
+| Plant rate | 69.3% | 70.7% | 56.9% |
+| `ct_killed` / `t_killed` | 14.3% / 14.7% | 12.0% / 11.3% | 31.0% / 32.4% |
+| `bomb_exploded` / `bomb_defused` / `time_ran_out` | 35.3% / 20.0% / 15.7% | 42.0% / 17.0% / 17.7% | 19.8% / 11.3% / 5.5% |
+| Duration p50 (s) / plant time p50 (s) | 114.16 / 77.76 | 115.00 / 79.50 | 97.50 / 84.30 |
+| Deaths per round before the plant, T / CT | 2.43 / 1.98 | 2.23 / 2.03 | 3.02 / 2.42 |
+| Deaths per round after the plant, T / CT | 0.80 / 0.76 | 1.00 / 0.70 | 0.55 / 0.70 |
+| Kills per round | 5.97 | 5.96 | - |
+| Reaction p10 / p50 / p90 (ms) | 125 / 328 / 844 | 141 / 328 / 828 | 141 / 297 / 641 |
+| Duels: P(win) still vs moving opponent | 0.774 | 0.725 | 0.734 |
+| HE damage to enemies per round, T / CT | 7.93 / 38.74 | 8.89 / 39.73 | 5.38 / 21.58 |
+| Velocity reversals per calm moving s (behaviour.json definition) | 0.035 | 0.438 | 0.290 |
+| Slow 1 s windows with path > 2 x net | 1.8% | 31.4% | 22.8% |
+| View still on calm ticks | 64.3% | 53.2% | 52.4% |
+| HE: players in reach moving at the release | 30.6% | 34.3% | 55.6% |
+| Runner cost (ms per tick, incl. recorders) | 0.298 | 0.247 |  |
+
+Ablations (seeds 1-100, T win; a 100-round rate has a standard error of 5 points, the runs share their seeds): no gait 48%; the gait at the code before the last two fixes 66%; without the hold shuffle 57%; shuffle for Ts only 62%, CTs only 53%; without the shuffle and without ducking 47%, without walking 55%, without the post-kill re-position 46%. The shift came mostly from Ts holding post-plant (shuffling, ducked) and from killers moving toward their victims' side with one pooled direction distribution. Measuring the post-kill direction per side and bomb state (CT holders mostly take another angle; T entries push on) and ending presses that do not move brought the full gait to 54.0 ± 2.9% on 300 rounds (before 49.7 ± 2.9%, pro 50.8%): the difference is 1.1 standard errors, within noise, but bomb explosions rose (35 → 42%, pro 20%) and defuses fell (20 → 17%, pro 11%).
+
+- The view and step metrics of the behaviour pass move toward pros where the bots were too calm: calm view-still share 64 → 53% (pro 52%), dithering windows 1.8 → 31% (pro 23%), velocity reversals 0.035 → 0.44 per calm moving second (pro 0.29). By the behaviour pass's definition the bots now reverse their steps more often than pros. A simpler count applied the same way to both (16 Hz samples at ≥ 40 u/s, > 135° within 0.25 s, calm = no enemy seen, not hurt in 1 s, not firing; 6 bot rounds, 10 train matches) says the opposite: 0.46 against 0.54 overall, 0.94 against 1.75 per moving second in held areas, 0.11 against 0.22 while travelling. The simple count gives the pros 0.54 where `behaviour.json` gives 0.29: the behaviour pass's calm excludes ± 1 s around sightings and own shots and it counts at most one reversal per 3 samples, which weighs the held-area taps differently. Each comparison is like for like; they disagree on the sign of the remaining gap. The hold-press speeds match (p25 / p50 / p75 / p90 27 / 59 / 107 / 162 u/s against 22 / 68 / 112 / 145).
+- HE: players in reach moving at the release rose from 31% to 34% (pro 56%); HE damage did not fall (CT 39.7 per round, pro 21.6).
+- The runner cost is unchanged within the machine's noise (0.25-0.32 ms per tick with both recorders on a shared machine); the gait itself costs 0.03-0.06 ms per tick (four instrumented rounds), well under the 0.5 ms budget.
 
 ### Aim and ballistics pass: before / after
 
@@ -980,9 +1086,11 @@ There are 21 tests, all passing:
 16. Seen in flight: with a 0.2 s delay he watches the flash until the lead time, is 120° off at the pop (blind 0.89 s) and back within 20° of his angle 0.28 s after the pop; with a delay longer than the flight he does not turn and is flashed for more than 4 s.
 17. The thrower: he turns from his own flash at the lead time even with a 5 s reaction delay (no perception delay); with a tolerance above the blind he keeps watching; with no LOS to the pop he never turns, even with a negative tolerance; when the brain's look target swings into the known flash 0.3 s before the pop he holds his view away and is not flashed.
 18. Molotov step: a CT facing an incoming molotov that lands 120 u from him steps more than 60 u away before it lands; facing away (cannot see it) he does not move.
-19. Stability: rule-brain CTs holding their spot (9 holders over 3 seeds, 10 s each with nothing in sight) make at most 3 yaw reversals, no back-and-forth steps and drift less than 40 u (pros: 0.25 yaw reversals per calm second).
+19. Stability: rule-brain CTs holding their spot (holders over 3 seeds, 10 s each with nothing in sight) make at most 3 yaw reversals (pros: 0.25 yaw reversals per calm second). With the measured gait they tap their keys as pros do, so their steps are bounded by the pro numbers instead: back-and-forth steps at most 1.5 × the pro rate (1.45 taps per s, 60% of lateral taps reversing) and within 2 × the pro hold radius (35 u) of the spot; without `movement.json`, no back-and-forth steps and less than 40 u of drift.
 20. Every scenario loads, runs 15 s and returns renderer-ready state (with `molotovs` and `flashes`), belief maps that sum to 1, and intent probabilities that sum to 1.
 21. Performance.
+
+**Movement** (`node tests/sim_movement.mjs`, 10 tests): `movement.json` loads with plausible parameters (walk model better than the constant on val/test); d_eff comes from the team memory only (teleporting an enemy the team does not know about changes nothing; a heard enemy sets it); a teammate's sighting, own contact and time pressure lower the stealth drive; shaped paths keep their end points, are never shorter than the funnel path and every leg into or out of a pushed corner is walkable along the chain; peek plans are deterministic and varied; full rounds with the gait are deterministic; holders tap their keys at 0.25-0.75 of the time and 0.8-2.5 presses per s and stay in the held area; after a kill the re-position follows the measured distance and direction; the physics matches the pros' acceleration from standstill; the path-window rule.
 
 **Aim and ballistics** (`node tests/sim_aim.mjs`, 8 tests):
 
@@ -999,7 +1107,7 @@ There are 21 tests, all passing:
 
 ## Known gaps
 
-- **Outcomes:** the Ts plant too often (67-72% against 57%) and lose too few players before the plant (2.4-2.5 against 3.0), so elimination wins are too rare (`t_killed` 13-15% against 32%) and bomb outcomes and time-outs too frequent (time ran out 15-18% against 5.5%, up from 5-7% with the hit table: fights last longer, see the aim gaps). The first 20 s are too quiet, trades are rare. T win 48% on the committed seeds, 50.0 ± 2.9% on 300 rounds.
+- **Outcomes:** the Ts plant too often (67-72% against 57%) and lose too few players before the plant (2.4-2.5 against 3.0), so elimination wins are too rare (`t_killed` 13-15% against 32%) and bomb outcomes and time-outs too frequent (time ran out 15-18% against 5.5%, up from 5-7% with the hit table: fights last longer, see the aim gaps). The first 20 s are too quiet, trades are rare. T win 54% on the committed seeds after the movement pass (48% before it), 54.0 ± 2.9% on 300 rounds (49.7 ± 2.9% before; see "Movement pass: before / after").
 - **Pistol round:** T-sided (75% against 49%); its loadout has no flashes, HE or molotovs (the pistol-round buys were not measured).
 - **Grenades:**
   - A grenade flies on a ballistic arc to its landing point, but the landing point is still chosen, not thrown: the measured lineup point (with the measured scatter) or a point in line of sight. Bounces and wall throws are not simulated, so an arc can pass through geometry. Lineups need the thrower near the measured release point.
@@ -1012,7 +1120,16 @@ There are 21 tests, all passing:
   - The call channel pools all teammates. Pro teammates who watched the throw turn away 39% of the time and those who did not see it 85%; the bots turn 66% and 82%.
   - The reaction-delay distribution is wide (σ 1.49). The fit is too flat for flashes seen 1.25 s or more (0.47 fitted against 0.59 observed, n 59). The thrower fit predicts 73.5%, the bots turn 83% (n 396): the bots' view after the throw differs from the pros' view at the release, where the pro predicted blind was measured.
   - The molotov / HE step is a straight line away from the landing point, without a path search, and there is no crouch or jump.
-- **Movement and view:** the bots are calmer than pros, not wigglier. They stand still 65% of the time against 20%, reverse their view 0.09 against 0.25 times per calm second, reverse their steps 0.035 against 0.29 times per moving second, and make 6.6 against 10.9 big turns per minute. The biggest missing cause is turns to heard enemies (about 1.9 against 4.7 per minute). As a result, bots in reach of an HE are moving 25-31% of the time against 56%, and CT HE damage is 39 against 22 per round.
+- **Movement and view:** since the movement pass the bots stand still 38% of the time (pro 20%, 66% before) and their calm view is still as often as the pros' (53% against 52%). They make 6.6 against 10.9 big turns per minute; the biggest missing cause is turns to heard enemies (about 1.9 against 4.7 per minute). Bots in reach of an HE are moving 34% of the time against 56%, and CT HE damage is 40 against 22 per round.
+- **Movement (gait, measured; see "Movement: how pros drive the physics"):**
+  - **Time composition.** Per held area the key taps follow the pros, but the rule brain holds an area 56% of the time against the pros' 31%, so the overall still share and the step-reversal metrics carry the brain's time split. The fix is in the decisions: hold durations at setups and route stops measured from pros (the CT mid-round re-position is still `rng() < 0.35` in `rulebrain.js`).
+  - **Outcomes** after the pass: T 54.0 ± 2.9% (49.7 before, pro 50.8), bomb explosions 42% (35%, pro 20%), defuses 17% (20%, pro 11%). The ablations show the post-plant holders (tapping, ducked) and the post-kill moves as the drivers; each matches the pro movement statistics, so the remaining balance belongs to the retake logic and the duel model.
+  - **No jumps.** 11.7% of pro exposures are jump peeks (22% against a known enemy 1,200 u or more away). The physics has no airborne state, so a library jump peek runs as its ground profile. Sketch: `sv_jump_impulse` 301.99 and `sv_gravity` 800 (0.75 s in the air, apex 57 u), air acceleration with the 30 u/s air wish cap, the eye raised along the arc, the weapon's jump inaccuracy; then the measured jump-peek profile.
+  - **Crouch steps from standstill** do not start with guns slower than 222.5 u/s (AK-47, AWP, Galil, SG 553, ...): `sv_accelerate` 5.5 × 0.34 × max speed per tick is below the `sv_stopspeed` friction (6.5 u/s per tick), while pros do start (0.11 of max after 0.5 s, `movement.json` `accel`). The CS2 acceleration while ducked needs checking against the game; the gait ends such presses after 0.5 s. Crouched moving is 0.5% of bot time against 4.5%: pros also duck in fights and peeks, which the engagement path never does.
+  - **Peek types along paths.** Only the brain's peek intent copies a pro peek. Most bot exposures happen while following a path, where the line of sight opens at the path's pace (jiggle 8% against 13%, slow 40% against 25%). Sketch: find the path corner where the view opens toward the team belief's likely enemy positions and run the library profile there.
+  - **Corner clearance** p75 / p90 17 / 37 u against 40 / 91 u. The pushes are capped by the walkable space along the bisector and by walkable legs; pros' wide swings happen where there is room. Sketch: measure the clearance conditional on the open space on the outer side of the corner and draw the target for the space the bot has.
+  - **Walk at mid and long d_eff** is above the pro curve (0.43 / 0.32 / 0.13 at 750-1,000 / 1,250-1,500 / 2,000-2,500 u against 0.34 / 0.20 / 0.06; the model alone predicts 0.37 / 0.25 / 0.06 for the bots' situations): a walker stays longer in the situations where he walks, a feedback the marginal logistic plus a time habit does not capture. Sketch: fit the choice as switch hazards (walk → run and run → walk rates as functions of the same features).
+  - **Hand-set leftovers:** the dwell after a non-jiggle peek (0.8-1.6 s uniform; sketch: the measured time from the exposure to the next move or the loss of sight), the hold-area limits around the brain's fixed spot (1.5 × and 2 × the pro radius), the 24 u corner grouping, the 300 u shaping minimum, the 16 nearest library peeks.
 - **No wallbangs:** penetration is out of scope: a wall or box stops every bullet. HE needs LOS from the explosion to the body centre.
 - **Aim and ballistics** (measured mechanism; validation in Results and "Ballistics validation"):
   - **Trigger on target.** The first-shot crosshair error is 1.1-1.6× the pros' (median 2.50° against 1.73°; already aimed 1.63° against 1.29°; at 1,000-1,500 u 1.63° against 1.08°). Pros fire their first shot closer to the head than their own tracking noise and pre-aimed scatter would put it: the trigger is pulled when the crosshair is on the target, while the bot fires at the measured time wherever the crosshair is. Mechanism to add: measure in `aim.json` the trigger hazard as a function of the crosshair error in units at the target (first shots per tick at error e over the ticks spent at e during the ready window, already-aimed and post-flick appearances), and let the body pull the trigger on each tick with that relative rate once the measured decision time has come; refit the decision-time distribution so that the realized reaction keeps matching.
