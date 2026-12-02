@@ -37,6 +37,7 @@ import numpy as np
 import pandas as pd
 
 from cs2bot import paths
+from cs2bot.attribution import ATTRIBUTION
 from cs2bot.brain import constants as BC
 from cs2bot.brain import kcache
 from cs2bot.brain import knowledge as K
@@ -442,6 +443,7 @@ def main(argv=None) -> int:
     doc = dict(version=1, source="cs2bot/stats/build_comms.py", matches=dict(
         train=int((ms.split == "train").sum()), val=int((ms.split == "val").sum()), test=int((ms.split == "test").sum())),
         definitions=__doc__.strip().split("\n\n", 1)[1], call=call, by_split=res, trades=pro_trades(ms))
+    doc.update(ATTRIBUTION)
     Path(args.out).write_text(json.dumps(doc, indent=1))
     print(json.dumps(call, indent=1))
     for g in ("train", "val+test"):

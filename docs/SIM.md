@@ -196,16 +196,17 @@ How fast does what one player perceives reach his teammates? Measured on the 40 
 
 | Case (train) | n | Excess response by 4 s | Onset delay p10 / p25 / p50 / p75 / p90 (s) |
 |---|---|---|---|
-| New sighting | 2,217 | 26.3% | 0.19 / 0.47 / **0.91** / 1.81 / 2.50 |
-| by a T / by a CT | 1,203 / 1,014 | 26.0 / 27.9% | p50 0.94 / 0.91 |
-| observer still alive 1 s later / every observer died within 1 s | 1,883 / 334 | 26.8 / 23.9% | p50 0.88 / 1.28 |
-| after a teammate's death, toward his killer ("he's at X") | 428 | 26.2% | p50 0.81 |
-| enemy only heard by A | 10,925 | 8.9% | p50 1.19 |
-| val + test, new sighting | 639 | 23.0% | p50 1.13 |
+| New sighting | 2,322 | 26.4% | 0.19 / 0.44 / **0.91** / 1.81 / 2.53 |
+| by a T / by a CT | 1,254 / 1,068 | 26.2 / 27.6% | p50 0.94 / 0.91 |
+| observer still alive 1 s later / every observer died within 1 s | 1,971 / 351 | 27.0 / 23.1% | p50 0.88 / 1.28 |
+| enemy < 1,500 u / >= 1,500 u from the teammate | 519 / 1,803 | 21.0 / 27.7% | p50 1.63 / 0.88 |
+| after a teammate's death, toward his killer ("he's at X") | 442 | 25.7% | p50 0.75 |
+| enemy only heard by A | 11,717 | 8.6% | p50 1.34 |
+| val + test, new sighting | 699 | 21.8% | p50 1.00 |
 
 - The knowledge model's delay is the train median onset minus the brain's mean wait for its next 8 Hz decision (1/16 s), on the 1/16 s knowledge grid: **0.8125 s**. It applies to every observation, including those of a player who died in the meantime (dead players' last information still spreads, at about the same rate) and to the damage a player dealt (known to him at once).
-- Damage calls: teammates act on an enemy's known damage (push share 8.2 / 11.0 / 13.1% at 500-900 u for an undamaged / 1-49 / 50+ damaged enemy, train; docs/BRAIN.md). Their timing could not be separated from the fight, so damage uses the same delay.
-- Pro trades (a death whose killer is killed by a teammate of the victim within 5 s): T 24.1%, CT 20.7% of deaths (train; val + test 25.0 / 20.1%).
+- Damage calls: teammates act on an enemy's known damage (push share 8.2 / 10.9 / 13.2% at 500-900 u for an undamaged / 1-49 / 50+ damaged enemy, train; val + test 10.1 / 12.9 / 11.9%; docs/BRAIN.md). Their timing could not be separated from the fight, so damage uses the same delay.
+- Pro trades (a death whose killer is killed by a teammate of the victim within 5 s): T 24.2%, CT 20.4% of deaths (train; val + test 23.9 / 20.7%).
 
 ### Movement (`movement.js`, `nav.js`)
 
