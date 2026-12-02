@@ -23,6 +23,10 @@ const out = arg('out', null), summaryOut = arg('summary', null), decisionsFile =
 const probe = !argv.includes('--no-probe');
 const { createSim, makeFileFetch } = await import(resolve(root, 'web/js/sim/index.js'));
 const { attachRecorder, Aggregator } = await import(resolve(root, 'web/js/sim/recorder.js'));
+// movement statistics of the same rounds (still / walk / run shares...), when the checkout has the movement recorder
+let MS = null;
+try { MS = await import(resolve(root, 'web/js/sim/movestats.js')); } catch { MS = null; }
+const moveRecs = [];
 
 const decisions = decisionsFile ? JSON.parse(await fs.readFile(resolve(decisionsFile), 'utf8')) : undefined;
 const sim = await createSim({ base: root + '/web/', fetch: makeFileFetch((p) => fs.readFile(p)), decisions });
@@ -34,6 +38,7 @@ const wall0 = performance.now();
 for (let i = 0; i < rounds; i++) {
   await sim.loadScenarioByName(scenario, { seed: seed0 + i });
   const rec = attachRecorder(sim.world, { labels: true });
+  const mrec = MS ? MS.attachMoveRecorder(sim.world, sim.ctx.movement) : null;
   const kills = [];
   const off = sim.on('event', (ev) => { if (ev.type === 'kill') kills.push({ t: ev.t, victim: ev.pid, attacker: ev.attacker }); });
   const w = sim.world;
@@ -54,6 +59,7 @@ for (let i = 0; i < rounds; i++) {
   });
   sim.run();
   agg.add(rec.finish());
+  if (mrec) moveRecs.push(mrec.finish());
   off();
   for (const k of kills) {
     const vt = team.get(k.victim);
@@ -65,6 +71,7 @@ for (let i = 0; i < rounds; i++) {
   res.kills += kills.length;
 }
 const s = agg.summary({ scenario, brains: { T: 'rules', CT: 'rules' }, seed: seed0 });
+if (moveRecs.length) s.movement = MS.movementSummary(moveRecs, sim.ctx.nav);
 if (summaryOut) { await fs.mkdir(dirname(resolve(summaryOut)), { recursive: true }); await fs.writeFile(resolve(summaryOut), JSON.stringify(s)); }
 res.decisions_model = decisionsFile ? { file: decisionsFile, dropped_inputs: decisions.dropped_inputs ?? null } : 'default';
 const o = s.outcomes;
