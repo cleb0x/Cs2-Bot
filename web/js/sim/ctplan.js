@@ -176,7 +176,12 @@ export class CTPlan {
     const st = C.st[C.k];
     if (!C.arrived && Math.hypot(p.x - st.x, p.y - st.y) < AT_STATION) C.arrived = this.w.t;
     const V = st.via;
-    if (C.arrived || !V || !V.length || !m.setup) return;
+    if (!V || !V.length || !m.setup) return;
+    if (C.arrived) {
+      // at the station (also when the path passed near it before its last point): hold the station itself
+      if (V.includes(m.setup.spot)) { m.setup = { zone: m.setup.zone, spot: st }; m.dirty = true; }
+      return;
+    }
     const d = (q) => Math.hypot(p.x - q.x, p.y - q.y);
     // join the path at its point nearest to him (spawns differ from the pro's), then follow it in order
     if (C.vi == null) { let b = 0; for (let i = 1; i < V.length; i++) if (d(V[i]) < d(V[b])) b = i; C.vi = b; }
