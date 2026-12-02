@@ -23,7 +23,7 @@ import polars as pl
 
 from cs2bot.data import load as L
 
-VERSION = 4
+VERSION = 5
 COLS = ["tick", "player_id", "round_idx", "balance", "inventory_ids", "armor_value", "has_helmet", "has_defuser",
         "player_alive", "health"]
 TPS = 64
@@ -78,7 +78,7 @@ def extract(mid: str, split: str, prim_price: dict) -> dict:
         # ticks we need
         kticks = [int(t) for t in kills.tick]
         dec = sorted({int(r.start_tick)} | {t for t in kticks if t < r.end_tick} | ({plant_tick} if plant_tick and plant_tick < r.end_tick else set()))
-        need = {int(r.first_tick), int(r.start_tick), int(r.end_tick), int(r.last_tick)}
+        need = {int(r.first_tick), int(r.start_tick), int(r.end_tick) - 1, int(r.end_tick), int(r.last_tick)}
         for t in kticks:
             need |= {t - 1, t + 1}
         for t in list(plants.tick) + list(defuses.tick):
