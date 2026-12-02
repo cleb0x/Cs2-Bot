@@ -1010,6 +1010,27 @@ Reading it:
 - **Cost.** The runner costs 0.333 ms per tick against 0.343 on main (the three chunks of each side ran two at a time on a machine shared with other jobs). On the code merged with the measured decisions, `RuleBrain.tick` of both teams cost 0.147 ms per tick against 0.160 ms on main (6 rounds, seeds 700-705, both trees profiled at the same time); the CT plan layer's own share is 0.004 ms.
 - **Earlier comparisons.** On the code merged with the measured decisions (before = main `2270655`, seeds 1-100, 1001-1100, 2001-2100): T win 55.3 ± 0.7 → 54.3 ± 2.6%, plants 48.0 → 42.3%, CT position heatmaps r 0.91 / 0.80 / 0.75 / 0.68 / 0.44 → 0.95 / 0.87 / 0.88 / 0.86 / 0.64, rotations 0.42 → 0.67 per round, CT HE damage 35.9 → 27.4 per round, enemies blinded per flash CT 0.22 → 0.45 and T 0.48 → 0.83. Before the measured decisions (main `1723130`, old intent scores): plants 73.7 → 75.3%, CT reach error 0.119 → 0.077, rotations 0.74 → 1.00 per round. Each merge changed the baseline, so the table above is the one that counts.
 
+### Full matches with the CT plan layer
+
+40 match seeds (`node tools/simulate_match.mjs --matches 40 --seed 1 --workers 2`, `web/data/sim/sim_match.json`; main `9bf1a87` 923 rounds, merged 898). In a match the first round of each regulation half now copies pro pistol rounds (the round index, as in the measurement); before this merge the pistol round was classed by its equipment and copied eco rounds.
+
+| Measure | Main `9bf1a87` | Merged | Pro |
+|---|---|---|---|
+| Pistol round T win; pistol winner wins round 2 | 56.3%; 72.5% | 53.8%; 75.0% | 47.9%; 76.7% |
+| Round 2 buys, T eco / force / full | 30 / 16 / 54% | 24 / 25 / 51% | 29 / 17 / 54% |
+| Round 2 buys, CT eco / force / full | 29 / 28 / 44% | 33 / 23 / 45% | 26 / 23 / 51% |
+| T win, first / second half | 50.6 / 52.5% | 52.5 / 47.2% | 49.6 / 51.2% |
+| Force against full: win; eco against full | 41.7%; 21.1% | **30.5%**; 20.3% | 30.1%; 12.5% |
+| Rounds ending on time (all rounds) | 22.9% | 21.7% | |
+| Survivors per lost round, T / CT | 1.01 / 0.50 | 0.93 / 0.38 | 0.10 / 0.60 |
+| Team saves per round, T / CT | 0.107 / 0.302 | 0.096 / 0.236 | |
+| Full-buy rounds: T win / plants / time-outs | 51.4 / 48.4 / 25.0% (519) | 48.9 / 38.2 / 25.9% (513) | 50.8 / 56.9 / 5.5% |
+| Rounds per match | 23.1 | 22.5 | 20.4 |
+
+- **Better:** force buys against full buys win as often as pros' (41.7 → 30.5%, pro 30.1%), and the pistol round is a little less T-sided (56.3 → 53.8%, pro 47.9%).
+- **Worse:** in the full-buy rounds of the matches the Ts plant less (48.4 → 38.2%, pro 56.9%; about 3 standard errors of the difference). In the single-round runs above the change is within noise (46.3 → 43.0%), and `tools/tplans_check.mjs` (seeds 1-150) shows the Ts step onto a site as often and earlier (P(commit) 0.77 → 0.79, Kaplan-Meier p50 79.3 → 71.1 s, pro 72.4 s) but plant less often after it (plants per commit 0.61 → 0.57): the CTs hold the pros' on-site stations and retake positions. Not diagnosed further; the stall of the Ts' executes in contact (no plan input in the decision model) is the T side's known gap.
+- **Unchanged:** the rounds that end on time (22.9 → 21.7%) and the Ts who survive lost rounds (1.01 → 0.93 per lost round, pro 0.10) stay with the decision model's time-out regression.
+
 ## Economy (`economy.js`, `match.js`, `web/data/stats/economy.json`)
 
 The owner: "do the economy and buys the same way, measure it ... do everything that way." So the money rules come from the game files (checked against every round of the pro data), and every economic choice (the team's buy, each player's purchase, drops, pickups) is drawn from a distribution fitted to what pros chose in the same situation; saves are the measured team decisions of `retake.json` (see "Saves: one mechanism per decision" below). There is no hand-set buy threshold, weight or save rule; the few numbers that are not fitted are listed under "Proxies".
@@ -1088,7 +1109,7 @@ What a bot knows when it decides: own team's money and weapons, the scoreboard (
 
 ### Validation: 40 simulated matches against the 40 pro matches
 
-`web/data/sim/sim_match.json`: 40 matches (seeds 1-40) between rule brains, 906 rounds, 716 s with 2 workers on the shared machine (0.24 ms per tick including the economy and the recorder). The code is this branch merged with main `2270655`: the matches run the measured intent model (`decisions.json`), the measured gait (`movement.json`) and the measured team saves (`retake.json`). Pro: every round of the 40 annotated matches with the same definitions (`pro_reference.json` `economy`, `build_economy.pro_reference_from`); the Scorecard's **Economy** group has the same rows. Two runs of the command gave the same summary (determinism).
+The table below is the economy pass's run (906 rounds); the committed `sim_match.json` and the figure are now the run on the code merged with the T plans and the CT plan layer (898 rounds; section "CT plan layer and throw choices, measured", "Full matches with the CT plan layer"). The economy pass's run: `web/data/sim/sim_match.json`: 40 matches (seeds 1-40) between rule brains, 906 rounds, 716 s with 2 workers on the shared machine (0.24 ms per tick including the economy and the recorder). The code is this branch merged with main `2270655`: the matches run the measured intent model (`decisions.json`), the measured gait (`movement.json`) and the measured team saves (`retake.json`). Pro: every round of the 40 annotated matches with the same definitions (`pro_reference.json` `economy`, `build_economy.pro_reference_from`); the Scorecard's **Economy** group has the same rows. Two runs of the command gave the same summary (determinism).
 
 ![Buy class mix by round, win rate by buy matchup: pro vs bots](img/sim_economy.png)
 
