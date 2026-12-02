@@ -1067,7 +1067,9 @@ def build(data, only=None):
     print(f"prepared {len(R)} rounds in {time.time() - t0:.0f} s")
     out = dict(version=1, kind="cs2bot-ctplans", source="cs2bot/stats/build_ctplans.py",
                sites={k: [round(float(x), 1) for x in v] for k, v in sites.items()}, sites_n_plants_train=nplant,
-               call_delay_s=data[0]["delay"], hz=E.HZ, classes=classes)
+               call_delay_s=data[0]["delay"], hz=E.HZ, classes=classes,
+               # parity check of the path-distance fields (ctplan.js distField builds the same from nav.json)
+               field_check=[[int(i), round(float(F["A"][i]), 1), round(float(F["B"][i]), 1)] for i in range(0, N.n, 97)])
     blocks = [("setups", lambda: setups_block(R, N)), ("leave", lambda: leave_block(R, N)),
               ("rotation", lambda: rotation_block(R, N, sites)),
               ("throws", lambda: throws_block(R, utility, RR)),
