@@ -22,6 +22,7 @@ from __future__ import annotations
 import argparse
 import json
 import math
+import os
 import time
 from pathlib import Path
 
@@ -540,14 +541,29 @@ def cmd_brainprobs(args):
 
 
 # ----------------------------------------------------------------------------- model, training, evaluation
-RUN = OUT_DIR / "run"
+RUN = OUT_DIR / os.environ.get("CS2_DECISIONS_RUN", "run")      # training run dir (models, metrics, probabilities)
+ABLATIONS = {"run_nomotion": "mlp_no_motion"}                   # run dir -> key in the evaluation (docs/SIM.md)
 EXPORT = C.ROOT / "web" / "data" / "brain" / "decisions.json"
 NI = len(C.INTENTS)
 
 
-def make_model(hidden=(128, 128), dropout=0.1):
+def make_model(hidden=(128, 128), dropout=0.1, inputs=None):
+    """MLP over the standardised features; `inputs` = the feature indices it reads (None = all NF)."""
+    import torch
     import torch.nn as nn
+
+    class Select(nn.Module):
+        def __init__(self, idx):
+            super().__init__()
+            self.register_buffer("idx", torch.as_tensor(list(idx), dtype=torch.long))
+
+        def forward(self, x):
+            return x.index_select(-1, self.idx)
+
     layers, n = [], NF
+    if inputs is not None:
+        layers.append(Select(inputs))
+        n = len(inputs)
     for h in hidden:
         layers += [nn.Linear(n, h), nn.ReLU(), nn.Dropout(dropout)]
         n = h
@@ -689,24 +705,28 @@ def cmd_train(args):
     res = dict(feature_version=FEATURE_VERSION, call_delay=C.CALL_DELAY_S, n=dict(train=len(ytr), val=len(yva), test=len(yte)),
                contact_share={k: round(float(np.mean(z)), 4) for k, z in (("train", _contact_share("train")),)})
     prior = (np.bincount(ytr, minlength=NI) + 1.0) / (len(ytr) + NI)
+    drop = [k for k in (args.drop or []) if k]
+    assert all(k in NAMES for k in drop), drop
+    inputs = [i for i, k in enumerate(NAMES) if k not in drop] if drop else None
+    res["dropped_inputs"] = drop
     models = {}
     for name, hidden, lr, ep in (("logistic", (), 2e-2, min(args.epochs, 12)), ("mlp", tuple(args.hidden), args.lr, args.epochs)):
-        m = make_model(hidden, dropout=0.0 if not hidden else args.dropout)
+        m = make_model(hidden, dropout=0.0 if not hidden else args.dropout, inputs=inputs)
         m, hist = fit(m, tr["X"], ytr, va["X"], yva, mean, std, epochs=ep, seed=args.seed, lr=lr, batch=args.batch,
                       patience=3, log=lambda s_, nm=name: print(nm, s_, flush=True))
         models[name] = m
         res.setdefault("history", {})[name] = hist
-        torch.save(dict(state=m.state_dict(), hidden=list(hidden), mean=mean, std=std), RUN / f"{name}.pt")
+        torch.save(dict(state=m.state_dict(), hidden=list(hidden), mean=mean, std=std, inputs=inputs), RUN / f"{name}.pt")
     res["params"] = {k: int(sum(p_.numel() for p_ in m.parameters())) for k, m in models.items()}
     res["train_seconds"] = round(time.time() - t0, 1)
     (RUN / "results.json").write_text(json.dumps(res, indent=1))
     evaluate_run(tr, va, te)
 
 
-def _load_pt(name):
+def _load_pt(name, run=None):
     import torch
-    ck = torch.load(RUN / f"{name}.pt", weights_only=False)
-    m = make_model(tuple(ck["hidden"]))
+    ck = torch.load((run or RUN) / f"{name}.pt", weights_only=False)
+    m = make_model(tuple(ck["hidden"]), inputs=ck.get("inputs"))
     m.load_state_dict(ck["state"])
     return m, ck["mean"], ck["std"]
 
@@ -720,6 +740,11 @@ def evaluate_run(tr=None, va=None, te=None):
     ytr = tr["intent"].astype(np.int64)
     prior = (np.bincount(ytr, minlength=NI) + 1.0) / (len(ytr) + NI)
     models = {k: _load_pt(k) for k in ("logistic", "mlp")}
+    # ablations (other run dirs, e.g. CS2_DECISIONS_RUN=run_nomotion ... train --drop speed v_toward ducking walking):
+    # the same MLP without some inputs, evaluated on the same decisions
+    for rdir, key in ABLATIONS.items():
+        if RUN != OUT_DIR / rdir and (OUT_DIR / rdir / "mlp.pt").exists():
+            models[key] = _load_pt("mlp", OUT_DIR / rdir)
     ev = {}
     for split, d in (("val", va), ("test", te)):
         y = d["intent"].astype(np.int64)
@@ -839,7 +864,7 @@ def cmd_export(args):
     import torch
     ck = torch.load(RUN / "mlp.pt", weights_only=False)
     res = json.loads((RUN / "results.json").read_text())
-    m = make_model(tuple(ck["hidden"]))
+    m = make_model(tuple(ck["hidden"]), inputs=ck.get("inputs"))
     m.load_state_dict(ck["state"])
     lin = [l_ for l_ in m if l_.__class__.__name__ == "Linear"]
     layers = []
@@ -854,6 +879,7 @@ def cmd_export(args):
                feature_names=list(NAMES), fourier_freqs=list(FOURIER_F), bounds=C.bounds(),
                sites={k: list(v) for k, v in SITES.items()}, contact=CONTACT, recent=RECENT,
                call_delay_s=C.CALL_DELAY_S, norm=dict(mean=[float(x) for x in ck["mean"]], std=[float(x) for x in ck["std"]]),
+               inputs=ck.get("inputs"), dropped_inputs=res.get("dropped_inputs", []),
                layers=layers, params=res["params"]["mlp"], trained_on=res["n"], metrics=slim,
                source="cs2bot/brain/decisions.py (fit on the train split, early stopping on val; docs/SIM.md)")
     doc.update(ATTRIBUTION)
@@ -869,7 +895,7 @@ def load_export(path=EXPORT):
     import torch
     doc = json.loads(Path(path).read_text())
     hidden = tuple(L_["shape"][0] for L_ in doc["layers"][:-1])
-    m = make_model(hidden)
+    m = make_model(hidden, inputs=doc.get("inputs"))
     lin = [l_ for l_ in m if l_.__class__.__name__ == "Linear"]
     dec = lambda w: np.frombuffer(base64.b64decode(w["data"]), dtype="<f4")
     for l_, L_ in zip(lin, doc["layers"]):
@@ -888,18 +914,19 @@ def cmd_figure(args):
     res = json.loads((RUN / "results.json").read_text())
     ev = res["eval"]
     INK, INK2, GRID = "#191919", "#666666", "#e6e6e6"
-    COL = {"pros": "#257de0", "mlp": "#f47230", "logistic": "#00b894", "hand_set_rules": "#f2a600",
+    COL = {"pros": "#257de0", "mlp": "#f47230", "mlp_no_motion": "#f9b48c", "logistic": "#00b894", "hand_set_rules": "#f2a600",
            "brain_smoke_v1": "#ee7fac", "brain_smoke_v2": "#6a4ce2", "prior": "#9c9c9c"}
     LAB = {"pros": "Pros (observed)", "mlp": "Measured model (MLP, interactions)", "logistic": "Main effects only (logistic)",
            "hand_set_rules": "Former hand-set weights", "brain_smoke_v1": "Learned brain, smoke v1 (main; its rows only)",
-           "brain_smoke_v2": "Learned brain, smoke v2 (this branch)", "prior": "Constant prior"}
+           "brain_smoke_v2": "Learned brain, smoke v2 (this branch)", "prior": "Constant prior",
+           "mlp_no_motion": "MLP without the player's own motion (ablation)"}
     plt.rcParams.update({"font.size": 9, "axes.edgecolor": INK2, "axes.labelcolor": INK, "xtick.color": INK2,
                          "ytick.color": INK2, "text.color": INK, "axes.spines.top": False, "axes.spines.right": False})
     fig = plt.figure(figsize=(15, 10.5), dpi=110)
     gs = fig.add_gridspec(3, 4, height_ratios=[1.0, 1.0, 1.0], hspace=0.55, wspace=0.28)
     # ---- (a) log-loss per model, val and test
     ax = fig.add_subplot(gs[0, :2])
-    keys = [k for k in ("prior", "hand_set_rules", "brain_smoke_v1", "brain_smoke_v2", "logistic", "mlp") if k in ev["test"]]
+    keys = [k for k in ("prior", "hand_set_rules", "brain_smoke_v1", "brain_smoke_v2", "logistic", "mlp_no_motion", "mlp") if k in ev["test"]]
     xs = np.arange(len(keys))
     for o, split in ((-0.18, "val"), (0.18, "test")):
         vals = [ev[split][k]["log_loss"] for k in keys]
@@ -908,7 +935,8 @@ def cmd_figure(args):
         for x_, v in zip(xs + o, vals):
             ax.text(x_, v + 0.02, f"{v:.2f}", ha="center", va="bottom", fontsize=7.5, color=INK2)
     SHORT = {"prior": "Constant\nprior", "hand_set_rules": "Former\nhand-set\nweights", "brain_smoke_v1": "Learned brain\nsmoke v1 (main)\n*its rows only",
-             "brain_smoke_v2": "Learned brain\nsmoke v2\n(this branch)", "logistic": "Main effects\nonly\n(logistic)", "mlp": "Measured\nmodel (MLP,\ninteractions)"}
+             "brain_smoke_v2": "Learned brain\nsmoke v2\n(this branch)", "logistic": "Main effects\nonly\n(logistic)",
+             "mlp_no_motion": "MLP without\nown motion\n(ablation)", "mlp": "Measured\nmodel (MLP,\ninteractions)"}
     ax.set_xticks(xs, [SHORT[k] for k in keys], fontsize=7.5)
     ax.set_ylabel("log-loss (lower is better)")
     ax.set_title("(a) Held-out log-loss of the pro's next intent in contact (light: val, dark: test)", loc="left", fontsize=10)
@@ -997,6 +1025,7 @@ def cmd_figure(args):
            "Target: the pro's labelled intent over the",
            "next 2 s (docs/BRAIN.md rules), in contact.",
            f"Fit on {res['n']['train']:,} train decisions (30 matches);",
+           *([f"not read: own {', '.join(res['dropped_inputs'])}"] if res.get("dropped_inputs") else []),
            f"val {res['n']['val']:,} / test {res['n']['test']:,} (5 + 5 matches).",
            "(c)-(h): mean predicted distribution over",
            "the decisions of that combination (val + test)",
@@ -1029,6 +1058,7 @@ def main(argv=None) -> int:
     t.add_argument("--batch", type=int, default=4096)
     t.add_argument("--threads", type=int, default=2)
     t.add_argument("--seed", type=int, default=0)
+    t.add_argument("--drop", nargs="*", default=[], help="feature names the models do not read (still computed)")
     sub.add_parser("dump")
     sub.add_parser("eval")
     sub.add_parser("export")

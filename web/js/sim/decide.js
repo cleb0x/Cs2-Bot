@@ -173,9 +173,11 @@ export function makeDecider(doc, ctx = {}) {
   const mean = Float64Array.from(doc.norm.mean), std = Float64Array.from(doc.norm.std);
   const layers = doc.layers.map((L) => ({ W: f32(L.W), b: f32(L.b), nin: L.shape[1], nout: L.shape[0], act: L.act }));
   const nOut = layers[layers.length - 1].nout;
+  const inputs = Array.isArray(doc.inputs) ? Int32Array.from(doc.inputs) : null;   // the feature indices the model reads
   function probs(x) {
-    let h = new Float64Array(x.length);
-    for (let k = 0; k < x.length; k++) h[k] = (x[k] - mean[k]) / std[k];
+    let h = new Float64Array(inputs ? inputs.length : x.length);
+    if (inputs) for (let k = 0; k < inputs.length; k++) { const j = inputs[k]; h[k] = (x[j] - mean[j]) / std[j]; }
+    else for (let k = 0; k < x.length; k++) h[k] = (x[k] - mean[k]) / std[k];
     for (const L of layers) {
       const o = new Float64Array(L.nout);
       for (let r = 0; r < L.nout; r++) {
