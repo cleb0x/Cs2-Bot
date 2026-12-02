@@ -197,9 +197,28 @@ function buildRun(file, S, proHeat, combat) {
       status: status('count', per100), sev: round(severity('count', per100), 2), note: S.stuck.note || 'alive, direction pressed, < 20 u/s for > 3 s; pros are assumed to have none' });
   }
 
-  // optional blocks that newer simulators may add (grenades / utility): compared leaf by leaf when both sides have them
-  for (const k of ['utility', 'grenades', 'util']) {
-    if (S[k] && R[k]) walk('Utility', k, S[k], R[k], rows);
+  // utility (grenades): explicit rows with the right type and unit (docs/SIM.md, "Runner output", utility block)
+  const U = S.utility, RU = R.utility;
+  if (U && RU) {
+    const GN = { smoke: 'smokes', flash: 'flashes', he: 'HE grenades', molotov: 'molotovs / incendiaries' };
+    for (const side of ['T', 'CT']) {
+      for (const g of Object.keys(GN)) rows.value('Utility', `${side} ${GN[g]} per round`, get(U, `per_round.${side}.${g}`), get(RU, `per_round.${side}.${g}`), 'grenades detonated per round', 'per round');
+    }
+    for (const side of ['T', 'CT']) {
+      rows.value('Utility', `${side} flash: enemies blinded per flash`, get(U, `enemies_blinded_per_flash.${side}`), get(RU, `enemies_blinded_per_flash.${side}`), 'players of the other team blinded, per flash', 'players');
+      rows.value('Utility', `${side} flash: teammates blinded per flash`, get(U, `teammates_blinded_per_flash.${side}`), get(RU, `teammates_blinded_per_flash.${side}`), 'own players blinded, per flash', 'players');
+    }
+    const ebp = get(U, 'enemy_blind_s.p50'), rbp = get(RU, 'enemy_blind_s.p50');
+    if (isNum(ebp) && rbp && isNum(rbp.T) && isNum(rbp.CT)) rows.value('Utility', 'Enemy blind duration p50', ebp, (rbp.T + rbp.CT) / 2, 'bot: both sides pooled; pro: mean of the T and CT medians', 's');
+    rows.quantiles('Utility', 'Teammate blind duration', U.team_blind_s, RU.team_blind_s, `seconds per teammate blinded (bot n ${get(U, 'team_blind_s.n') ?? '-'}, pro n ${get(RU, 'team_blind_s.n') ?? '-'})`, 's');
+    for (const side of ['T', 'CT']) {
+      rows.value('Utility', `${side} HE damage to enemies per round`, get(U, `he_enemy_damage_per_round.${side}`), get(RU, `he_enemy_damage_per_round.${side}`), 'health damage', 'HP');
+      rows.value('Utility', `${side} fire damage to enemies per round`, get(U, `fire_enemy_damage_per_round.${side}`), get(RU, `fire_enemy_damage_per_round.${side}`), 'health damage', 'HP');
+    }
+  }
+  // other optional blocks a newer simulator may add: compared leaf by leaf when both sides have them
+  for (const k of ['grenades', 'util']) {
+    if (S[k] && R[k]) walk('Other', k, S[k], R[k], rows);
   }
 
   const metrics = rows.list;
@@ -216,8 +235,10 @@ function buildRun(file, S, proHeat, combat) {
 function walk(group, path, bot, pro, rows) {
   for (const k of Object.keys(pro)) {
     const p = pro[k], b = bot[k];
+    if (['n', 'group', 'note', 'source'].includes(k)) continue; // sample sizes and labels are not metrics
     if (isNum(p) && isNum(b)) {
-      if (p >= 0 && p <= 1 && b >= 0 && b <= 1) rows.share(group, `${path}.${k}`, b, p, 'auto-compared field');
+      // only fields named as shares are compared in points; everything else by relative error
+      if (/share|rate|frac/.test(k) && p >= 0 && p <= 1 && b >= 0 && b <= 1) rows.share(group, `${path}.${k}`, b, p, 'auto-compared field');
       else rows.value(group, `${path}.${k}`, b, p, 'auto-compared field', null);
     } else if (p && b && typeof p === 'object' && typeof b === 'object' && !Array.isArray(p)) walk(group, `${path}.${k}`, b, p, rows);
   }
@@ -230,7 +251,7 @@ function cell(m, which) {
   if (v == null) return '-';
   if (m.kind === 'share') return (v * 100).toFixed(1) + '%';
   if (m.kind === 'value') return f2(v);
-  if (m.kind === 'quantiles') return `${f2(v.p10, 0)} / ${f2(v.p50, 0)} / ${f2(v.p90, 0)}`;
+  if (m.kind === 'quantiles') { const d = m.unit === 's' ? 2 : 0; return `${f2(v.p10, d)} / ${f2(v.p50, d)} / ${f2(v.p90, d)}`; }
   if (m.kind === 'vector') return m.labels.length <= 7 ? v.map((x) => (m.measure === 'pts' || m.measure === 'tv' ? (x * 100).toFixed(0) + '%' : f2(x, 1))).join(' / ') : `${m.labels.length} bins`;
   return '-';
 }
@@ -288,10 +309,10 @@ The **Pro or bot?** tab plays a ${'25-40'} s clip, drawn with the same \`render.
 ### Tells that remain (do not read the blind-test score as a realism score without them)
 
 - **No economy.** The simulator rounds are all full buys: rifles, armor and helmets for everyone. Pro rounds include pistols, SMGs, AWPs and unarmored players (the pro replay set was not filtered).
-- **Grenades.** The simulator throws only CT delay smokes in the current version (no flashes, HE or molotovs, no throw fire events). Pro rounds with flashes, HE or molotov events show them as flashes, bursts and fire. A clip with a flash or molotov is a pro clip. When the simulator PR with grenades lands, re-run the export and update this list.
+- **Grenades.** Both sides now throw smokes, flashes, HE and molotovs from measured pro lineups at close to pro rates per round, but bots throw fewer flashes and smokes than pros, their flashes are short back-flashes more often, and throws fly in straight lines to lineup points (no arcs). See the Utility rows above.
 - **Round outcomes.** The rule brain plants more often than pros, so bomb-site scenes with a planted bomb are over-represented in bot clips (see the scorecard, Outcomes).
 - **Movement.** Bots follow nav-mesh paths: smooth speed changes, no jiggle peeks, constant yaw while a player holds an angle, dead players keep an exactly constant yaw (pro corpses jitter slightly; invisible in the renderer).
-- **Weapons.** Bots only use the knife at spawn, then the rifle; pros switch to pistols, utility and the knife during the round, and show different per-player weapons.
+- **Weapons.** Every bot holds the same full-buy rifle kit (no AWPs, SMGs or eco rounds), and switches only to the knife at spawn, grenades to throw and the pistol when the rifle is empty; pros show a wider per-player weapon mix and more switching.
 `;
 }
 

@@ -26,94 +26,94 @@ Details:
 
 ## Rule brains (T and CT): `rules`
 
-18 close, 19 off, 15 far of 52 metrics. 100 rounds of `full_round_rifles`, seed 1, pro reference group `full_buy`.
+28 close, 18 off, 24 far of 70 metrics. 100 rounds of `full_round_rifles`, seed 1, pro reference group `full_buy`.
 
 ### Outcomes
 
 | Metric | Bot | Pro | Diff | Status | Note |
 |---|---|---|---|---|---|
-| T win rate | 51.0% | 50.8% | 0.2 pts | close | share of rounds won by T |
+| T win rate | 54.0% | 50.8% | 3.2 pts | close | share of rounds won by T |
 | Round end: CT wiped out (ct_killed, T win) | 13.0% | 31.0% | 18.0 pts | **FAR** | share of rounds |
-| Round end: T wiped out (t_killed, CT win) | 11.0% | 32.4% | 21.4 pts | **FAR** | share of rounds |
-| Round end: Bomb exploded | 38.0% | 19.8% | 18.2 pts | **FAR** | share of rounds |
-| Round end: Bomb defused | 32.0% | 11.3% | 20.7 pts | **FAR** | share of rounds |
-| Round end: Time ran out | 6.0% | 5.5% | 0.5 pts | close | share of rounds |
-| Plant rate | 82.0% | 56.9% | 25.1 pts | **FAR** | rounds with a plant |
-| Site A share of plants | 56.1% | 58.0% | 1.9 pts | close | B share is the complement |
-| Round duration (s) | 75 / 111 / 126 | 58 / 98 / 129 | 14% | close | live time, freeze end to round end |
-| Plant time (s) | 50 / 79 / 90 | 47 / 84 / 106 | 7% | close | rounds with a plant |
-| Deaths per round, T, before plant | 2.21 | 3.02 | 27% | **off** | players of that side killed |
-| Deaths per round, CT, before plant | 2.07 | 2.42 | 14% | close | players of that side killed |
-| Deaths per round, T, after plant | 1.10 | 0.55 | 100% | **FAR** | players of that side killed |
-| Deaths per round, CT, after plant | 0.90 | 0.70 | 29% | **off** | players of that side killed |
-| Kills per round | 6.28 | 6.69 | 6% | close | all deaths, including the bomb |
+| Round end: T wiped out (t_killed, CT win) | 13.0% | 32.4% | 19.4 pts | **FAR** | share of rounds |
+| Round end: Bomb exploded | 41.0% | 19.8% | 21.2 pts | **FAR** | share of rounds |
+| Round end: Bomb defused | 24.0% | 11.3% | 12.7 pts | **FAR** | share of rounds |
+| Round end: Time ran out | 9.0% | 5.5% | 3.5 pts | close | share of rounds |
+| Plant rate | 78.0% | 56.9% | 21.1 pts | **FAR** | rounds with a plant |
+| Site A share of plants | 50.0% | 58.0% | 8.0 pts | **off** | B share is the complement |
+| Round duration (s) | 71.77 / 110 / 126 | 58.10 / 97.50 / 129 | 13% | close | live time, freeze end to round end |
+| Plant time (s) | 48.14 / 76.99 / 89.21 | 46.90 / 84.30 / 106 | 9% | close | rounds with a plant |
+| Deaths per round, T, before plant | 2.38 | 3.02 | 21% | **off** | players of that side killed |
+| Deaths per round, CT, before plant | 2.22 | 2.42 | 8% | close | players of that side killed |
+| Deaths per round, T, after plant | 0.90 | 0.55 | 64% | **FAR** | players of that side killed |
+| Deaths per round, CT, after plant | 0.75 | 0.70 | 7% | close | players of that side killed |
+| Kills per round | 6.25 | 6.69 | 7% | close | all deaths, including the bomb |
 
 ### First arrival
 
 | Metric | Bot | Pro | Diff | Status | Note |
 |---|---|---|---|---|---|
-| T: share of rounds reaching each callout | 24 bins | 24 bins | 14.3 pts | **FAR** | first player of the side inside the callout. Largest gaps: LongDoors +35.0 pts, TunnelStairs +31.8 pts, LowerTunnel +30.5 pts |
-| T: median first-arrival time (s) | 22 bins | 22 bins | 21% | **off** | callouts with at least 5 bot and 20 pro rounds. Largest gaps: TRamp +49.5 s, MidDoors +35.3 s, Hole +21.0 s |
-| CT: share of rounds reaching each callout | 23 bins | 23 bins | 17.7 pts | **FAR** | first player of the side inside the callout. Largest gaps: Middle -48.3 pts, LongDoors -47.3 pts, Catwalk -43.7 pts |
-| CT: median first-arrival time (s) | 15 bins | 15 bins | 36% | **FAR** | callouts with at least 5 bot and 20 pro rounds. Largest gaps: Middle +27.5 s, Catwalk +20.3 s, Pit +10.8 s |
+| T: share of rounds reaching each callout | 24 bins | 24 bins | 12.6 pts | **FAR** | first player of the side inside the callout. Largest gaps: LongDoors +35.0 pts, TunnelStairs +31.8 pts, LowerTunnel +30.5 pts |
+| T: median first-arrival time (s) | 21 bins | 21 bins | 13% | close | callouts with at least 5 bot and 20 pro rounds. Largest gaps: MidDoors +22.7 s, CTSpawn +19.3 s, UnderA +10.5 s |
+| CT: share of rounds reaching each callout | 23 bins | 23 bins | 11.3 pts | **off** | first player of the side inside the callout. Largest gaps: LowerTunnel -34.6 pts, OutsideLong -29.6 pts, Middle -26.3 pts |
+| CT: median first-arrival time (s) | 17 bins | 17 bins | 39% | **FAR** | callouts with at least 5 bot and 20 pro rounds. Largest gaps: Pit +22.4 s, TopofMid -21.9 s, UpperTunnel -12.6 s |
 
 ### Positions
 
 | Map | Pearson r | Intersection | Status |
 |---|---|---|---|
-| T positions, 0-20 s (`T_pos_0_20`) | 0.77 | 0.68 | **off** |
-| T positions, 20-45 s (`T_pos_20_45`) | 0.65 | 0.53 | **off** |
-| T positions, 45-75 s (`T_pos_45_75`) | 0.51 | 0.48 | **FAR** |
-| T positions, after 75 s (`T_pos_75_plus`) | 0.47 | 0.48 | **FAR** |
-| T positions, after the plant (`T_pos_post`) | 0.79 | 0.64 | **off** |
-| CT positions, 0-20 s (`CT_pos_0_20`) | 0.89 | 0.74 | close |
-| CT positions, 20-45 s (`CT_pos_20_45`) | 0.78 | 0.65 | **off** |
-| CT positions, 45-75 s (`CT_pos_45_75`) | 0.68 | 0.58 | **off** |
-| CT positions, after 75 s (`CT_pos_75_plus`) | 0.64 | 0.48 | **off** |
-| CT positions, after the plant (`CT_pos_post`) | 0.42 | 0.41 | **FAR** |
-| T deaths (`T_deaths`) | 0.69 | 0.57 | **off** |
-| T kills (`T_kills`) | 0.55 | 0.50 | **FAR** |
-| CT deaths (`CT_deaths`) | 0.65 | 0.57 | **off** |
-| CT kills (`CT_kills`) | 0.69 | 0.58 | **off** |
+| T positions, 0-20 s (`T_pos_0_20`) | 0.76 | 0.67 | **off** |
+| T positions, 20-45 s (`T_pos_20_45`) | 0.65 | 0.54 | **off** |
+| T positions, 45-75 s (`T_pos_45_75`) | 0.54 | 0.51 | **FAR** |
+| T positions, after 75 s (`T_pos_75_plus`) | 0.50 | 0.53 | **FAR** |
+| T positions, after the plant (`T_pos_post`) | 0.83 | 0.66 | close |
+| CT positions, 0-20 s (`CT_pos_0_20`) | 0.90 | 0.76 | close |
+| CT positions, 20-45 s (`CT_pos_20_45`) | 0.77 | 0.65 | **off** |
+| CT positions, 45-75 s (`CT_pos_45_75`) | 0.69 | 0.61 | **off** |
+| CT positions, after 75 s (`CT_pos_75_plus`) | 0.57 | 0.53 | **FAR** |
+| CT positions, after the plant (`CT_pos_post`) | 0.35 | 0.39 | **FAR** |
+| T deaths (`T_deaths`) | 0.66 | 0.56 | **off** |
+| T kills (`T_kills`) | 0.62 | 0.53 | **off** |
+| CT deaths (`CT_deaths`) | 0.64 | 0.57 | **off** |
+| CT kills (`CT_kills`) | 0.64 | 0.55 | **off** |
 
 ### Engagement
 
 | Metric | Bot | Pro | Diff | Status | Note |
 |---|---|---|---|---|---|
-| Rifle trigger pulls by distance (units) | 23% / 35% / 19% / 20% / 5% | 19% / 43% / 28% / 7% / 3% | TV 0.18 | **off** | first shot with a target, share per bin. Largest gaps: 1500-2000 +13.0 pts, 1000-1500 -9.9 pts, 500-1000 -8.3 pts |
-| Kill distance (bot only, no pro counterpart) | - | - | - | n/a | bot median kill distance 703 units, p90 1479.4 |
+| Rifle trigger pulls by distance (units) | 27% / 34% / 17% / 16% / 6% | 19% / 43% / 28% / 7% / 3% | TV 0.20 | **off** | first shot with a target, share per bin. Largest gaps: 1000-1500 -11.5 pts, 1500-2000 +9.7 pts, 500-1000 -8.6 pts |
+| Kill distance (bot only, no pro counterpart) | - | - | - | n/a | bot median kill distance 643 units, p90 1375.8 |
 
 ### Reaction and aim
 
 | Metric | Bot | Pro | Diff | Status | Note |
 |---|---|---|---|---|---|
-| Reaction time (ms), all appearances | 156 / 344 / 828 | 141 / 297 / 641 | 16% | **off** | appearance to first shot within 1.5 s, pre-fires excluded |
-| Reaction time (ms), already aimed | 172 / 313 / 786 | 141 / 281 / 531 | 22% | **off** | enemy appeared inside the crosshair |
-| Reaction time (ms), flick needed | 156 / 406 / 859 | 141 / 359 / 797 | 8% | close | enemy appeared away from the crosshair |
-| Already aimed at appearance | 49.7% | 65.3% | 15.6 pts | **FAR** | yaw error < 5 degrees when the enemy appears |
-| Time to aim (ms), when not already aimed | 63 / 203 / 594 | 47 / 281 / 797 | 26% | **off** | first tick with yaw error < 5 degrees |
-| Fired within 1.5 s of appearing | 68.4% | 50.6% | 17.8 pts | **FAR** | pre-fires excluded |
+| Reaction time (ms), all appearances | 125 / 313 / 719 | 141 / 297 / 641 | 12% | close | appearance to first shot within 1.5 s, pre-fires excluded |
+| Reaction time (ms), already aimed | 125 / 281 / 569 | 141 / 281 / 531 | 7% | close | enemy appeared inside the crosshair |
+| Reaction time (ms), flick needed | 125 / 359 / 802 | 141 / 359 / 797 | 6% | close | enemy appeared away from the crosshair |
+| Already aimed at appearance | 51.5% | 65.3% | 13.8 pts | **FAR** | yaw error < 5 degrees when the enemy appears |
+| Time to aim (ms), when not already aimed | 63 / 172 / 469 | 47 / 281 / 797 | 40% | **FAR** | first tick with yaw error < 5 degrees |
+| Fired within 1.5 s of appearing | 66.3% | 50.6% | 15.7 pts | **FAR** | pre-fires excluded |
 
 ### Shooting
 
 | Metric | Bot | Pro | Diff | Status | Note |
 |---|---|---|---|---|---|
-| Rifle hit probability by distance, standing | 32% / 28% / 24% / 19% / 10% | 28% / 26% / 21% / 19% / 16% | 3.0 pts | close | share of shots that hit, bins with < 20 samples are null and skipped. Largest gaps: 2000-3000 -6.0 pts, 0-500 +4.1 pts, 1000-1500 +2.6 pts |
-| Rifle hit probability by distance, moving | 17% / 12% / 8% / 11% | 16% / 10% / 8% / 10% | 1.0 pts | close | share of shots that hit, bins with < 20 samples are null and skipped. Largest gaps: 500-1000 +2.3 pts, 0-500 +0.9 pts, 1000-1500 -0.4 pts |
+| Rifle hit probability by distance, standing | 30% / 30% / 24% / 16% / 12% | 28% / 26% / 21% / 19% / 16% | 2.9 pts | close | share of shots that hit, bins with < 20 samples are null and skipped. Largest gaps: 2000-3000 -4.4 pts, 500-1000 +4.1 pts, 1500-2000 -2.4 pts |
+| Rifle hit probability by distance, moving | 16% / 12% / 7% / 11% | 16% / 10% / 8% / 10% | 1.2 pts | close | share of shots that hit, bins with < 20 samples are null and skipped. Largest gaps: 500-1000 +2.1 pts, 1000-1500 -1.5 pts, 1500-2000 +0.7 pts |
 | Rifle hit probability overall | 25.1% | 22.5% | 2.6 pts | close | all shots, mix of distances and motion differs |
-| Headshot rate, rifle | 57.1% | 54.0% | 3.1 pts | close | headshot kills / kills (606 bot kills) |
-| Rifle trigger pull type (tap / burst / spray) | 31% / 44% / 25% | 34% / 30% / 37% | TV 0.15 | **off** | share of pulls. Largest gaps: burst +14.8 pts, spray -12.1 pts, tap -2.7 pts |
-| Shots per rifle pull | 3.28 | 4.32 | 24% | **off** | mean over pulls |
-| Counter-strafe share (all weapons) | 90.0% | 81.3% | 8.8 pts | **off** | shots fired at < 34% of max speed |
-| Counter-strafe share (rifle) | 90.1% | 86.4% | 3.8 pts | close | shots fired at < 34% of max speed |
-| Duel win, I stand and the enemy moves | 71.6% | 73.4% | 1.8 pts | close | first damage followed by a kill within 4 s (bot n 225, pro n 2597) |
+| Headshot rate, rifle | 58.4% | 54.0% | 4.4 pts | close | headshot kills / kills (598 bot kills) |
+| Rifle trigger pull type (tap / burst / spray) | 24% / 41% / 35% | 34% / 30% / 37% | TV 0.11 | **off** | share of pulls. Largest gaps: burst +11.1 pts, tap -9.6 pts, spray -1.5 pts |
+| Shots per rifle pull | 3.90 | 4.32 | 10% | close | mean over pulls |
+| Counter-strafe share (all weapons) | 88.3% | 81.3% | 7.0 pts | **off** | shots fired at < 34% of max speed |
+| Counter-strafe share (rifle) | 88.2% | 86.4% | 1.9 pts | close | shots fired at < 34% of max speed |
+| Duel win, I stand and the enemy moves | 68.6% | 73.4% | 4.8 pts | close | first damage followed by a kill within 4 s (bot n 172, pro n 2597) |
 
 ### Intent mix
 
 | Metric | Bot | Pro | Diff | Status | Note |
 |---|---|---|---|---|---|
-| Intent mix, labelled (like for like) | 78% / 2% / 3% / 2% / 15% / 1% / 0% | 69% / 5% / 5% / 3% / 18% / 0% / 0% | TV 0.10 | close | pro label rules of docs/BRAIN.md applied to bot trajectories at 2 Hz. Largest gaps: hold +9.6 pts, rotate -3.6 pts, peek -3.1 pts |
-| Intent mix, declared by the brain | 66% / 0% / 4% / 5% / 23% / 1% / 0% | 69% / 5% / 5% / 3% / 18% / 0% / 0% | TV 0.07 | close | the brain's own picks at 8 Hz against pro labels; not like for like, shown for reference. Largest gaps: rotate +4.6 pts, peek -4.3 pts, hold -2.8 pts |
+| Intent mix, labelled (like for like) | 77% / 2% / 3% / 2% / 16% / 1% / 0% | 69% / 5% / 5% / 3% / 18% / 0% / 0% | TV 0.08 | close | pro label rules of docs/BRAIN.md applied to bot trajectories at 2 Hz. Largest gaps: hold +8.0 pts, peek -2.9 pts, rotate -2.7 pts |
+| Intent mix, declared by the brain | 62% / 1% / 3% / 6% / 27% / 1% / 0% | 69% / 5% / 5% / 3% / 18% / 0% / 0% | TV 0.13 | **off** | the brain's own picks at 8 Hz against pro labels; not like for like, shown for reference. Largest gaps: rotate +9.1 pts, hold -7.2 pts, peek -4.2 pts |
 
 ### Stability
 
@@ -121,27 +121,50 @@ Details:
 |---|---|---|---|---|---|
 | Stuck episodes per 100 rounds | 0.00 | 0.00 | 0.0 | close | alive, direction pressed, < 20 u/s for > 3 s |
 
+### Utility
+
+| Metric | Bot | Pro | Diff | Status | Note |
+|---|---|---|---|---|---|
+| T smokes per round | 2.24 | 3.54 | 37% | **FAR** | grenades detonated per round |
+| T flashes per round | 2.73 | 5.33 | 49% | **FAR** | grenades detonated per round |
+| T HE grenades per round | 0.72 | 0.87 | 17% | **off** | grenades detonated per round |
+| T molotovs / incendiaries per round | 2.84 | 2.70 | 5% | close | grenades detonated per round |
+| CT smokes per round | 2.70 | 3.59 | 25% | **off** | grenades detonated per round |
+| CT flashes per round | 1.85 | 3.27 | 43% | **FAR** | grenades detonated per round |
+| CT HE grenades per round | 2.77 | 2.99 | 7% | close | grenades detonated per round |
+| CT molotovs / incendiaries per round | 3.55 | 3.24 | 10% | close | grenades detonated per round |
+| T flash: enemies blinded per flash | 0.41 | 0.18 | 135% | **FAR** | players of the other team blinded, per flash |
+| T flash: teammates blinded per flash | 0.38 | 0.15 | 146% | **FAR** | own players blinded, per flash |
+| CT flash: enemies blinded per flash | 0.28 | 0.16 | 71% | **FAR** | players of the other team blinded, per flash |
+| CT flash: teammates blinded per flash | 0.31 | 0.18 | 75% | **FAR** | own players blinded, per flash |
+| Enemy blind duration p50 | 0.96 | 2.84 | 66% | **FAR** | bot: both sides pooled; pro: mean of the T and CT medians |
+| Teammate blind duration | 0.74 / 0.88 / 2.78 | 0.31 / 0.97 / 3.26 | 15% | close | seconds per teammate blinded (bot n 162, pro n 828) |
+| T HE damage to enemies per round | 4.06 | 5.38 | 25% | **off** | health damage |
+| T fire damage to enemies per round | 6.96 | 8.03 | 13% | close | health damage |
+| CT HE damage to enemies per round | 24.00 | 21.58 | 11% | close | health damage |
+| CT fire damage to enemies per round | 4.23 | 6.79 | 38% | **FAR** | health damage |
+
 ## Biggest gaps (rule brains, by severity)
 
 Severity is the difference divided by the "off" threshold of its type (heatmaps: (1 - r) / 0.4), so 1.0 is the border between off and far.
 
 | # | Severity | Status | Gap |
 |---|---|---|---|
-| 1 | 2.9 | **FAR** | Outcomes: Deaths per round, T, after plant: bot 1.10 vs pro 0.55 (100%) |
-| 2 | 2.1 | **FAR** | Outcomes: Plant rate: bot 82.0% vs pro 56.9% (25.1 pts) |
-| 3 | 1.8 | **FAR** | Outcomes: Round end: T wiped out (t_killed, CT win): bot 11.0% vs pro 32.4% (21.4 pts) |
-| 4 | 1.7 | **FAR** | Outcomes: Round end: Bomb defused: bot 32.0% vs pro 11.3% (20.7 pts) |
-| 5 | 1.5 | **FAR** | Outcomes: Round end: Bomb exploded: bot 38.0% vs pro 19.8% (18.2 pts) |
-| 6 | 1.5 | **FAR** | Outcomes: Round end: CT wiped out (ct_killed, T win): bot 13.0% vs pro 31.0% (18.0 pts) |
-| 7 | 1.5 | **FAR** | First arrival: CT: share of rounds reaching each callout: bot 23 bins vs pro 23 bins (17.7 pts) |
-| 8 | 1.5 | **FAR** | Reaction and aim: Fired within 1.5 s of appearing: bot 68.4% vs pro 50.6% (17.8 pts) |
-| 9 | 1.4 | **FAR** | Positions: CT positions, after the plant (CT_pos_post): r 0.42, intersection 0.41 |
-| 10 | 1.3 | **FAR** | Positions: T positions, after 75 s (T_pos_75_plus): r 0.47, intersection 0.48 |
-| 11 | 1.3 | **FAR** | Reaction and aim: Already aimed at appearance: bot 49.7% vs pro 65.3% (15.6 pts) |
-| 12 | 1.2 | **FAR** | Positions: T positions, 45-75 s (T_pos_45_75): r 0.51, intersection 0.48 |
-| 13 | 1.2 | **FAR** | First arrival: T: share of rounds reaching each callout: bot 24 bins vs pro 24 bins (14.3 pts) |
-| 14 | 1.1 | **FAR** | Positions: T kills (T_kills): r 0.55, intersection 0.50 |
-| 15 | 1.0 | **FAR** | First arrival: CT: median first-arrival time (s): bot 15 bins vs pro 15 bins (36%) |
+| 1 | 4.2 | **FAR** | Utility: T flash: teammates blinded per flash: bot 0.38 vs pro 0.15 (146%) |
+| 2 | 3.9 | **FAR** | Utility: T flash: enemies blinded per flash: bot 0.41 vs pro 0.18 (135%) |
+| 3 | 2.1 | **FAR** | Utility: CT flash: teammates blinded per flash: bot 0.31 vs pro 0.18 (75%) |
+| 4 | 2.0 | **FAR** | Utility: CT flash: enemies blinded per flash: bot 0.28 vs pro 0.16 (71%) |
+| 5 | 1.9 | **FAR** | Utility: Enemy blind duration p50: bot 0.96 vs pro 2.84 (66%) |
+| 6 | 1.8 | **FAR** | Outcomes: Deaths per round, T, after plant: bot 0.90 vs pro 0.55 (64%) |
+| 7 | 1.8 | **FAR** | Outcomes: Round end: Bomb exploded: bot 41.0% vs pro 19.8% (21.2 pts) |
+| 8 | 1.8 | **FAR** | Outcomes: Plant rate: bot 78.0% vs pro 56.9% (21.1 pts) |
+| 9 | 1.6 | **FAR** | Positions: CT positions, after the plant (CT_pos_post): r 0.35, intersection 0.39 |
+| 10 | 1.6 | **FAR** | Outcomes: Round end: T wiped out (t_killed, CT win): bot 13.0% vs pro 32.4% (19.4 pts) |
+| 11 | 1.5 | **FAR** | Outcomes: Round end: CT wiped out (ct_killed, T win): bot 13.0% vs pro 31.0% (18.0 pts) |
+| 12 | 1.4 | **FAR** | Utility: T flashes per round: bot 2.73 vs pro 5.33 (49%) |
+| 13 | 1.3 | **FAR** | Reaction and aim: Fired within 1.5 s of appearing: bot 66.3% vs pro 50.6% (15.7 pts) |
+| 14 | 1.3 | **FAR** | Positions: T positions, after 75 s (T_pos_75_plus): r 0.50, intersection 0.53 |
+| 15 | 1.2 | **FAR** | Utility: CT flashes per round: bot 1.85 vs pro 3.27 (43%) |
 
 ## Learned runs (smoke model)
 
@@ -149,22 +172,22 @@ The learned brain in `web/data/brain/model.json` is a smoke-test model, so these
 
 ### Learned brains (T and CT): `learned`
 
-7 close, 11 off, 29 far of 47 metrics. 4 rounds of `full_round_rifles`, seed 1, pro reference group `full_buy`.
+9 close, 9 off, 45 far of 63 metrics. 4 rounds of `full_round_rifles`, seed 1, pro reference group `full_buy`.
 
 > Smoke-test model: the learned brain was trained for a few steps only to prove the pipeline. These numbers say nothing about a real training run, and with this few rounds they are noisy.
 
-- **FAR**: Outcomes: Round end: Time ran out: bot 75.0% vs pro 5.5% (69.5 pts)
+- **FAR**: Outcomes: Round end: Time ran out: bot 100.0% vs pro 5.5% (94.5 pts)
 - **FAR**: Outcomes: Plant rate: bot 0.0% vs pro 56.9% (56.9 pts)
-- **FAR**: Reaction and aim: Already aimed at appearance: bot 15.0% vs pro 65.3% (50.3 pts)
-- **FAR**: First arrival: CT: share of rounds reaching each callout: bot 24 bins vs pro 24 bins (34.7 pts)
+- **FAR**: Outcomes: T win rate: bot 0.0% vs pro 50.8% (50.8 pts)
+- **FAR**: Reaction and aim: Already aimed at appearance: bot 18.3% vs pro 65.3% (47.0 pts)
 - **FAR**: Outcomes: Deaths per round, T, after plant: bot 0.00 vs pro 0.55 (100%)
 - **FAR**: Outcomes: Deaths per round, CT, after plant: bot 0.00 vs pro 0.70 (100%)
-- **FAR**: Outcomes: Round end: T wiped out (t_killed, CT win): bot 0.0% vs pro 32.4% (32.4 pts)
-- **FAR**: Positions: T positions, after the plant (T_pos_post): r 0.00, intersection 0.00
+- **FAR**: Utility: T smokes per round: bot 0.00 vs pro 3.54 (100%)
+- **FAR**: Utility: T flashes per round: bot 0.00 vs pro 5.33 (100%)
 
 ### Learned T vs rule CT: `learnedT_vs_rulesCT`
 
-5 close, 12 off, 30 far of 47 metrics. 4 rounds of `full_round_rifles`, seed 1, pro reference group `full_buy`.
+6 close, 12 off, 45 far of 63 metrics. 4 rounds of `full_round_rifles`, seed 1, pro reference group `full_buy`.
 
 > Smoke-test model: the learned brain was trained for a few steps only to prove the pipeline. These numbers say nothing about a real training run, and with this few rounds they are noisy.
 
@@ -173,9 +196,9 @@ The learned brain in `web/data/brain/model.json` is a smoke-test model, so these
 - **FAR**: Outcomes: T win rate: bot 0.0% vs pro 50.8% (50.8 pts)
 - **FAR**: Outcomes: Deaths per round, T, after plant: bot 0.00 vs pro 0.55 (100%)
 - **FAR**: Outcomes: Deaths per round, CT, after plant: bot 0.00 vs pro 0.70 (100%)
-- **FAR**: Reaction and aim: Already aimed at appearance: bot 32.0% vs pro 65.3% (33.3 pts)
-- **FAR**: Reaction and aim: Fired within 1.5 s of appearing: bot 84.0% vs pro 50.6% (33.4 pts)
-- **FAR**: Outcomes: Round end: T wiped out (t_killed, CT win): bot 0.0% vs pro 32.4% (32.4 pts)
+- **FAR**: Utility: T smokes per round: bot 0.00 vs pro 3.54 (100%)
+- **FAR**: Utility: T flashes per round: bot 0.00 vs pro 5.33 (100%)
+- **FAR**: Utility: T HE grenades per round: bot 0.00 vs pro 0.87 (100%)
 
 ![scorecard](img/scorecard_desktop.png)
 ![scorecard on a phone](img/scorecard_mobile.png)
@@ -192,10 +215,10 @@ The **Pro or bot?** tab plays a 25-40 s clip, drawn with the same `render.js` vi
 ### Tells that remain (do not read the blind-test score as a realism score without them)
 
 - **No economy.** The simulator rounds are all full buys: rifles, armor and helmets for everyone. Pro rounds include pistols, SMGs, AWPs and unarmored players (the pro replay set was not filtered).
-- **Grenades.** The simulator throws only CT delay smokes in the current version (no flashes, HE or molotovs, no throw fire events). Pro rounds with flashes, HE or molotov events show them as flashes, bursts and fire. A clip with a flash or molotov is a pro clip. When the simulator PR with grenades lands, re-run the export and update this list.
+- **Grenades.** Both sides now throw smokes, flashes, HE and molotovs from measured pro lineups at close to pro rates per round, but bots throw fewer flashes and smokes than pros, their flashes are short back-flashes more often, and throws fly in straight lines to lineup points (no arcs). See the Utility rows above.
 - **Round outcomes.** The rule brain plants more often than pros, so bomb-site scenes with a planted bomb are over-represented in bot clips (see the scorecard, Outcomes).
 - **Movement.** Bots follow nav-mesh paths: smooth speed changes, no jiggle peeks, constant yaw while a player holds an angle, dead players keep an exactly constant yaw (pro corpses jitter slightly; invisible in the renderer).
-- **Weapons.** Bots only use the knife at spawn, then the rifle; pros switch to pistols, utility and the knife during the round, and show different per-player weapons.
+- **Weapons.** Every bot holds the same full-buy rifle kit (no AWPs, SMGs or eco rounds), and switches only to the knife at spawn, grenades to throw and the pistol when the rifle is empty; pros show a wider per-player weapon mix and more switching.
 
 ## Regenerate
 
