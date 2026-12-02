@@ -1,0 +1,110 @@
+# Data contracts
+
+The parts of this project are built in parallel, so every file passed between them has a fixed format. This document defines those formats.
+If you change a format, update this file in the same PR.
+
+## Shared conventions
+
+- **Map:** `de_dust2` only (for now). CS2 world units: 1 unit ≈ 1 inch; a player is 32 units wide and 72 tall; eye height is 64 above the feet.
+- **Coordinates:** CS2 world `x, y, z`. Radar pixel transform (awpy map data, release `2000951`):
+  `px = (x - pos_x) / scale`, `py = (pos_y - y) / scale`, with `pos_x = -2476`, `pos_y = 3239`, `scale = 4.4`, radar image `1024×1024`.
+- **Yaw:** CS2 degrees, `0` = +x (east on radar), `90` = +y (north, i.e. up on the radar). On a canvas (y down) the screen angle is `-yaw`.
+- **Teams:** `"T"` (team_num 2) and `"CT"` (team_num 3).
+- **Weapons:** identified by the CS2 item definition index (`active_weapon_id` in the dataset). `web/assets/weapons.json` maps ids to names and stats.
+- **Time:** the dataset and demos are 64 ticks per second. Round time `t` is in seconds since `round_freeze_end`.
+
+## Local paths (not in git)
+
+| Path | Contents |
+|---|---|
+| `/home/user/cs2-venv` | Python 3.13 venv with `requirements.txt` installed (torch is the CPU build). |
+| `/home/user/cs2-data/awpy-data/2000951/` | awpy map data: `radars/`, `navs/`, `geometry/`, `map_data.json`. Use `AWPY_DATA_DIR=/home/user/cs2-data/awpy-data`. |
+| `/home/user/cs2-data/hf/` | Raw Parquet downloaded from the Hugging Face dataset `ArnieRamesh/CounterStrike-Dataset`. |
+| `/home/user/cs2-data/processed/` | Pipeline outputs too large for git. |
+
+Every file in git must be reproducible by a script in `cs2bot/`.
+
+## `web/assets/de_dust2/map.json`
+```json
+{ "name": "de_dust2", "radar": "radar.png", "size": 1024,
+  "pos_x": -2476, "pos_y": 3239, "scale": 4.4,
+  "bounds": { "xmin": -2201.5, "xmax": 1785.5, "ymin": -1161, "ymax": 3115.5, "zmin": -182, "zmax": 196 },
+  "spawns": { "T": [[x, y, z], ...], "CT": [[x, y, z], ...] },
+  "bombsites": { "A": { "poly": [[x, y], ...] }, "B": { "poly": [[x, y], ...] } },
+  "places": { "LongA": [x, y], ... } }
+```
+`places` gives a label anchor per callout (the median position of players whose `last_place_name` is that place).
+
+## `web/assets/de_dust2/nav.json`
+```json
+{ "version": 1, "areas": [ { "id": 123, "poly": [[x, y, z], ...], "c": [x, y, z], "conn": [ids...], "place": "LongA" } ] }
+```
+`place` is the majority `last_place_name` of player positions that fall inside the area (`""` if unknown).
+
+## `web/assets/de_dust2/geometry.bin` and `web/js/los.js`
+- `geometry.bin` is the awpy collision mesh (`.mesh` layout: magic `AWMH`, u32 version, u32 n_verts, u32 n_tris, float32 xyz × n_verts, u32 × 3 × n_tris).
+- `web/js/los.js` exports `async function loadLOS(url) -> { visible(ax, ay, az, bx, by, bz) -> boolean }` (static geometry only, built on a BVH).
+- Smokes are handled by the caller: a segment is blocked if it passes within `144` units of the centre of an active smoke.
+
+## `web/assets/weapons.json`
+```json
+{ "7": { "name": "ak47", "display": "AK-47", "category": "rifle", "damage": 36, "armor_ratio": 1.55, "hs_mult": 4.0,
+         "range": 8192, "range_mod": 0.98, "cycle_time": 0.1, "max_speed": 215, "max_speed_alt": 215,
+         "clip": 30, "reserve": 90, "penetration": 2.0 }, ... }
+```
+`category` is one of `pistol, smg, rifle, sniper, shotgun, mg, knife, grenade, c4, other`.
+
+## Replays: `web/data/replays/index.json` and `web/data/replays/<id>.json`
+`index.json` is a list: `[{ "id": "b622e9b30d_r03", "match_id": "b622e9b30d", "round_idx": 3, "winner": "T", "reason": "...", "duration": 87.4, "file": "b622e9b30d_r03.json", "split": "test" }]`
+
+Each replay file:
+```json
+{ "version": 1, "map": "de_dust2", "match_id": "b622e9b30d", "round_idx": 3,
+  "hz": 16, "start_tick": 7066, "n": 1398,
+  "winner": "T", "reason": "t_win",
+  "places": ["", "TSpawn", "LongA", ...],
+  "tracks": [ { "pid": 0, "team": "T",
+      "x": [...n], "y": [...n], "z": [...n], "yaw": [...n], "pitch": [...n],
+      "hp": [...n], "armor": [...n], "weapon": [...n], "place": [...n], "flags": [...n] } ],
+  "events": [ { "f": 120.5, "type": "kill", "pid": 3, "attacker": 7, "weapon": 7, "hs": true, "x": 0, "y": 0, "z": 0 } ] }
+```
+- Track arrays hold one value per frame, rounded to integers (x, y, z, yaw, pitch, hp, armor). `place` indexes into `places`.
+- `flags` is a bitmask: `1` alive, `2` firing, `4` scoped, `8` ducking, `16` has_bomb, `32` has_defuser, `64` flashed, `128` walking, `256` reloading.
+- `f` is a fractional frame index.
+- Event `type` is one of `kill, hurt, fire, smoke, smoke_end, flash, he, molotov, molotov_end, plant, defuse, explode, bomb_drop, bomb_pickup`, with any of the fields `pid, attacker, weapon, hs, dmg, x, y, z, site`.
+
+## Heatmaps: `web/data/stats/heatmaps.json`
+```json
+{ "version": 1, "grid": { "nx": 64, "ny": 64, "cell_px": 16 },
+  "maps": [ { "key": "T_pos_0_30", "group": "Positions", "label": "T positions, 0–30 s",
+              "values": [ ...ny*nx floats in [0,1], row-major from the radar's top-left ] } ] }
+```
+The grid is in radar pixel space: cell `(i, j)` covers radar pixels `[j*16, (j+1)*16) × [i*16, (i+1)*16)`.
+
+## Combat and body stats: `web/data/stats/combat.json`
+Measured from pro data. The simulator's "body" reads these.
+```json
+{ "version": 1,
+  "reaction_ms": { "quantiles": { "p10": 0, "p25": 0, "p50": 0, "p75": 0, "p90": 0 }, "samples": [...] },
+  "hit_prob": { "<category>": { "bins": [0, 500, 1000, 1500, 2000, 3000], "standing": [...], "moving": [...] } },
+  "hs_rate": { "<category>": 0.0 },
+  "burst": { "<category>": { "bins": [...distance], "tap": [...], "burst": [...], "spray": [...] } },
+  "counter_strafe": { "speed_at_shot_quantiles": {...}, "share_under_34pct_max_speed": 0.0 },
+  "speeds": { "run": 0, "walk": 0, "crouch": 0 },
+  "notes": "how each number was measured" }
+```
+
+## Brain: `web/data/brain/model.json` and `web/js/brain/`
+Owned by the brain part and documented in `docs/BRAIN.md`. The browser API is:
+```js
+import { loadBrain } from './brain/index.js'
+const brain = await loadBrain('data/brain/model.json')
+const memory = brain.newTeamMemory('T')                  // what a team knows about its enemies
+memory.update(world, seenPairs, sounds)                  // call every tick
+const out = brain.decide(world, memory)                  // ~8 times per second
+// out.players[pid] = { intent: { hold: p, ... }, move: { dir_deg, speed, probs }, look_yaw, survive }
+// out.team = { win_prob, enemy_belief: Float32Array(64*64) on the heatmap grid }
+```
+`world` = `{ t, bomb: { state, x, y, z, site, planted_t }, players: [{ pid, team, x, y, z, vx, vy, vz, yaw, pitch, hp, armor, helmet, weapon_id, alive, has_bomb, has_defuser, flash, ducking, walking, scoped }] }`.
+`seenPairs` = list of `[observer_pid, target_pid]` pairs where the target is visible to the observer (field of view + line of sight + smokes).
+`sounds` = list of `{ pid, x, y, z, kind: 'step' | 'shot' }`.

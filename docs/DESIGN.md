@@ -1,0 +1,81 @@
+# Design
+
+The goal is a bot that plays CS2 like a professional: realistic decisions, realistic movement and aim. It is learned from pro match data.
+Scope for now: one map (**de_dust2**) in a top-down simulator. Integration with the real game comes later.
+
+## Overview
+
+| Part | Role |
+|---|---|
+| **Data** | Pro CS2 rounds as 64-tick state, actions and events: "what each player knew, and what they did next". |
+| **Brain** | A learned model. It reads the situation and outputs an intent, where to move and where to look, plus its own predictions (where enemies probably are, chance to survive, chance to win the round). |
+| **Body** | Controllers for movement, aim, shooting and peeking. Their timings and habits are measured from pros. |
+| **World** | A top-down Dust2 simulator with real geometry, line of sight, smokes, sound, combat and bomb rules. |
+| **Viewer** | A browser page with dots on the radar, view cones, the brain's "thoughts", ghost replays of real pro rounds, and a scenario editor. |
+| **Scorecard** | Compares bot behaviour with pro behaviour using the same analysis code. |
+
+## Data
+
+- Source: the Hugging Face dataset `ArnieRamesh/CounterStrike-Dataset` (CC BY-NC 4.0). It has per-match Parquet files with 64 Hz states and actions, events, and camera-view visibility for professional CS2 matches on Dust2. Raw pro demos (`.dem`) can be parsed with demoparser2 or awpy into the same shape.
+- **What each player knew.** Every training example contains only information the player could have had:
+  - enemies in their field of view and line of sight, not blocked by smoke;
+  - teammates' vision, because pros call everything out;
+  - sounds (footsteps when running, gunshots);
+  - last-known enemy positions.
+- **Labels.**
+  - Intents come from rules applied to what happened next: hold, peek, push, fall back, rotate, plant, defuse.
+  - Movement comes from the next positions.
+  - Look direction comes from future view angles.
+  - Outcomes are survival over the next seconds and the round win.
+
+## Brain
+
+- A small transformer that runs on a CPU. It takes one token per player, a memory token per enemy and one global token.
+- Inputs:
+  - own state: HP, armor, weapon, position, velocity, view;
+  - teammates;
+  - the team's knowledge of enemies;
+  - round time, bomb state, players alive.
+- Outputs, at about 8 Hz:
+  - an intent distribution;
+  - movement as one of 16 directions × run/walk/crouch, or stop;
+  - look direction;
+  - survival chance per player.
+- Team outputs: round-win chance and a heatmap of where enemies probably are, trained against true enemy positions.
+- **Pick, don't average:** the bot samples one option instead of averaging them, and commits to it until something meaningful changes.
+
+## Body
+
+- **Movement** follows the nav mesh, uses the game's acceleration and friction, and counter-strafes before shooting.
+- **Aim:** reaction delay drawn from pro reaction times; a flick, then a correction; crosshair kept on likely angles.
+- **Shooting:** tap, burst or spray by weapon and distance, with hit chances measured from pro shots.
+
+## World
+
+- 3D positions, drawn top-down.
+- Walkable space comes from the CS2 nav mesh.
+- Line of sight comes from the CS2 collision mesh via a BVH raycaster in the browser.
+- Smokes are 144-unit spheres.
+- Footsteps and gunshots have hearing ranges.
+- Bomb plant and defuse use real timings.
+- Weapon and movement constants come from the game's own files (`weapons.vdata`, convars).
+
+## Measuring realism
+
+- Distribution matches between bot and pros on:
+  - position heatmaps;
+  - time to reach map areas;
+  - fight distances;
+  - reaction times;
+  - tap/burst/spray ratios;
+  - intent frequencies;
+  - round outcomes.
+- Held-out prediction accuracy of the brain.
+- Scenario tests, for example "10 HP in a corner".
+- Blind "pro or bot?" tests in the viewer.
+
+## Later
+
+- Reinforcement learning with a penalty for drifting away from pro-like play.
+- More maps (geometry features instead of map-specific position codes).
+- Integration with the real game.
