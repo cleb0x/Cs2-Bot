@@ -247,6 +247,12 @@ def measure(ds):
                 first_shot = k0 + int(sh[0])
             R["appear"].append((aimed, g["prefired"], float(ec[k0]), float(g["dist"][k0]), g["cat"], first_shot is not None,
                                 g["moving0"]))
+            # pre-aimed adjustment: error to the head at the appearance and at the first shot (the aim-point offset is
+            # applied in fit_controller once it is measured)
+            if first_shot is not None and not g["prefired"]:
+                R.setdefault("aimed_adj", []).append((float(ehh[k0]), float(evh[k0]), float(ehh[first_shot]), float(evh[first_shot]),
+                                                      float(g["dist"][k0]), float(g["dist"][first_shot]), float(g["tduck"][k0]),
+                                                      float(g["tduck"][first_shot]), (first_shot - k0) / TPS))
             # ---- flick: needed when the 3-D error to the chest is > 5 deg at the appearance and not pre-fired
             moving_toward0 = s[k0] > A.V_ON
             if ec[k0] > 5.0 and not g["prefired"]:
@@ -306,6 +312,12 @@ def measure(ds):
                         R["ou"][0] += float(np.dot(x[:-1], x[1:])); R["ou"][1] += float(np.dot(x, x)); R["ou"][4] += len(x)
                         R.setdefault("ou_dist", []).append((float(g["dist"][ks_].mean()), float(np.dot(x, x)), len(x)))
                     R["ou"][5].append((float(ehc[ks_].mean()), float(evh[ks_].mean()), float(g["dist"][ks_].mean())))
+            # ---- time to kill: the window ends with a death and this observer's bullet hurt the enemy on the death
+            #      tick (or up to 2 ticks before): first shot of the engagement -> that hit
+            if first_shot is not None and nk < n:
+                hk = [k for k in range(max(first_shot, nk - 2), min(nk, n - 1) + 1) if g["shot"][k] == 2]
+                if hk:
+                    R.setdefault("ttk", []).append((hk[-1] - first_shot) / TPS)
             # ---- shots: crosshair error to head / chest, aim height on the target
             for k in range(k0, nk):
                 if g["shot"][k] == 0 or not vis[k]:
@@ -526,6 +538,48 @@ def fit_controller(R):
         offset_units_standing_target=_q(off[sh[on, 13] < 0.1], nd=2), offset_units_crouched_target=_q(off[sh[on, 13] > 0.9], nd=2),
         samples=[round(float(v), 2) for v in np.random.default_rng(1).choice(off, min(500, len(off)), replace=False)],
     )
+    out["ttk_s"] = dict(note="appearance windows that end with the enemy's death by this observer's bullet: first shot of the engagement -> the killing hit (s)",
+                        **_q(R.get("ttk", [])))
+    # first-shot crosshair error to the head by distance (validation of the simulated aim, docs/SIM.md "Aim")
+    out["shots"]["head_error_deg_first_shot_by_distance"] = [
+        dict(lo=lo, hi=hi, **_q(e_head[first & (sh[:, 4] >= lo) & (sh[:, 4] < hi)]),
+             hit_rate=round(float((sh[first & (sh[:, 4] >= lo) & (sh[:, 4] < hi), 5] > 0).mean()), 4))
+        for lo, hi in ((0, 500), (500, 1000), (1000, 1500), (1500, 2000), (2000, 3000))
+        if (first & (sh[:, 4] >= lo) & (sh[:, 4] < hi)).sum() >= 30]
+    # pre-aimed adjustment: an appearance with the crosshair within 5 deg of the aim point (head centre + the measured
+    # offset, standing / crouched by the target's duck amount). The error vector at the first shot against the one at
+    # the appearance: gain along the start offset (1 = on the aim point) and the scatter along / across it, by the
+    # start amplitude. The controller plays it as one small submovement (aim.js); the scatter includes the tracking
+    # noise at the shot, which the controller removes in quadrature as for the flick endpoints.
+    ost = out["aim_point"]["offset_units_standing_target"]["p50"]
+    ocr = out["aim_point"]["offset_units_crouched_target"]["p50"]
+    aa = np.array(R.get("aimed_adj", []), dtype=float)
+    if len(aa):
+        def ap_deg(dist, duck):
+            return np.degrees(np.arctan2(-(ost + (ocr - ost) * np.clip(duck, 0, 1)), np.maximum(dist, 50.0)))
+        e0 = np.stack([aa[:, 0], aa[:, 1] - ap_deg(aa[:, 4], aa[:, 6])], 1)
+        e1 = np.stack([aa[:, 2], aa[:, 3] - ap_deg(aa[:, 5], aa[:, 7])], 1)
+        A0 = np.hypot(e0[:, 0], e0[:, 1])
+        rows = []
+        for lo, hi in ((0, 1), (1, 2), (2, 3.5), (3.5, 5)):
+            m = (A0 >= lo) & (A0 < hi)
+            if m.sum() < 30:
+                continue
+            u = e0[m] / np.maximum(A0[m], 1e-6)[:, None]
+            along = (e1[m] * u).sum(1)
+            perp = e1[m, 0] * (-u[:, 1]) + e1[m, 1] * u[:, 0]
+            gain = 1 - along / np.maximum(A0[m], 1e-6)
+            du = aa[m, 5] / np.degrees(1.0)          # units per degree at the target's distance (at the shot)
+            rows.append(dict(A_lo=lo, A_hi=hi, n=int(m.sum()), A=round(float(A0[m].mean()), 3), gain_p50=round(float(np.median(gain)), 4),
+                             along_sd_deg=round(float(A.robust_sd(along)), 4), perp_sd_deg=round(float(A.robust_sd(perp)), 4),
+                             along_sd_units=round(float(A.robust_sd(along * du)), 3), perp_sd_units=round(float(A.robust_sd(perp * du)), 3),
+                             error_at_shot_p50_deg=round(float(np.median(np.hypot(e1[m, 0], e1[m, 1]))), 3),
+                             first_shot_s_p50=round(float(np.median(aa[m, 8])), 3)))
+        out["aimed_adjust"] = dict(
+            note="appearances with the crosshair within 5 deg of the aim point, not pre-fired, with a shot within 1.5 s: error at the first "
+                 "shot vs the error at the appearance (aim point = head centre + measured offset); gain = 1 - along / A; robust sd, in degrees "
+                 "and in units at the target (the scatter is about constant in units across distances: the controller uses units)",
+            n=int((A0 < 5).sum()), by_amplitude=rows)
     # spray pull-down: vertical error to the head by shot index within an engagement (rifles, continuous pulls)
     sp = {}
     for k in range(1, 21):
@@ -534,6 +588,44 @@ def fit_controller(R):
             sp[str(k)] = dict(n=int(m.sum()), v_err_head_p50=round(float(np.median(sh[m, 1])), 3), v_err_mean=round(float(np.mean(np.clip(sh[m, 1], -20, 20))), 3))
     out["spray_pulldown_rifle"] = dict(note="vertical crosshair error to the head (deg, positive = crosshair below the head) by shot number within the engagement", by_shot=sp)
     return out
+
+
+# ------------------------------------------------------------------ shots per kill
+def count_shots_kills(args):
+    """Gun shots (weapon_fire) and gun kills (player_death by another player) per weapon category of one match."""
+    match_id, split = args
+    M = C.Match(match_id, split)
+    fe = M.ev("weapon_fire")
+    fe = fe[fe.player_id.notna() & (fe.player_id < 10)]
+    wid = np.clip(fe.weapon_id.fillna(0).to_numpy().astype(int), 0, 1023)
+    de = M.ev("player_death")
+    dw = np.clip(de.weapon_id.fillna(0).to_numpy().astype(int), 0, 1023)
+    other = de.attacker_id.notna().to_numpy() & (de.attacker_id.fillna(-1).to_numpy() != de.player_id.to_numpy())
+    out = {}
+    for c in GUN_CATS:
+        ci = CATS.index(c)
+        out[c] = [int((WEAPONS.cats_of(wid) == ci).sum()), int(((WEAPONS.cats_of(dw) == ci) & other).sum())]
+    return match_id, out
+
+
+def shots_per_kill(ms, workers):
+    f = CACHE / "shots_kills.json"
+    cache = json.load(open(f)) if f.exists() else {}
+    todo = [(r.match_id, r.split) for _, r in ms.iterrows() if r.match_id not in cache]
+    if todo:
+        with Pool(min(workers, len(todo))) as pool:
+            for mid, o in pool.imap_unordered(count_shots_kills, todo):
+                cache[mid] = o
+        json.dump(cache, open(f, "w"))
+    tot = {c: [0, 0] for c in GUN_CATS}
+    for _, r in ms.iterrows():
+        for c, (a_, b_) in cache.get(r.match_id, {}).items():
+            tot[c][0] += a_
+            tot[c][1] += b_
+    sh_, k_ = sum(v[0] for v in tot.values()), sum(v[1] for v in tot.values())
+    return dict(note="gun shots (weapon_fire) / kills by a gun of another player, all rounds of the 40 matches",
+                all=round(sh_ / max(1, k_), 3), shots=sh_, kills=k_,
+                by_category={c: dict(shots=v[0], kills=v[1], shots_per_kill=round(v[0] / v[1], 3) if v[1] else None) for c, v in tot.items() if v[0]})
 
 
 # ------------------------------------------------------------------ export for the Node ballistic replay
@@ -597,6 +689,7 @@ def main():
     out = dict(version=1, kind="cs2bot-aim", matches=len(ds), rounds=int(sum(d["n_rounds"] for d in ds)),
                geometry=dict(eye_stand=EYE_STAND, eye_duck=EYE_DUCK, head_z=HEAD_Z, chest_z=CHEST_Z, crouch_drop=CROUCH_DROP))
     out.update(fit_controller(R))
+    out["shots_per_kill"] = shots_per_kill(ms, args.workers)
     shots_path = CACHE / "shots.json"
     n = export_shots(ds, shots_path)
     print(f"exported {n} shots -> {shots_path} {time.time() - t0:.0f}s", flush=True)

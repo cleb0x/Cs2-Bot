@@ -174,7 +174,11 @@ export function traceRay(env, origin, dir, opts = {}) {
 // weapon_recoil_decay2_lin 18, weapon_recoil_vel_decay 4.5, weapon_recoil_suppression_shots 4,
 // weapon_recoil_suppression_factor 0.75, weapon_recoil_variance 0.55. CS2 does not list these cvars in
 // convars.txt, so they are PROXIES (docs/SIM.md); the replay of pro sprays checks them (aim.json ballistics).
-export const RECOIL = { scale: 2.0, decayExp: 8, decayLin: 18, velDecay: 4.5, suppressionShots: 4, suppressionFactor: 0.75, smoothing: 0.55, tableSize: 64 };
+// pitchScale / yawScale: the reconstructed kick per axis, FITTED on 15,248 recorded pro rifle spray shots (shots 2+ of
+// a pull; tools/aim_ballistics.mjs --recoil-check, hit + hitgroup log-likelihood over a 6 x 3 grid): the pros' bullets
+// are best explained with 0.9 of the modelled vertical kick and half of the modelled sideways kick (the sideways
+// pattern of the CS:GO generator is not what the CS2 bullets did; docs/SIM.md "Ballistics validation").
+export const RECOIL = { scale: 2.0, pitchScale: 0.9, yawScale: 0.5, decayExp: 8, decayLin: 18, velDecay: 4.5, suppressionShots: 4, suppressionFactor: 0.75, smoothing: 0.55, tableSize: 64 };
 // Movement inaccuracy: 0 below 34% of the max speed, full at 95% (CS:GO GetInaccuracy); above walking the
 // scale is raised to MOVE_EXP (CS:GO power curve; PROXY value, checked on moving pro shots).
 export const MOVE = { lo: 0.34, hi: 0.95, exp: 0.25 };
@@ -320,8 +324,8 @@ export class GunState {
     s.idx += 1;
     s.last = this.t;
   }
-  // offset of the bullet from the eye angles (deg): aim punch x weapon_recoil_scale
-  bulletPunch() { return { pitch: this.pp * RECOIL.scale, yaw: this.py * RECOIL.scale }; }
+  // offset of the bullet from the eye angles (deg): aim punch x weapon_recoil_scale x the fitted axis scales
+  bulletPunch() { return { pitch: this.pp * RECOIL.scale * RECOIL.pitchScale, yaw: this.py * RECOIL.scale * RECOIL.yawScale }; }
   reset() { this.w.clear(); this.pp = this.py = this.vp = this.vy = 0; }
 }
 

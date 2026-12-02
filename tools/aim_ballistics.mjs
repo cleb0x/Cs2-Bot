@@ -93,6 +93,7 @@ function replay(s, o = {}) {
   const spread = BL.spreadOf(s.w, s.mode) * (o.spreadScale || 1);
   const punch = g ? g.bulletPunch() : { pitch: 0, yaw: 0 };
   if (o.recoilYaw != null) punch.yaw *= o.recoilYaw;
+  if (o.recoilPitch != null) punch.pitch *= o.recoilPitch;
   const rng = makeRng(o.seed ?? (s.r[col.tick] * 31 + s.r[col.pid]));
   let players = s.players;
   if (o.shift) players = s.players.map((q) => ({ ...q, x: q.x - q.vx * o.shift, y: q.y - q.vy * o.shift }));
@@ -241,6 +242,13 @@ if (fit) {
   for (const drop of [18, 14, 10]) { hb.crouch.c = [hc0[0], 0, hb.stand.c[2] - drop]; evalCfg(`crouch_head_drop${drop}_crouched_targets`, REPLAY, crouched); }
   hb.crouch.c = hc0;
 }
+if (fit || argv.includes('--recoil-check')) {
+  // recoil of rifle sprays (shots 2+ of a pull): the reconstructed recoil table (a PROXY, see ballistics.js) scaled
+  // per axis; x0 horizontal = the modelled sideways kick carries no information about where pro bullets went
+  const sp2 = pop.filter((s, i) => i % 2 === 0 && s.cat === 'rifle' && s.hist.length && s.hist[0] <= 1.5 * s.w.cycle_time * 64 + 1);
+  // multipliers relative to ballistics.js RECOIL.pitchScale / yawScale (the chosen grid point is x1 / x1)
+  for (const ry of [2, 1, 0]) for (const rp of [0.8, 0.9, 1, 1.1, 1.2]) evalCfg(`spray_recoil_pitch_x${rp}_yaw_x${ry}`, { ...REPLAY, recoilYaw: ry, recoilPitch: rp }, sp2);
+}
 if (argv.includes('--sniper-check')) {
   const sn = pop.filter((s) => s.cat === 'sniper');
   for (const sh of [2, 4, 6, 8, 12]) evalCfg(`sniper_shift${sh}`, { ...REPLAY, shift: sh / 64 }, sn);
@@ -353,9 +361,15 @@ for (const [lo, hi] of [[1, 1], [2, 2], [3, 4], [5, 7], [8, 12], [13, 30]]) {
 // ---------------------------------------------------------------- examples for tests/sim_aim.mjs
 const examples = [];
 const pick = (cond, k) => { for (const s of pop) { if (examples.length >= 40 || k <= 0) break; if (cond(s)) { examples.push(s); k--; } } };
-pick((s) => s.hit && s.pred.p >= 0.95 && s.hitGroup === 'head' && s.cat === 'rifle', 4);
-pick((s) => s.hit && s.pred.p >= 0.95 && s.hitGroup === 'chest', 3);
-pick((s) => s.hit && s.pred.p >= 0.95 && s.cat === 'pistol', 2);
+// recorded hits whose hitgroup the replay predicts with >= 60%, and clear misses (a regression check of the replay
+// pipeline for tests/sim_aim.mjs; the calibration tables above are the validation)
+const top = (s) => Object.entries(s.pred.groups).sort((a, b) => b[1] - a[1])[0];
+const topIs = (s, g, p) => { const t = top(s); return !!t && t[0] === g && t[1] >= p; };
+// the rifle headshots the replay finds most likely to be headshots
+for (const s of pop.filter((z) => z.hit && z.hitGroup === 'head' && z.cat === 'rifle' && topIs(z, 'head', 0.25)).sort((a, b) => (b.pred.groups.head || 0) - (a.pred.groups.head || 0)).slice(0, 3)) examples.push(s);
+pick((s) => s.hit && s.hitGroup === 'chest' && s.cat === 'rifle' && topIs(s, 'chest', 0.6), 2);
+pick((s) => s.hit && s.cat === 'pistol' && topIs(s, s.hitGroup, 0.5), 2);
+pick((s) => s.hit && s.cat === 'sniper' && topIs(s, s.hitGroup, 0.5), 1);
 pick((s) => !s.hit && s.pred.p <= 0.01 && s.tdist > 800, 3);
 const exOut = examples.map((s) => ({
   weapon: s.wid, eye: s.eye, yaw: s.yaw[2 + best], pitch: s.pitch[2 + best], duck: s.duck, speed: s.speed, walk: s.walk, grounded: s.ground, scoped: s.scoped,
