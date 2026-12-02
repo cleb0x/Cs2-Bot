@@ -24,6 +24,7 @@ import { LearnedBrain } from './learnedbrain.js';
 import { makeDuel, arrivalSampler } from './tactics.js';
 import { makeBelief } from './belief.js';
 import { K as KNOWLEDGE } from '../brain/knowledge.js';
+import { attachRoundEconomy } from './economy.js';   // [economy hook]
 
 export { DT, TICK_HZ };
 export const BRAINS = ['rules', 'learned'];
@@ -34,6 +35,7 @@ const FILES = {
   combat: 'data/stats/combat.json', heatmaps: 'data/stats/heatmaps.json',
   model: 'data/brain/model.json', scenarios: 'data/scenarios/', proRef: 'data/sim/pro_reference.json',
   utility: 'data/stats/utility.json',
+  economy: 'data/stats/economy.json',   // [economy hook]
 };
 
 // Build a fetch-like function from an injected file reader (Node): readFile(path) -> Promise<Buffer|Uint8Array>.
@@ -72,6 +74,10 @@ export async function loadContext(opts = {}) {
   // fall back to the same numbers and the rule brain throws no flashes, HE or molotovs
   let utility = opts.utility ?? null;
   if (!utility) { try { const r = await f(base + FILES.utility); if (r.ok) utility = await r.json(); } catch { utility = null; } }
+  // [economy hook] optional: measured pro buys, drops and saves (cs2bot/stats/build_economy.py); without it the
+  // rule brain keeps its old save rules and matches buy full every round
+  let economy = opts.economy ?? null;
+  if (!economy) { try { const r = await f(base + FILES.economy); if (r.ok) economy = await r.json(); } catch { economy = null; } }
   let los = opts.los;
   if (!los) {
     const r = await f(base + FILES.geometry);
@@ -84,7 +90,7 @@ export async function loadContext(opts = {}) {
     base, fetch: f, map, nav, los, weapons, constants, combat, heatmaps,
     cb: makeCombat(weapons, combat), mv: makeMovement(constants, combat),
     duel: makeDuel(combat), arrival: arrivalSampler(combat.times), human: makeHumanModel(combat),
-    knowledge: KNOWLEDGE, brainModel: opts.brainModel || null, proRef, utility,
+    knowledge: KNOWLEDGE, brainModel: opts.brainModel || null, proRef, utility, economy,
   };
   ctx.spots = buildSpots({ nav, map, heatmaps });
   ctx.belief = makeBelief(ctx.spots, nav);
@@ -172,6 +178,8 @@ export class Sim {
       w.brainList.push(b);
     }
     w.brainList.sort((a, b) => (a.team === b.team ? 0 : a.team === 'T' ? -1 : 1) || (a.kind < b.kind ? -1 : 1));
+    // [economy hook] measured save decisions and ground weapons / pickups (economy.js); sc.economy = the match's money
+    if (this.ctx.economy && this.opts.economy !== false) attachRoundEconomy(w, this.ctx, sc.economy || null);
     w.on((ev) => {
       for (const f of this.listeners.event) f(ev);
       if (ev.type === 'round_end') for (const f of this.listeners.round_end) f(ev);
