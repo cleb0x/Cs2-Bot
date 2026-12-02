@@ -1,0 +1,721 @@
+{
+ "version": 1,
+ "source": "cs2bot/stats/build_behaviour.py (40 annotated 1k matches, train/val/test, 64 Hz)",
+ "motion": {
+  "alive_s": 502838.6,
+  "calm_s": 433037.9,
+  "still_share": 0.1956,
+  "yaw_speed_calm_dps": {
+   "p50": 0.0,
+   "p75": 10.02,
+   "p90": 50.02,
+   "p95": 161.12,
+   "p99": 600.67
+  },
+  "view_still_share_calm": 0.5238,
+  "yaw_reversals_per_s_calm": 0.254,
+  "slow_path_over_net": {
+   "p10": 1.004,
+   "p25": 1.015,
+   "p50": 1.077,
+   "p75": 1.775,
+   "p90": 5.237,
+   "mean": 3.039,
+   "n": 197854,
+   "share_over_2": 0.2284
+  },
+  "move_reversals_per_moving_s": 0.2897,
+  "moving_s_calm": 309767.9,
+  "engaged_s": 53162.4,
+  "yaw_reversals_per_s_engaged": 0.6051,
+  "move_reversals_per_moving_s_engaged": 0.4111,
+  "big_turns_per_min": 10.863,
+  "unexplained_big_turns_per_min": 1.6892,
+  "big_turn_causes": {
+   "enemy_seen": 0.0936,
+   "enemy_heard": 0.432,
+   "hurt": 0.0024,
+   "grenade": 0.1808,
+   "teammate_death": 0.0035,
+   "own_action": 0.0246,
+   "path_corner": 0.0815,
+   "round_start": 0.026,
+   "none": 0.1555
+  },
+  "big_turns_n": 91040,
+  "wall_150_share": 0.1695,
+  "wall_150_share_still": 0.2281,
+  "wall_samples": 3898954
+ },
+ "flash": {
+  "records": 26589,
+  "with_los": 5903,
+  "turned_away_share": {
+   "team": {
+    "share": 0.3422,
+    "n": 2431
+   },
+   "enemy": {
+    "share": 0.1982,
+    "n": 3472
+   }
+  },
+  "turn_curve": {
+   "team": [
+    {
+     "bin": "never",
+     "n": 300,
+     "turned": 0.8533
+    },
+    {
+     "bin": "0-0.25",
+     "n": 95,
+     "turned": 0.0421
+    },
+    {
+     "bin": "0.25-0.5",
+     "n": 70,
+     "turned": 0.3286
+    },
+    {
+     "bin": "0.5-0.75",
+     "n": 48,
+     "turned": 0.5208
+    },
+    {
+     "bin": "0.75-1",
+     "n": 53,
+     "turned": 0.4906
+    },
+    {
+     "bin": "1-1.25",
+     "n": 51,
+     "turned": 0.451
+    },
+    {
+     "bin": "1.25+",
+     "n": 286,
+     "turned": 0.3881
+    }
+   ],
+   "enemy": [
+    {
+     "bin": "never",
+     "n": 267,
+     "turned": 0.764
+    },
+    {
+     "bin": "0-0.25",
+     "n": 617,
+     "turned": 0.0276
+    },
+    {
+     "bin": "0.25-0.5",
+     "n": 614,
+     "turned": 0.1173
+    },
+    {
+     "bin": "0.5-0.75",
+     "n": 405,
+     "turned": 0.2074
+    },
+    {
+     "bin": "0.75-1",
+     "n": 241,
+     "turned": 0.332
+    },
+    {
+     "bin": "1-1.25",
+     "n": 142,
+     "turned": 0.3732
+    },
+    {
+     "bin": "1.25+",
+     "n": 95,
+     "turned": 0.4737
+    }
+   ],
+   "all": [
+    {
+     "bin": "never",
+     "n": 567,
+     "turned": 0.8113
+    },
+    {
+     "bin": "0-0.25",
+     "n": 712,
+     "turned": 0.0295
+    },
+    {
+     "bin": "0.25-0.5",
+     "n": 684,
+     "turned": 0.1389
+    },
+    {
+     "bin": "0.5-0.75",
+     "n": 453,
+     "turned": 0.2406
+    },
+    {
+     "bin": "0.75-1",
+     "n": 294,
+     "turned": 0.3605
+    },
+    {
+     "bin": "1-1.25",
+     "n": 193,
+     "turned": 0.3938
+    },
+    {
+     "bin": "1.25+",
+     "n": 381,
+     "turned": 0.4094
+    }
+   ]
+  },
+  "turn_curve_not_engaged": {
+   "team": [
+    {
+     "bin": "never",
+     "n": 271,
+     "turned": 0.8708
+    },
+    {
+     "bin": "0-0.25",
+     "n": 73,
+     "turned": 0.0411
+    },
+    {
+     "bin": "0.25-0.5",
+     "n": 55,
+     "turned": 0.3818
+    },
+    {
+     "bin": "0.5-0.75",
+     "n": 37,
+     "turned": 0.6486
+    },
+    {
+     "bin": "0.75-1",
+     "n": 38,
+     "turned": 0.5789
+    },
+    {
+     "bin": "1-1.25",
+     "n": 41,
+     "turned": 0.4878
+    },
+    {
+     "bin": "1.25+",
+     "n": 270,
+     "turned": 0.3963
+    }
+   ],
+   "enemy": [
+    {
+     "bin": "never",
+     "n": 238,
+     "turned": 0.7815
+    },
+    {
+     "bin": "0-0.25",
+     "n": 534,
+     "turned": 0.0318
+    },
+    {
+     "bin": "0.25-0.5",
+     "n": 477,
+     "turned": 0.1321
+    },
+    {
+     "bin": "0.5-0.75",
+     "n": 301,
+     "turned": 0.2226
+    },
+    {
+     "bin": "0.75-1",
+     "n": 164,
+     "turned": 0.3598
+    },
+    {
+     "bin": "1-1.25",
+     "n": 80,
+     "turned": 0.5
+    },
+    {
+     "bin": "1.25+",
+     "n": 59,
+     "turned": 0.5932
+    }
+   ]
+  },
+  "theta_after_turn_deg": {
+   "p2": 71.694,
+   "p10": 89.7564,
+   "p25": 107.208,
+   "p50": 125.6302,
+   "p75": 145.1211,
+   "p90": 167.7909,
+   "p98": 179.7377,
+   "n": 1023
+  },
+  "turn_amount_deg": {
+   "p2": 58.3409,
+   "p10": 75.7655,
+   "p25": 89.9037,
+   "p50": 106.9006,
+   "p75": 126.3924,
+   "p90": 142.4551,
+   "p98": 167.6661,
+   "n": 1023
+  },
+  "turn_dur90_s": {
+   "p2": 0.1094,
+   "p10": 0.1562,
+   "p25": 0.1719,
+   "p50": 0.2031,
+   "p75": 0.2656,
+   "p90": 0.6406,
+   "p98": 1.2344,
+   "n": 1023
+  },
+  "turn_peak_speed_dps": {
+   "p2": 345.0268,
+   "p10": 560.6189,
+   "p25": 719.5103,
+   "p50": 883.2388,
+   "p75": 1110.9836,
+   "p90": 1310.0184,
+   "p98": 1675.371,
+   "n": 1023
+  },
+  "turn_back_after_pop_s": {
+   "p2": 0.0,
+   "p10": 0.0,
+   "p25": 0.0312,
+   "p50": 0.1562,
+   "p75": 0.2812,
+   "p90": 0.6406,
+   "p98": 1.4634,
+   "n": 968
+  },
+  "turn_back_share_within_2s": 0.9462,
+  "turned_without_seeing": {
+   "team": {
+    "share": 0.8533,
+    "n": 300
+   },
+   "enemy": {
+    "share": 0.764,
+    "n": 267
+   }
+  },
+  "placebo_turned_share": {
+   "team": {
+    "share": 0.0753,
+    "n": 903
+   },
+   "enemy": {
+    "share": 0.0668,
+    "n": 2380
+   }
+  },
+  "placebo_turned_share_never_seen": 0.0741,
+  "blind_s": {
+   "turned": {
+    "p10": 0.694,
+    "p25": 0.821,
+    "p50": 0.961,
+    "p75": 1.631,
+    "p90": 2.072,
+    "mean": 1.258,
+    "n": 1020
+   },
+   "not_turned": {
+    "p10": 2.578,
+    "p25": 3.12,
+    "p50": 3.605,
+    "p75": 4.092,
+    "p90": 4.612,
+    "mean": 3.558,
+    "n": 2254
+   }
+  },
+  "engaged_share": 0.1967,
+  "flight_s": {
+   "p10": 1.625,
+   "p25": 1.625,
+   "p50": 1.625,
+   "p75": 1.625,
+   "p90": 1.625,
+   "mean": 1.622,
+   "n": 4810
+  },
+  "mechanism": {
+   "reaction_s": {
+    "dist": "lognormal",
+    "median": 0.553,
+    "sigma": 1.4888
+   },
+   "delta_s": 0.1,
+   "n": 2400,
+   "nll": 1099.4,
+   "tolerance_blind_s": {
+    "dist": "logistic",
+    "a": 3.2249,
+    "s": 0.6243
+   },
+   "fit_by_visible_s": [
+    {
+     "bin": "0-0.25",
+     "n": 534,
+     "observed": 0.0318,
+     "fitted": 0.0311
+    },
+    {
+     "bin": "0.25-0.5",
+     "n": 477,
+     "observed": 0.1321,
+     "fitted": 0.1918
+    },
+    {
+     "bin": "0.5-0.75",
+     "n": 301,
+     "observed": 0.2226,
+     "fitted": 0.291
+    },
+    {
+     "bin": "0.75-1",
+     "n": 164,
+     "observed": 0.3598,
+     "fitted": 0.3579
+    },
+    {
+     "bin": "1-1.25",
+     "n": 80,
+     "observed": 0.5,
+     "fitted": 0.4342
+    },
+    {
+     "bin": "1.25-1.7",
+     "n": 59,
+     "observed": 0.5932,
+     "fitted": 0.4681
+    }
+   ],
+   "fit_by_predicted_blind_s": [
+    {
+     "bin": "sight 0-2.5",
+     "n": 67,
+     "observed": 0.0896,
+     "fitted": 0.0563
+    },
+    {
+     "bin": "sight 2.5-3.25",
+     "n": 370,
+     "observed": 0.1243,
+     "fitted": 0.1327
+    },
+    {
+     "bin": "sight 3.25-3.75",
+     "n": 480,
+     "observed": 0.1354,
+     "fitted": 0.2013
+    },
+    {
+     "bin": "sight 3.75-4.25",
+     "n": 336,
+     "observed": 0.2173,
+     "fitted": 0.2502
+    },
+    {
+     "bin": "sight 4.25-6",
+     "n": 362,
+     "observed": 0.2514,
+     "fitted": 0.2298
+    },
+    {
+     "bin": "call 0-2.5",
+     "n": 75,
+     "observed": 0.1867,
+     "fitted": 0.1187
+    },
+    {
+     "bin": "call 2.5-3.25",
+     "n": 134,
+     "observed": 0.2537,
+     "fitted": 0.2774
+    },
+    {
+     "bin": "call 3.25-3.75",
+     "n": 116,
+     "observed": 0.5172,
+     "fitted": 0.4594
+    },
+    {
+     "bin": "call 3.75-4.25",
+     "n": 167,
+     "observed": 0.5868,
+     "fitted": 0.587
+    },
+    {
+     "bin": "call 4.25-6",
+     "n": 293,
+     "observed": 0.7747,
+     "fitted": 0.6767
+    }
+   ],
+   "fit_by_channel": [
+    {
+     "bin": "sight (enemies)",
+     "n": 1615,
+     "observed": 0.174,
+     "fitted": 0.1961
+    },
+    {
+     "bin": "call (thrower's teammates)",
+     "n": 785,
+     "observed": 0.5516,
+     "fitted": 0.504
+    }
+   ],
+   "lead_before_pop_s": {
+    "p2": 0.1875,
+    "p10": 0.2812,
+    "p25": 0.3906,
+    "p50": 0.5156,
+    "p75": 0.7344,
+    "p90": 1.0312,
+    "p98": 1.525,
+    "n": 471
+   }
+  }
+ },
+ "dodge": {
+  "molotov": {
+   "n": 646,
+   "out_share_by_vis": [
+    {
+     "bin": "never",
+     "n": 147,
+     "turned": 0.3265
+    },
+    {
+     "bin": "0-0.25",
+     "n": 114,
+     "turned": 0.1404
+    },
+    {
+     "bin": "0.25-0.5",
+     "n": 104,
+     "turned": 0.1538
+    },
+    {
+     "bin": "0.5-0.75",
+     "n": 58,
+     "turned": 0.2241
+    },
+    {
+     "bin": "0.75-1",
+     "n": 48,
+     "turned": 0.2708
+    },
+    {
+     "bin": "1-1.25",
+     "n": 58,
+     "turned": 0.2241
+    },
+    {
+     "bin": "1.25+",
+     "n": 117,
+     "turned": 0.2735
+    }
+   ],
+   "stepped_after_seeing_by_vis": [
+    {
+     "bin": "never",
+     "n": 147,
+     "turned": 0.0
+    },
+    {
+     "bin": "0-0.25",
+     "n": 114,
+     "turned": 0.0175
+    },
+    {
+     "bin": "0.25-0.5",
+     "n": 104,
+     "turned": 0.0577
+    },
+    {
+     "bin": "0.5-0.75",
+     "n": 58,
+     "turned": 0.2586
+    },
+    {
+     "bin": "0.75-1",
+     "n": 48,
+     "turned": 0.1667
+    },
+    {
+     "bin": "1-1.25",
+     "n": 58,
+     "turned": 0.3966
+    },
+    {
+     "bin": "1.25+",
+     "n": 117,
+     "turned": 0.4444
+    }
+   ],
+   "flight_s": {
+    "p10": 1.016,
+    "p25": 1.312,
+    "p50": 1.656,
+    "p75": 1.906,
+    "p90": 2.016,
+    "mean": 1.589,
+    "n": 646
+   }
+  },
+  "he": {
+   "n": 816,
+   "out_share_by_vis": [
+    {
+     "bin": "never",
+     "n": 280,
+     "turned": 0.2857
+    },
+    {
+     "bin": "0-0.25",
+     "n": 145,
+     "turned": 0.1586
+    },
+    {
+     "bin": "0.25-0.5",
+     "n": 122,
+     "turned": 0.2377
+    },
+    {
+     "bin": "0.5-0.75",
+     "n": 55,
+     "turned": 0.2182
+    },
+    {
+     "bin": "0.75-1",
+     "n": 56,
+     "turned": 0.2679
+    },
+    {
+     "bin": "1-1.25",
+     "n": 62,
+     "turned": 0.3226
+    },
+    {
+     "bin": "1.25+",
+     "n": 96,
+     "turned": 0.3229
+    }
+   ],
+   "stepped_after_seeing_by_vis": [
+    {
+     "bin": "never",
+     "n": 280,
+     "turned": 0.0
+    },
+    {
+     "bin": "0-0.25",
+     "n": 145,
+     "turned": 0.0138
+    },
+    {
+     "bin": "0.25-0.5",
+     "n": 122,
+     "turned": 0.0902
+    },
+    {
+     "bin": "0.5-0.75",
+     "n": 55,
+     "turned": 0.0909
+    },
+    {
+     "bin": "0.75-1",
+     "n": 56,
+     "turned": 0.4286
+    },
+    {
+     "bin": "1-1.25",
+     "n": 62,
+     "turned": 0.4355
+    },
+    {
+     "bin": "1.25+",
+     "n": 96,
+     "turned": 0.5833
+    }
+   ],
+   "flight_s": {
+    "p10": 1.625,
+    "p25": 1.625,
+    "p50": 1.625,
+    "p75": 1.625,
+    "p90": 1.625,
+    "mean": 1.619,
+    "n": 816
+   }
+  },
+  "mechanism": {
+   "reaction_s": {
+    "dist": "lognormal",
+    "median": 1.4299,
+    "sigma": 1.3771
+   },
+   "delta_s": 0.125,
+   "n": 998,
+   "nll": 409.74,
+   "fit_by_visible_s": [
+    {
+     "bin": "0-0.25",
+     "n": 252,
+     "observed": 0.0119,
+     "fitted": 0.0079
+    },
+    {
+     "bin": "0.25-0.5",
+     "n": 217,
+     "observed": 0.0783,
+     "fitted": 0.0885
+    },
+    {
+     "bin": "0.5-0.75",
+     "n": 108,
+     "observed": 0.1852,
+     "fitted": 0.2246
+    },
+    {
+     "bin": "0.75-1",
+     "n": 101,
+     "observed": 0.3069,
+     "fitted": 0.318
+    },
+    {
+     "bin": "1-1.5",
+     "n": 223,
+     "observed": 0.4709,
+     "fitted": 0.4255
+    },
+    {
+     "bin": "1.5-2.5",
+     "n": 97,
+     "observed": 0.4845,
+     "fitted": 0.5218
+    }
+   ]
+  }
+ },
+ "definitions": "Matches: the 40 annotated 1k-release matches (train/val/test, never the 'extra' ones), valid rounds only\n(common.valid_rounds), live time (freeze end -> round end), 64 Hz. Per-match samples are cached in\n/home/user/cs2-data/processed/stats/behaviour/<match>.pkl. The definitions are mirrored for the bots in\nweb/js/sim/recorder.js (behaviourRecord); docs/SIM.md \"Movement and view\" lists them.\n\nPerception (what a player could know), the simulator's rules (web/js/brain/knowledge.js):\n- seen: an enemy body point (z + 64/40/12) inside the 106 deg pinhole frustum with clear static LOS from the eye and\n  no active smoke on the segment, evaluated at 16 Hz;\n- heard: an enemy footstep (grounded, speed > 0.52 x weapon max speed) within 1100 u, or a gunshot within 3000 u\n  (1000 u suppressed);\n- grenade projectile: the flight is reconstructed as a ballistic arc from the release (grenade_thrown: thrower eye)\n  to the detonation (flashbang_detonate / hegrenade_detonate / inferno_startburn) with the real flight time and the\n  grenade gravity 0.4 x sv_gravity 800 = 320 u/s^2 (bounces are not reconstructed). A player sees it on a tick when\n  the projectile is inside his frustum with clear LOS and no smoke on the segment.\n\nMeasures (calm = alive, live, not blind, no enemy seen within +-1 s, no own shot within +-1 s, not hurt in the last\n1 s):\n- yaw: |yaw speed| quantiles on calm ticks; yaw reversals per calm second = sign changes between consecutive yaw\n  speed samples of >= 20 deg/s that are at most 0.25 s apart;\n- position: on 1 s calm windows with path >= 32 u and mean speed <= 130 u/s the ratio path / net displacement;\n  velocity reversals (angle > 135 deg between 16 Hz velocity samples >= 40 u/s at most 0.25 s apart) per second of\n  calm moving time;\n- big turns: the yaw changes by > 60 deg within 0.5 s; each is attributed to the first cause found in the 2 s before\n  to 0.25 s after it: enemy seen, enemy heard, hurt, grenade (any detonation within 2000 u or a grenade projectile in\n  view), teammate death within 2000 u (3 s before), own action (shot, grenade throw), path corner (heading change >\n  45 deg at >= 80 u/s), round start (first 3 s), else 'none' (unexplained);\n- wall: the horizontal view ray from the eye hits static geometry within 150 u (8 Hz, alive, not blind);\n- flash look-aways: per flash and per player with LOS from the eye to the pop point within 2000 u: the yaw angle\n  between the view and the pop point (theta) over the flight; turned away = theta at the pop minus its minimum in the\n  last 1 s >= 60 deg; the turn onset is the first 1/16 s step of theta >= 6 deg (96 deg/s) after that minimum; turn\n  back = the first such step back after the pop; blind = flash_duration set at the pop.\n- molotov / HE dodges: per grenade and per player within reach of the landing point when the grenade left the hand\n  (fire radius T 206 / CT 170 u + 40, HE 250 u): first projectile sighting, the radial speed away from the landing\n  point, out of reach at the landing.",
+ "meta": {
+  "matches": 40,
+  "rounds": 768
+ }
+}
