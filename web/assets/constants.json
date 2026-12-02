@@ -1,0 +1,218 @@
+{
+ "version": 1,
+ "sources": {
+  "repo": "SteamDatabase/GameTracking-CS2 (raw.githubusercontent.com, master)",
+  "files": {
+   "weapons.vdata": "https://raw.githubusercontent.com/SteamDatabase/GameTracking-CS2/master/game/csgo/pak01_dir/scripts/weapons.vdata",
+   "items_game.txt": "https://raw.githubusercontent.com/SteamDatabase/GameTracking-CS2/master/game/csgo/pak01_dir/scripts/items/items_game.txt",
+   "convars.txt": "https://raw.githubusercontent.com/SteamDatabase/GameTracking-CS2/master/DumpSource2/convars.txt",
+   "gamemode_competitive.cfg": "https://raw.githubusercontent.com/SteamDatabase/GameTracking-CS2/master/game/csgo/cfg/gamemode_competitive.cfg"
+  }
+ },
+ "movement": {
+  "sv_accelerate": {
+   "value": 5.5,
+   "source": "DumpSource2/convars.txt"
+  },
+  "sv_accelerate_use_weapon_speed": {
+   "value": true,
+   "source": "DumpSource2/convars.txt"
+  },
+  "sv_airaccelerate": {
+   "value": 12,
+   "source": "DumpSource2/convars.txt"
+  },
+  "sv_air_max_wishspeed": {
+   "value": 30,
+   "source": "DumpSource2/convars.txt"
+  },
+  "sv_friction": {
+   "value": 5.2,
+   "source": "DumpSource2/convars.txt"
+  },
+  "sv_stopspeed": {
+   "value": 80,
+   "source": "DumpSource2/convars.txt"
+  },
+  "sv_maxspeed": {
+   "value": 320,
+   "source": "DumpSource2/convars.txt"
+  },
+  "sv_gravity": {
+   "value": 800,
+   "source": "DumpSource2/convars.txt"
+  },
+  "sv_jump_impulse": {
+   "value": 301.99338,
+   "source": "DumpSource2/convars.txt"
+  },
+  "sv_maxvelocity": {
+   "value": 3500,
+   "source": "DumpSource2/convars.txt"
+  },
+  "sv_staminamax": {
+   "value": 80,
+   "source": "DumpSource2/convars.txt"
+  },
+  "sv_staminajumpcost": {
+   "value": 0.08,
+   "source": "DumpSource2/convars.txt"
+  },
+  "sv_staminalandcost": {
+   "value": 0.05,
+   "source": "DumpSource2/convars.txt"
+  },
+  "sv_staminarecoveryrate": {
+   "value": 60,
+   "source": "DumpSource2/convars.txt"
+  },
+  "sv_ladder_scale_speed": {
+   "value": 0.78,
+   "source": "DumpSource2/convars.txt"
+  },
+  "sv_standable_normal": {
+   "value": 0.7,
+   "source": "DumpSource2/convars.txt"
+  },
+  "sv_timebetweenducks": {
+   "value": 0.4,
+   "source": "DumpSource2/convars.txt"
+  },
+  "sv_enablebunnyhopping": {
+   "value": false,
+   "source": "DumpSource2/convars.txt"
+  },
+  "walk_speed_modifier": {
+   "value": null,
+   "source": null,
+   "note": "No cvar or game-file source for this value was found (searched convars.txt for walk/duck/crouch/speed). Measure from demo velocity + buttons instead.",
+   "community_unverified": "CS:GO-era 0.52 (about 130 u/s at 250 run)"
+  },
+  "crouch_speed_modifier": {
+   "value": null,
+   "source": null,
+   "note": "No cvar or game-file source for this value was found (searched convars.txt for walk/duck/crouch/speed). Measure from demo velocity + buttons instead.",
+   "community_unverified": "CS:GO-era 0.34 (about 85 u/s at 250 run)"
+  }
+ },
+ "round": {
+  "mp_roundtime_defuse": {
+   "value": 1.92,
+   "source": "game/csgo/cfg/gamemode_competitive.cfg",
+   "note": "minutes; the file also sets mp_roundtime"
+  },
+  "mp_roundtime": {
+   "value": 1.92,
+   "source": "game/csgo/cfg/gamemode_competitive.cfg",
+   "note": "minutes"
+  },
+  "round_seconds": {
+   "value": 115,
+   "source": "game/csgo/cfg/gamemode_competitive.cfg",
+   "note": "derived: minutes * 60 (1.92 min = 115 s)"
+  },
+  "mp_freezetime": {
+   "value": 15,
+   "source": "game/csgo/cfg/gamemode_competitive.cfg",
+   "note": "seconds"
+  },
+  "mp_c4timer": {
+   "value": 40,
+   "source": "DumpSource2/convars.txt",
+   "note": "seconds; default cvar value, not overridden in gamemode_competitive.cfg"
+  },
+  "mp_buytime": {
+   "value": 20,
+   "source": "game/csgo/cfg/gamemode_competitive.cfg",
+   "note": "seconds"
+  },
+  "mp_maxrounds": {
+   "value": 24,
+   "source": "game/csgo/cfg/gamemode_competitive.cfg"
+  },
+  "mp_startmoney": {
+   "value": 800,
+   "source": "game/csgo/cfg/gamemode_competitive.cfg"
+  },
+  "mp_maxmoney": {
+   "value": 16000,
+   "source": "game/csgo/cfg/gamemode_competitive.cfg"
+  },
+  "mp_halftime": {
+   "value": 1,
+   "source": "game/csgo/cfg/gamemode_competitive.cfg"
+  },
+  "cash_team_loser_bonus": {
+   "value": 1400,
+   "source": "game/csgo/cfg/gamemode_competitive.cfg"
+  },
+  "cash_team_loser_bonus_consecutive_rounds": {
+   "value": 500,
+   "source": "game/csgo/cfg/gamemode_competitive.cfg"
+  },
+  "cash_team_terrorist_win_bomb": {
+   "value": 3500,
+   "source": "game/csgo/cfg/gamemode_competitive.cfg"
+  },
+  "cash_team_win_by_defusing_bomb": {
+   "value": 3500,
+   "source": "game/csgo/cfg/gamemode_competitive.cfg"
+  },
+  "cash_team_planted_bomb_but_defused": {
+   "value": 600,
+   "source": "game/csgo/cfg/gamemode_competitive.cfg"
+  },
+  "cash_player_bomb_planted": {
+   "value": 300,
+   "source": "game/csgo/cfg/gamemode_competitive.cfg"
+  },
+  "cash_player_bomb_defused": {
+   "value": 300,
+   "source": "game/csgo/cfg/gamemode_competitive.cfg"
+  }
+ },
+ "bomb": {
+  "plant_time": {
+   "value": null,
+   "source": null,
+   "note": "Not stored in weapons.vdata, items_game.txt, convars.txt or gamemode_competitive.cfg (searched for plant/defus). The timings are hard-coded in the server binary, so no file source could be verified here.",
+   "community_unverified": 3.2
+  },
+  "defuse_time_no_kit": {
+   "value": null,
+   "source": null,
+   "note": "Not stored in weapons.vdata, items_game.txt, convars.txt or gamemode_competitive.cfg (searched for plant/defus). The timings are hard-coded in the server binary, so no file source could be verified here.",
+   "community_unverified": 10.0
+  },
+  "defuse_time_kit": {
+   "value": null,
+   "source": null,
+   "note": "Not stored in weapons.vdata, items_game.txt, convars.txt or gamemode_competitive.cfg (searched for plant/defus). The timings are hard-coded in the server binary, so no file source could be verified here.",
+   "community_unverified": 5.0
+  },
+  "c4_timer": {
+   "value": 40,
+   "source": "DumpSource2/convars.txt",
+   "note": "seconds from plant to explosion"
+  }
+ },
+ "player": {
+  "eye_height_stand": {
+   "value": 64,
+   "source": "docs/CONTRACTS.md convention (CS2 PLAYER_EYE_LEVEL 64.09 per community crate cs2-nav, unverified)"
+  },
+  "player_width": {
+   "value": 32,
+   "source": "docs/CONTRACTS.md convention"
+  },
+  "player_height_stand": {
+   "value": 72,
+   "source": "docs/CONTRACTS.md convention"
+  },
+  "tick_rate": {
+   "value": 64,
+   "source": "docs/CONTRACTS.md"
+  }
+ },
+ "notes": "value null = could not be verified from a game file; see note / community_unverified."
+}
