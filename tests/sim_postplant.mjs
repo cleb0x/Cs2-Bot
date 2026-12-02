@@ -28,8 +28,6 @@ await test('fits on val + test: the hazards beat the constant and the former rul
   }
   const s = D.staging_check;
   assert.ok(s.copy_error_p25_50_75[1] < s.old_rule_error_p25_50_75[1], JSON.stringify(s));
-  const ts = D.t_save.end_error_p25_50_75;
-  assert.ok(ts.copy[1] < ts.old_spawn_spot[1], JSON.stringify(ts));
   // the CT save choice reads the same need: retake.json was refitted with this speed and time to the explosion
   assert.equal(ctx.retake.constants.speed, D.speed.v);
   assert.equal(ctx.retake.constants.explode_s, D.explode_s);
@@ -132,17 +130,20 @@ await test('T copy: at the plant each T copies one of the k pro Ts of the site n
   assert.ok(checked > 0);
 });
 
-await test('save spots: a T saver goes to the last position of the nearest pro saver', async () => {
+await test('save spots: a saver goes to the last position of one of the k pro savers nearest to him', async () => {
   const sim = await createSim({ ctx });
   sim.loadScenario(await scenario('full_round_rifles'), { seed: 3 });
   sim.step(2);
-  const tb = sim.world.brainList.find((x) => x.team === 'T');
-  for (const p of sim.world.alive('T')) {
-    const s = tb.pp.tSaveSpot(p);
-    let best = null, bd = Infinity;
-    for (const e of D.t_save.library) { const d = Math.hypot(e[0] - p.x, e[1] - p.y) + Math.abs(e[2] - p.z) * 2; if (d < bd) { bd = d; best = e; } }
-    assert.ok(s && Math.hypot(s.x - best[3], s.y - best[4]) < 310, JSON.stringify([s, best]));
+  const w = sim.world;
+  const near = (L, k, p) => L.map((e) => [Math.hypot(e[0] - p.x, e[1] - p.y) + Math.abs(e[2] - p.z) * 2, e]).sort((a, b) => a[0] - b[0]).slice(0, k).map(([, e]) => e);
+  for (const [team, L, k, f] of [['T', D.t_save.library, D.t_save.k, (b, p) => b.pp.tSaveSpot(p)], ['CT', D.ct_save.library.A, D.ct_save.k, (b, p) => b.pp.ctSaveSpot(p, 'A')]]) {
+    const b = w.brainList.find((x) => x.team === team);
+    for (const p of w.alive(team)) {
+      const s = f(b, p);
+      assert.ok(s && near(L, k, p).some((e) => Math.hypot(s.x - e[3], s.y - e[4]) < 310), `${team} ${p.pid}: ${JSON.stringify(s)}`);
+    }
   }
+  assert.ok(D.t_save.energy_val_test.copy < D.t_save.energy_val_test.old_spawn_spot && D.ct_save.energy_val_test.copy < D.ct_save.energy_val_test.old_rule);
 });
 
 await test('no wallhack after the plant: the post-plant layer reads enemies only through the team memory', async () => {

@@ -770,7 +770,7 @@ def pthrow_x(r, j, s, last_own):
 
 def pthrow_block(R, ctplans):
     RR = ctplans["throws"]["radius"]; info_age = ctplans["throws"]["info_age_s"]
-    data = {k: ([], [], []) for k in THROW_KINDS}
+    data = {k: ([], [], [], []) for k in THROW_KINDS}
     lib = {k: {"T": {"A": [], "B": []}, "CT": {"A": [], "B": []}} for k in THROW_KINDS}
     counts = Counter()
     for r in R:
@@ -799,17 +799,30 @@ def pthrow_block(R, ctplans):
                         continue
                     x = x or pthrow_x(r, j, s, last[j])
                     yy = float(any(q["kind"] == k and not q["react"] for q in rel.get((s, j), [])))
-                    data[k][0].append(x); data[k][1].append(yy); data[k][2].append(r["split"])
+                    data[k][0].append(x); data[k][1].append(yy); data[k][2].append(r["split"]); data[k][3].append(r["match"])
             for (ss, j), qs in rel.items():
                 if ss == s:
                     last[j] = t
     out = dict(features=PTHROW_FEATURES, step_s=1.0 / HZ, kinds={}, library=lib)
+    sets = {"constant": [0], "reduced": PTHROW_REDUCED, "full": list(range(len(PTHROW_FEATURES)))}
     for k in THROW_KINDS:
-        X, y, spl = (np.array(v) for v in data[k])
-        cols = list(range(len(PTHROW_FEATURES))) if k == "smoke" else PTHROW_REDUCED
+        X, y, spl, mid = (np.array(v) for v in data[k])
+        # the inputs: the set with the best train leave-one-match-out log-likelihood (11-76 train events per kind;
+        # val + test hold 0-14)
+        tr = spl == "train"
+        lomo = {}
+        for nm, cols in sets.items():
+            ll = 0.0
+            for m in sorted(set(mid[tr])):
+                a, b = tr & (mid != m), tr & (mid == m)
+                ll += loglik(X[b][:, cols], y[b], logit_fit(X[a][:, cols], y[a], l2=1e-2)) * b.sum()
+            lomo[nm] = ll / tr.sum()
+        best = max(lomo, key=lomo.get)
+        cols = sets[best]
         w, rep = hazard_report(X[:, cols], y, spl)
         wf = np.zeros(len(PTHROW_FEATURES)); wf[cols] = w
-        out["kinds"][k] = dict(weights=[r3(v) for v in wf], inputs=[PTHROW_FEATURES[c] for c in cols], fit=rep)
+        out["kinds"][k] = dict(weights=[r3(v) for v in wf], inputs=[PTHROW_FEATURES[c] for c in cols], selected=best,
+                               train_lomo={nm: round(v, 6) for nm, v in lomo.items()}, fit=rep)
     nr = Counter(r["split"] for r in R)
     out["per_planted_round_train"] = {f"{sd} {k} {'reactive' if re else 'other'}": r3(counts[("train", sd, k, re)] / nr["train"])
                                       for sd in ("T", "CT") for k in THROW_KINDS for re in (False, True) if counts[("train", sd, k, re)]}
@@ -820,7 +833,7 @@ def pthrow_block(R, ctplans):
     return out
 
 
-PTHROW_REDUCED = [0, 1, 2, 4]      # flash / HE / molotov: 11-36 train events; bias, side, time since the plant, own distance
+PTHROW_REDUCED = [0, 1, 2, 4]      # bias, side, time since the plant, own distance (a candidate input set)
 
 
 # ============================================================================ T saves before the plant: where they go
@@ -854,7 +867,7 @@ def _tsave_match(args):
                 a = np.flatnonzero(r["alive"][s:, j])
                 e = r["pos"][s + a[-1], j]
                 p0 = r["pos"][s, j]
-                out.append(dict(split=split, p0=[round(float(v)) for v in p0], end=[round(float(v)) for v in e],
+                out.append(dict(split=split, match=mid, p0=[round(float(v)) for v in p0], end=[round(float(v)) for v in e],
                                 dsite0=float(dsite[s, j]), dsite1=float(dsite[s + a[-1], j])))
             break
     return out
@@ -873,16 +886,99 @@ def tsave_block(jobs=2):
     tr = [q for q in rows if q["split"] == "train"]
     ev = [q for q in rows if q["split"] != "train"]
     lib = [q["p0"] + q["end"] for q in tr]
-    # held-out: distance from the copied end (nearest train saver by start) to the actual end, against the former spot
-    P0 = np.array([q["p0"] for q in tr], float)
-    e_nn, e_old = [], []
-    for q in ev:
-        k = int(np.argmin(np.hypot(P0[:, 0] - q["p0"][0], P0[:, 1] - q["p0"][1]) + 2 * np.abs(P0[:, 2] - q["p0"][2])))
-        e_nn.append(math.hypot(tr[k]["end"][0] - q["end"][0], tr[k]["end"][1] - q["end"][1]))
-        e_old.append(math.hypot(-760 - q["end"][0], -700 - q["end"][1]))
-    pq = lambda x: [r3(v) for v in np.percentile(x, [25, 50, 75])] if len(x) else None
-    return dict(library=lib, n_train=len(tr), n_val_test=len(ev), end_error_p25_50_75=dict(copy=pq(e_nn), old_spawn_spot=pq(e_old)),
+    # k by the train leave-one-match-out energy score; held out against the former spot (T spawn (-760, -700) +- 300 /
+    # 100 u: its energy score over a grid of that box)
+    trr = [("all", q["p0"], q["end"]) for q in tr]
+    K, lomo = knn_choose(trr, [q["match"] for q in tr])
+    evr = [("all", q["p0"], q["end"]) for q in ev]
+    box = [(-760 + dx, -700 + dy) for dx in np.linspace(-300, 300, 7) for dy in np.linspace(-100, 100, 3)]
+    old = float(np.mean([energy(box, q["end"]) for q in ev])) if ev else math.nan
+    return dict(library=lib, k=K, train_lomo={str(k): r3(v) for k, v in lomo.items()}, n_train=len(tr), n_val_test=len(ev),
+                energy_val_test=dict(copy=r3(knn_score(trr, evr, K)), copy_k1=r3(knn_score(trr, evr, 1)), old_spawn_spot=r3(old)),
                 site_dist_end_p50=dict(train=r3(np.median([q["dsite1"] for q in tr])) if tr else None))
+
+
+# ============================================================================ copies of a pro's end position (savers): k by the energy score
+def energy(P, y):
+    """Energy score of a sampled position (uniform over the points P) for the actual position y: E|X - y| - E|X - X'| / 2
+    (a proper score for a distribution; lower is better)."""
+    P = np.asarray(P, float)
+    return float(np.hypot(P[:, 0] - y[0], P[:, 1] - y[1]).mean() - 0.5 * np.hypot(P[:, None, 0] - P[None, :, 0], P[:, None, 1] - P[None, :, 1]).mean())
+
+
+def knn_score(lib, rows, K):
+    """Mean energy score of copying the end of one of the K library entries nearest by the key position (x, y, z; height
+    x 2), drawn uniformly. lib / rows: (group, key[3], end[3])."""
+    out = []
+    for g, key, end in rows:
+        L = [q for q in lib if q[0] == g]
+        if not L:
+            continue
+        d = np.array([math.hypot(q[1][0] - key[0], q[1][1] - key[1]) + 2 * abs(q[1][2] - key[2]) for q in L])
+        o = np.argsort(d, kind="stable")[:K]
+        out.append(energy([L[i][2][:2] for i in o], end))
+    return float(np.mean(out)) if out else math.nan
+
+
+def knn_choose(rows_tr, matches_tr):
+    """k chosen by the train leave-one-match-out energy score."""
+    lomo = {}
+    for K in K_CHOICES:
+        sc, n = 0.0, 0
+        for m in sorted(set(matches_tr)):
+            a = [q for q, mm in zip(rows_tr, matches_tr) if mm != m]
+            b = [q for q, mm in zip(rows_tr, matches_tr) if mm == m]
+            v = knn_score(a, b, K)
+            if b and math.isfinite(v):
+                sc += v * len(b); n += len(b)
+        lomo[K] = sc / max(n, 1)
+    return min(lomo, key=lomo.get), lomo
+
+
+# ============================================================================ CT savers after the plant (where they go)
+OLD_CT_ANCHORS = [(-473, 2061), (-1131, 2291), (258, 2408), (786, 2238), (-354, 1330), (1365, 1545)]
+
+
+def ct_save_block(R, ctplans):
+    """Where pro CT savers go after the plant: CTs alive at the end of a round lost to the explosion or the clock who never
+    came within 1,200 u of the bomb after the plant (ctplans.json's saver definition). The copy keys on his position when
+    his team's choice turned to SAVE (build_retake.py label at the latest decision point; else at the plant), the moment
+    the sim's CT starts saving, and draws one of the k nearest train savers' end positions (k by the train
+    leave-one-match-out energy score). Compared on val + test with ctplans.json's copy (keyed on the position at the
+    plant, k = 1) and the former anchor rule."""
+    rows = []
+    for r in R:
+        if r["winner"] != "T":
+            continue
+        p, ps = r["plant"], r["ps"]
+        sd = next((s for s in range(ps, r["end"]) if r["lab"][s] == 1), None)
+        for j in np.flatnonzero(r["team"] == "CT"):
+            if not r["alive"][ps, j] or not r["alive"][r["S"] - 1, j]:
+                continue
+            d = r["d2"][ps:, j]; al = r["alive"][ps:, j]
+            if len(d) == 0 or d[al].min() <= 1200:
+                continue
+            k1 = r["pos"][sd if sd is not None and r["alive"][sd, j] else ps, j]
+            rows.append(dict(split=r["split"], match=r["match"], site=p["site"], k0=r["pos"][ps, j], k1=k1, end=r["pos"][r["S"] - 1, j],
+                             bomb=(p["x"], p["y"])))
+    tr = [q for q in rows if q["split"] == "train"]
+    ev = [q for q in rows if q["split"] != "train"]
+    lib_rows = [(q["site"], q["k1"], q["end"]) for q in tr]
+    K, lomo = knn_choose(lib_rows, [q["match"] for q in tr])
+    ev_rows = [(q["site"], q["k1"], q["end"]) for q in ev]
+    plant_lib = [(q["site"], q["k0"], q["end"]) for q in tr]
+    old = []
+    for q in ev:
+        bx, by = q["bomb"]
+        best = max(OLD_CT_ANCHORS, key=lambda a: min(math.hypot(a[0] - bx, a[1] - by), 2600) - 0.4 * math.hypot(a[0] - q["k0"][0], a[1] - q["k0"][1])
+                   - (2000 if math.hypot(a[0] - bx, a[1] - by) < 1800 else 0))
+        old.append(math.hypot(best[0] - q["end"][0], best[1] - q["end"][1]))
+    lib = {"A": [], "B": []}
+    for q in tr:
+        lib[q["site"]].append([round(float(v)) for v in q["k1"]] + [round(float(v)) for v in q["end"]])
+    return dict(k=K, train_lomo={str(k): r3(v) for k, v in lomo.items()}, library=lib, n_train=len(tr), n_val_test=len(ev),
+                energy_val_test=dict(copy=r3(knn_score(lib_rows, ev_rows, K)), ctplans_copy_plant_key=r3(knn_score(plant_lib, [(q["site"], q["k0"], q["end"]) for q in ev], 1)),
+                                     old_rule=r3(np.mean(old)) if old else None))
 
 
 # ============================================================================ pro reference numbers (what the sim is compared with)
@@ -932,6 +1028,7 @@ def pro_block(R, borders):
                          retake_start=dict(ct_in_at_plant=r3(start_in / nct), never=r3(never / nct), started_later=r3(len(rs) / nct),
                                            s_after_plant=q(rs)),
                          left_at_defuse_start=q(left_def), t_dist_at_explosion=q(dist_exp),
+                         samples=dict(retake_start_s=[r3(v) for v in sorted(rs)], left_at_defuse_start=[r3(v) for v in sorted(left_def)]),
                          throws_per_planted_round={k: r3(v / n) for k, v in sorted(th.items())})
     return out
 
@@ -979,6 +1076,7 @@ def build(R, N, ctplans, jobs=2):
         speed=speed,
         approach=approach,
         staging_check=staging_check(R, ctplans),
+        ct_save=ct_save_block(R, ctplans),
         after_entry=after_entry_library(R),
         defuser=defuser,
         defuse=defuse,

@@ -24,7 +24,8 @@
 //     (Ts alive or not) and then lasts a measured tap duration.
 // Both: post-plant throws that are not at a located enemy (those are throws.js's reactive hazard): a hazard per kind,
 // landing at the pro landing whose release point is nearest (within the lineup reach of utility.js).
-// T before the plant: a saver goes to the last position of the pro saver whose position was nearest.
+// Savers (T before the plant, CT after it): the last position of one of the k pro savers whose position when they began to
+// save was nearest (k by the train leave-one-match-out energy score).
 //
 // Knowledge: his view (memory.view), the scoreboard, his own team, the bomb as his team knows it (world.bombView), the
 // clock. Pure module, deterministic (the brain's RNG).
@@ -336,10 +337,20 @@ export class PostPlant {
     }
   }
 
-  // ------------------------------------------------------------------ T before the plant: where a saver goes
-  tSaveSpot(p) {
-    const e = near(this.M.doc.t_save.library, p.x, p.y, p.z);
-    return e ? this._snap(e[3], e[4], e[5]) : null;
+  // ------------------------------------------------------------------ savers: the end position of a near pro saver
+  // one of the k pro savers whose position when they began to save was nearest to his position now, drawn uniformly
+  // (k chosen by the train leave-one-match-out energy score, postplant.json t_save / ct_save)
+  _saverSpot(L, k, p) {
+    if (!L || !L.length) return null;
+    const order = L.map((e, i) => [Math.hypot(e[0] - p.x, e[1] - p.y) + Math.abs(e[2] - p.z) * 2, i]).sort((a, c) => a[0] - c[0] || a[1] - c[1]);
+    const e = L[order[Math.floor(this.rng() * Math.min(k, order.length))][1]];
+    return this._snap(e[3], e[4], e[5]);
   }
+
+  // a T saving before the plant (retake.json t_model)
+  tSaveSpot(p) { return this._saverSpot(this.M.doc.t_save.library, this.M.doc.t_save.k, p); }
+
+  // a CT saving after the plant (retake.json model, or his own fall back when the retake is lost)
+  ctSaveSpot(p, site) { return this._saverSpot(this.M.doc.ct_save.library[site], this.M.doc.ct_save.k, p); }
 }
 

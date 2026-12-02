@@ -15,7 +15,7 @@ import { makeDuel, findPeekSpot, findCoverSpot, likelyAngle, appearancePoint, si
 import { R2D, wrap180 } from './geom.js';
 import { UtilityPlanner } from './utility.js';
 import { makeDecider, RecentEvents, intentProbs, sampleIntent, tradeTarget, retakeSaveProb, tSaveProb } from './decide.js';   // [team-decisions]
-import { CTPlan, winProb as measuredWinProb, survive as measuredSurvive, saveSpot as measuredSaveSpot, viewOf } from './ctplan.js';   // [ct-plans]
+import { CTPlan, winProb as measuredWinProb, survive as measuredSurvive, viewOf } from './ctplan.js';   // [ct-plans]
 import { PostPlant } from './postplant.js';   // [postplant]
 import { TPlanner } from './tplan.js';   // [t-plans]
 
@@ -340,13 +340,11 @@ export class RuleBrain {
     this._command(p, m, pick, plan, info);
   }
 
-  // [ct-plans] where a saver goes: the spot of the nearest pro saver (CT) / blast escape (T) (ctplan.js saveSpot)
+  // [postplant] where a CT saver goes after the plant: the end of one of the k pro savers whose position when they began to
+  // save was nearest to his position now (postplant.json ct_save; ctplans.json's copy keyed on the plant scored worse)
   _saveSpot(p, info) {
     const b = info.bomb;
-    // a CT saver copies the pro saver whose position at the plant was nearest to his own position at the plant
-    const R = this.team === 'CT' ? this.plan.retake : null;
-    const key = (R && R.atPlant && R.atPlant.get(p.pid)) || p;
-    return measuredSaveSpot(this.w.ctx.ctplans, this.w, this.team, key, b && b.site ? b.site : null);
+    return this.pp.ctSaveSpot(p, b && b.site ? b.site : this.plan.retake.site);
   }
 
   // [ct-plans] P(alive in 5 s): the measured death hazard on what he knows (ctplans.json display.survive)
