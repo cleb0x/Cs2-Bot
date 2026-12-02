@@ -2,7 +2,7 @@
 
     python -m cs2bot.stats.build_heatmaps [--extra] [--limit N] [--sigma 1.0]
 
-Per match, raw cell counts are cached in /home/user/cs2-data/processed/stats/heat/<match>.npz and
+Per match, raw cell counts are cached in $CS2_PROCESSED/ (default $CS2BOT_DATA/processed/)stats/heat/<match>.npz and
 summed, smoothed (Gaussian, sigma in cells) and normalised by the per-map maximum.
 """
 from __future__ import annotations
@@ -14,6 +14,7 @@ import time
 import numpy as np
 from scipy.ndimage import gaussian_filter
 
+from cs2bot.attribution import ATTRIBUTION
 from . import common as C
 from .common import NX, NY, CELL
 
@@ -243,6 +244,7 @@ def main():
                                       for ts, v in chk[s].items()} for s in SIDES},
                     "extra_matches_used": bool(args.extra)}}
     import os
+    out.update(ATTRIBUTION)
     os.makedirs(os.path.dirname(args.out), exist_ok=True)
     with open(args.out, "w") as f:
         json.dump(out, f, separators=(",", ":"))

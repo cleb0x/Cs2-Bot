@@ -139,3 +139,25 @@ def test_freeze_time_nulls_do_not_count_as_live_missing():
     d = L.rounds("97c7693669")
     x = d[d.round_idx == 15].iloc[0]
     assert x.n_missing_rows > 0 and x.n_missing_live == 0
+
+
+def test_dataset_revision_matches_pin():
+    """The downloaded files must come from the pinned dataset commit; a re-download of a changed upstream fails here."""
+    import glob
+    from cs2bot.data.download import REVISION
+    metas = glob.glob(os.path.join(L.DATA_DIR, ".cache", "huggingface", "download", "**", "*.metadata"), recursive=True)
+    if not metas:
+        pytest.skip("no huggingface download metadata (data not fetched with cs2bot.data.download)")
+    revs = {open(m).readline().strip() for m in metas}
+    assert revs == {REVISION}, f"data revisions {revs} != pinned {REVISION}; update docs/DATA.md or re-download"
+    rev_file = os.path.join(L.DATA_DIR, "REVISION")
+    if os.path.exists(rev_file):
+        assert open(rev_file).read().strip() == REVISION
+
+
+def test_release_manifest_unchanged():
+    """The 1k release manifest has the documented 40 Dust2 matches in a 30/5/5 split."""
+    m = L.list_matches()
+    core = m[m.split != "extra"]
+    assert len(core) == 40
+    assert core.groupby("split").size().to_dict() == {"train": 30, "val": 5, "test": 5}

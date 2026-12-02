@@ -13,12 +13,13 @@ import numpy as np
 import pandas as pd
 import polars as pl
 
+from cs2bot import paths as PATHS
 from cs2bot.data import load as L
 
 ROOT = Path(__file__).resolve().parents[2]
 ASSETS = ROOT / "web" / "assets"
 OUT_DIR = ROOT / "web" / "data" / "stats"
-PROC = Path(os.environ.get("CS2_PROCESSED", "/home/user/cs2-data/processed")) / "stats"
+PROC = PATHS.PROCESSED / "stats"
 TPS = 64
 MS_PER_TICK = 1000.0 / TPS
 GUN_CATS = ["pistol", "smg", "rifle", "sniper", "shotgun", "mg"]

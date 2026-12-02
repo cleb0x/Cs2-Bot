@@ -16,6 +16,7 @@ import random
 import numpy as np
 import polars as pl
 
+from cs2bot.attribution import ATTRIBUTION
 from . import load as L
 
 HZ_SRC, STEP = 64, 4
@@ -184,6 +185,7 @@ def main(argv=None):
             for s in g.itertuples():
                 rrow = rr.loc[s.round_idx]
                 doc = export_round(mid, int(s.round_idx), rrow, ticks, ev, places, s.split)
+                doc.update(ATTRIBUTION)
                 if drop_fire: doc["events"] = [e for e in doc["events"] if e["type"] != "fire"]
                 rid = f"{mid}_r{int(s.round_idx):02d}"
                 with open(os.path.join(out, rid + ".json"), "w") as f:

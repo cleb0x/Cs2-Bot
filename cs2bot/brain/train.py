@@ -29,12 +29,14 @@ import numpy as np
 import torch
 import torch.nn.functional as Fn
 
+from cs2bot import paths
+
 from . import constants as C
 from . import features as F
 from . import samples as S
 from .model import BrainNet, n_params
 
-BRAIN_DIR = os.environ.get("CS2_BRAIN_DIR", "/home/user/cs2-data/processed/brain")
+BRAIN_DIR = str(paths.BRAIN_DIR)
 DEFAULT = dict(
     data_dir=BRAIN_DIR, train_splits=["train"], val_split="val",
     train_matches=None, val_matches=None, max_train_samples=None, max_val_samples=60000,

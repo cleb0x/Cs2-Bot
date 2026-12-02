@@ -1,6 +1,6 @@
 """Unit tests for the brain: knowledge, labels, features, model, export.
 
-Tests marked `data` need the downloaded dataset (/home/user/cs2-data/hf) and awpy-data.
+Tests marked `data` need the downloaded dataset ($CS2_HF_DIR, default ~/cs2-data/hf) and awpy-data ($AWPY_DATA_DIR).
 Run: python -m pytest tests/test_brain.py
 """
 import copy
@@ -11,13 +11,14 @@ import numpy as np
 import pytest
 import torch
 
+from cs2bot import paths
 from cs2bot.brain import constants as C
 from cs2bot.brain import features as F
 from cs2bot.brain import knowledge as K
 from cs2bot.brain import labels as LB
 from cs2bot.brain.model import BrainNet, calibrate_intent, n_params
 
-HAVE_DATA = os.path.isdir("/home/user/cs2-data/hf/labels") and os.path.isdir("/home/user/cs2-data/awpy-data")
+HAVE_DATA = (paths.HF_DIR / "labels").is_dir() and paths.AWPY_DIR.is_dir()
 data = pytest.mark.skipif(not HAVE_DATA, reason="dataset / awpy-data not available")
 MID = "b622e9b30d"  # train match without missing rows
 
