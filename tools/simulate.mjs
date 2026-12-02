@@ -45,7 +45,7 @@ const summary = agg.summary({
   perf: { ticks, ms_per_tick: Math.round(simMs / ticks * 1000) / 1000, wall_s: Math.round(wall * 10) / 10,
     decide_ms: decideN ? Math.round(decideMs / decideN * 100) / 100 : null, note: 'ms_per_tick includes the recorder (LOS for intent labels at 8 Hz)' },
 });
-summary.reference = proReference(sim.ctx.combat, sim.ctx.proRef, sim.scenario.reference || 'all', sim.ctx.utility);
+summary.reference = proReference(sim.ctx.combat, sim.ctx.proRef, sim.scenario.reference || 'all', sim.ctx.utility, sim.ctx.aim);
 if (out) {
   const p = resolve(root, out);
   await fs.mkdir(dirname(p), { recursive: true });

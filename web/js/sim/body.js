@@ -10,16 +10,18 @@
 
 import { aimError, aimPoint, wrap180 } from './geom.js';
 import { quantileFn } from './rng.js';
+import { AimController } from './aim.js';
+import { HEAD_Z, CROUCH_DROP, rayPlayers } from './ballistics.js';
 
 const D2R = Math.PI / 180, R2D = 180 / Math.PI;
 const wrap = wrap180;
 const AIMED_DEG = 5;              // 'already aimed' / time-to-aim threshold (combat.json time_to_aim_ms)
 // chance to turn away from a flash in front: thrower and teammates (called), enemies who see it coming.
 // Calibrated so that blinded teammates / enemies per flash come close to utility.json (docs/SIM.md).
-// bursts and sprays: keep firing while the error is <= max(errMult x the fire threshold, minDeg); after a kill or loss
-// of sight `tail` more bullets (+1 with chance tailP: ~0.2-0.3 s to react to it at 600 rpm), never beyond the planned
-// pull length (calibrated toward the measured rifle pull lengths, combat.json burst)
-export const SPRAY_HOLD = { errMult: 2.5, minDeg: 6, tail: 2, tailP: 0.5 };
+// bursts and sprays: after a kill or loss of sight `tail` more bullets (+1 with chance tailP: ~0.2-0.3 s to react to
+// it at 600 rpm), never beyond the planned pull length (calibrated toward the measured rifle pull lengths,
+// combat.json burst)
+export const SPRAY_HOLD = { tail: 2, tailP: 0.5 };
 // crosshair-placement spring (rad/s, critically damped): a 30 deg change of angle is within 5 deg after ~0.22 s
 export const PLACE_OMEGA = 15;
 export const FLASH_AVOID = { team: 0.85, enemy: 0.7, dodge: 0.75, dodgeFight: 0.3 };
@@ -47,17 +49,15 @@ export function makeHumanModel(combat) {
   };
 }
 
-// minimum-jerk position profile and the fraction s at which the remaining error falls to `err` of `amp`
-const mj = (s) => (s <= 0 ? 0 : s >= 1 ? 1 : s * s * s * (10 + s * (-15 + 6 * s)));
-function crossFrac(amp, err) {
-  if (amp <= err) return 0;
-  const target = 1 - err / amp;
-  let lo = 0, hi = 1;
-  for (let k = 0; k < 30; k++) { const m = (lo + hi) / 2; if (mj(m) < target) lo = m; else hi = m; }
-  return hi;
+// Aim point on an engaged target: the measured crosshair height at the pros' first shots, relative to the head
+// centre (aim.json aim_point, standing / crouched targets), on the target's vertical axis; `zOff` overrides the
+// height above the feet (the exposed part of a covered target, Body._aimHeight).
+export function aimPointOn(tg, model, zOff = null) {
+  const duck = tg.duck != null ? tg.duck : (tg.ducking ? 1 : 0);
+  if (zOff != null) return [tg.x, tg.y, tg.z + zOff];
+  const off = model.aimOffsetStand + (model.aimOffsetCrouch - model.aimOffsetStand) * duck;
+  return [tg.x, tg.y, tg.z + HEAD_Z - CROUCH_DROP * duck + off];
 }
-// Fitts-style movement duration of a flick of `amp` degrees (s); about 0.18 s for 30 deg, 0.23 s for 90 deg.
-export const flickDuration = (amp) => 0.07 + 0.035 * Math.log2(1 + amp / 4);
 
 export class Body {
   constructor(world, p) {
@@ -69,10 +69,12 @@ export class Body {
     // path following
     this.path = null; this.pathAreas = null; this.pathIdx = 0; this.pathGoal = null; this.arrived = false; this.lastReplan = -1;
     this.progT = 0; this.progD = Infinity;
-    // aim state: angular velocity per axis, active flick, tremor
+    // aim state: angular velocity per axis of the free crosshair; the engaged crosshair is the aim controller
+    // (aim.js, measured from pro view angles)
     this.yv = 0; this.pv = 0;
-    this.flick = null;
-    this.tremY = 0; this.tremP = 0;
+    this.am = world.ctx.aimModel;
+    this.aim = new AimController(this.am, this.rng.fork('aim'));
+    this.aimPrev = null; this.aimZ = null; this.aimCheck = -1e9;
     // engagement
     this.react = new Map();          // enemy pid -> { appear, notice, fire, aimed }
     this.target = null; this.lost = null;
@@ -94,15 +96,23 @@ export class Body {
     const u = this.rng();
     let r;
     if (yawErr < AIMED_DEG) {
+      // already aimed: the decision time is the measured reaction given aimed (combat.json)
       const rt = this.hm.rtAimed(u);
-      r = { appear: w.t, aimed: true, notice: w.t + Math.min(rt * 0.55, 0.16), fire: w.t + rt, tAim: 0, amp: yawErr };
+      r = { appear: w.t, aimed: true, notice: w.t + Math.min(rt * 0.55, 0.16), fire: w.t + rt, amp: yawErr };
     } else {
-      const tAim = this.hm.timeToAim(u), rt = this.hm.rtFlick(u);
-      let D = flickDuration(yawErr);
-      const sx = crossFrac(yawErr, AIMED_DEG);
-      let delay = tAim - sx * D;
-      if (delay < 0.03) { delay = 0.03; D = Math.max(0.04, (tAim - delay) / Math.max(sx, 0.2)); }
-      r = { appear: w.t, aimed: false, notice: w.t + delay, fire: w.t + Math.max(rt, tAim), tAim, D, amp: yawErr };
+      // a flick is needed: the crosshair starts moving after the measured onset delay and the first shot follows the
+      // flick's end by the measured delay, drawn together from one pro engagement (aim.json flick.joint_timing),
+      // so the reaction emerges from onset + flick + post-flick delay
+      // A crosshair already turning toward the enemy faster than the measured submovement threshold (60 deg/s, the
+      // 'moving toward' case of aim.json) keeps going: no onset delay, the shot follows the flick's end by the
+      // measured delay of all flicks.
+      const eh = wrap(p.yaw - Math.atan2(y - p.y, x - p.x) * R2D), ev = p.pitch + Math.atan2(z - w.eye(p), Math.hypot(x - p.x, y - p.y)) * R2D;
+      const toward = -(this.yv * eh + this.pv * ev) / Math.max(1e-6, Math.hypot(eh, ev));
+      if (toward > this.am.vOn) r = { appear: w.t, aimed: false, notice: w.t, post: null, fire: null, amp: yawErr };
+      else {
+        const tm = this.am.timing(this.rng);
+        r = { appear: w.t, aimed: false, notice: w.t + tm.onset, post: tm.post, fire: null, amp: yawErr };
+      }
     }
     this.react.set(e, r);
   }
@@ -165,11 +175,11 @@ export class Body {
       if (tg && tg.alive) this.lost = { pid: this.target, x: tg.x, y: tg.y, z: tg.z, t: w.t };
       else this.lost = null;
       this._sprayTail();
-      this.target = null; this.pull = null; this.flick = null;
+      this.target = null; this.pull = null;
     }
     if (this.target != null) {
       const tg = w.byPid.get(this.target);
-      if (!tg || !tg.alive) { this._sprayTail(); this.target = null; this.pull = null; this.flick = null; this.lost = null; }
+      if (!tg || !tg.alive) { this._sprayTail(); this.target = null; this.pull = null; this.lost = null; }
     }
     if (this.target == null && vis.size) {
       let best = null, bs = Infinity;
@@ -184,18 +194,23 @@ export class Body {
         if (s < bs) { bs = s; best = e; }
       }
       if (best != null) {
-        this.target = best; this.lost = null;
+        this.target = best; this.lost = null; this.firstPullDone = false;
         const r = this.react.get(best);
         const tg = w.byPid.get(best);
-        const [x, y, z] = aimPoint(tg);
-        const err = aimError(p, ex, ey, ez, x, y, z);
-        if (err > AIMED_DEG) {
-          // flick: min-jerk toward the (moving) target with a small overshoot, then a corrective sub-movement
-          const D = r.D && w.t - r.notice < 0.05 ? r.D : flickDuration(err);
-          const ov = Math.max(-0.08, Math.min(0.2, this.rng.normal(0.04, 0.05)));
-          this.flick = { t0: w.t, D, y0: p.yaw, p0: p.pitch, ov, pid: best };
-          if (w.t > r.fire) r.fire = w.t + D * 0.85;   // late switch: first shot after this flick
-        } else this.flick = null;
+        // the aim controller plans the primary flick from the crosshair's offset to the aim point (aim.js), on the
+        // exposed part of the target
+        this.aimZ = this._aimHeight(tg); this.aimCheck = w.tick;
+        const [ty, tp] = this._aimAngles(tg);
+        const oh = wrap(p.yaw - ty) * Math.cos(tp * D2R), ov = p.pitch - tp;
+        const end = this.aim.engage(w.t, oh, ov, Math.hypot(tg.x - p.x, tg.y - p.y));
+        this.aimPrev = ty;
+        // first shot: the measured delay after the flick's end (aim.json first_shot_after_flick_end_s); when
+        // aimed at the appearance, not before the measured reaction (combat.json, set in onAppear)
+        if (end > w.t + 1e-9 || r.fire == null || w.t > r.fire) {
+          const f = Math.max(end, w.t) + (r.post != null && !r.used ? r.post : this.am.postFlickShot(this.rng()));
+          r.used = true;
+          r.fire = r.fire == null || w.t > r.fire ? f : Math.max(r.fire, f);
+        }
       }
     }
   }
@@ -227,30 +242,64 @@ export class Body {
     return { ang: [p.yaw, 0], engage: false };
   }
 
+  // angles (yaw, pitch) from this player's eye to the aim point on a target
+  _aimAngles(tg) {
+    const p = this.p, ez = this.w.eye(p);
+    const [x, y, z] = aimPointOn(tg, this.am, this.aimZ);
+    return [Math.atan2(y - p.y, x - p.x) * R2D, -Math.atan2(z - ez, Math.hypot(x - p.x, y - p.y)) * R2D];
+  }
+
+  // Height of the aim point above the target's feet: the measured aim height when that point is in line of sight
+  // (null), else the head centre or the chest centre, whichever is exposed (a player aims at what he can see; the
+  // map mesh decides, smokes ignored). Checked when the target is picked and every 8 ticks.
+  _aimHeight(tg) {
+    const w = this.w, p = this.p, ez = w.eye(p);
+    const duck = tg.ducking ? 1 : 0;
+    const [x, y, z] = aimPointOn(tg, this.am);
+    if (w.los(p.x, p.y, ez, x, y, z)) return null;
+    for (const zz of [HEAD_Z - CROUCH_DROP * duck, 48 - CROUCH_DROP * duck]) if (w.los(p.x, p.y, ez, tg.x, tg.y, tg.z + zz)) return zz;
+    return null;
+  }
+
+  // engaged crosshair: aim point + the controller's offset (flicks, corrections, tracking noise and lag) - the
+  // measured recoil compensation x the bullet punch (the eye is pulled against the recoil)
+  _aimEngaged(dt) {
+    const w = this.w, p = this.p;
+    const tg = w.byPid.get(this.target);
+    if (w.tick - this.aimCheck >= 8) {
+      // the exposed part changed (the target stepped out of / behind cover): re-aim with a corrective submovement
+      this.aimCheck = w.tick;
+      const z0 = this.aimZ, z1 = this._aimHeight(tg);
+      if (z1 !== z0) {
+        const [y0, p0] = this._aimAngles(tg);
+        this.aimZ = z1;
+        const [y1, p1] = this._aimAngles(tg);
+        this.aim.shift(w.t, wrap(y0 - y1) * Math.cos(p1 * D2R), p0 - p1);
+        if (this.aimPrev != null) this.aimPrev += wrap(y1 - y0);
+      }
+    }
+    const [ty, tp] = this._aimAngles(tg);
+    const om = this.aimPrev == null ? 0 : wrap(ty - this.aimPrev) / dt;
+    this.aimPrev = ty;
+    const o = this.aim.update(w.t, dt, om, Math.hypot(tg.x - p.x, tg.y - p.y));
+    const g = w.guns ? w.guns.get(p.pid) : null;
+    const bp = g ? g.bulletPunch() : { pitch: 0, yaw: 0 };
+    const c = Math.max(0.2, Math.cos(tp * D2R));
+    p.yaw = wrap(ty + o.h / c - this.am.compH * bp.yaw);
+    p.pitch = Math.max(-89, Math.min(89, tp + o.v - this.am.compV * bp.pitch));
+    this.yv = 0; this.pv = 0;
+  }
+
   _aim(dt) {
     const w = this.w, p = this.p;
+    if (this.target != null && !p.throwing) { this._aimEngaged(dt); return; }
+    this.aimPrev = null;
     const { ang, engage, fast } = this._desiredAngles();
     let [ty, tp] = ang;
-    // tremor (Ornstein-Uhlenbeck, sd ~0.3 deg, tau 0.15 s) -> micro-corrections around the target
-    const a = Math.exp(-dt / 0.15), sd = 0.3 * Math.sqrt(1 - a * a);
-    this.tremY = this.tremY * a + this.rng.normal(0, sd);
-    this.tremP = this.tremP * a + this.rng.normal(0, sd * 0.6);
-    if (this.flick && engage) {
-      const f = this.flick;
-      const s = (w.t - f.t0) / f.D;
-      if (s < 1) {
-        const dy = wrap(ty - f.y0), dp = tp - f.p0;
-        const k = mj(s) * (1 + f.ov);
-        p.yaw = wrap(f.y0 + dy * k); p.pitch = f.p0 + dp * k;
-        this.yv = 0; this.pv = 0;
-        return;
-      }
-      this.flick = null;
-    }
-    // critically damped spring: tracking (omega 22) when engaged, crosshair placement (omega 9) otherwise
+    // critically damped spring: fast turns (omega 22), crosshair placement (PLACE_OMEGA) otherwise
     const om = engage || fast ? 22 : PLACE_OMEGA;
     const maxRate = engage || fast ? 900 : 540;
-    const ey = wrap(ty + (engage ? this.tremY : 0) - p.yaw), ep = tp + (engage ? this.tremP : 0) - p.pitch;
+    const ey = wrap(ty - p.yaw), ep = tp - p.pitch;
     this.yv += (om * om * ey - 2 * om * this.yv) * dt;
     this.pv += (om * om * ep - 2 * om * this.pv) * dt;
     this.yv = Math.max(-maxRate, Math.min(maxRate, this.yv));
@@ -502,14 +551,10 @@ export class Body {
     }
     if (this.target == null || this.cmd.holdFire || p.planting || p.defusing) { if (this.target == null) this.pull = null; return; }
     const r = this.react.get(this.target);
-    if (!r || w.t < r.notice) return;
+    if (!r || w.t < r.notice || r.fire == null) return;
     const tg = w.byPid.get(this.target);
     const ex = p.x, ey = p.y, ez = w.eye(p);
-    const [x, y, z] = aimPoint(tg);
-    const dist = Math.hypot(x - ex, y - ey, z - ez);
-    const err = aimError(p, ex, ey, ez, x, y, z);
-    const half = Math.atan2(14, dist) * R2D;
-    const fireThr = Math.max(2.2, half + 1.5);
+    const dist = Math.hypot(tg.x - ex, tg.y - ey, tg.z + 48 - ez);
     const wpn = w.weapon(p);
     if (!wpn || !w.cb.isGun(p.weapon_id)) return;
     const cat = wpn.category;
@@ -517,7 +562,7 @@ export class Body {
     if (!a || a.clip <= 0 || p.reloading) return;
     // the pull (and with it the counter-strafe) is planned as soon as the enemy is noticed, so stopping and the last
     // aim correction overlap the reaction time instead of adding to it (the measured reaction includes both)
-    if (!this.pull && w.t >= this.nextPull && w.t >= Math.min(r.notice + 0.02, r.fire - 0.12) && err < Math.max(fireThr * 2.5, 12)) {
+    if (!this.pull && w.t >= this.nextPull && w.t >= Math.min(r.notice + 0.02, r.fire - 0.12)) {
       const pl = w.cb.samplePull(this.rng, cat, dist);
       // counter-strafe discipline (combat.json counter_strafe): the measured share of shots fired below 34% of
       // max speed is reached by letting only shooters who are moving at the start of a pull skip the stop, with
@@ -533,11 +578,13 @@ export class Body {
     }
     if (this.pull) {
       const sp = w.speed(p);
-      // a burst or spray in progress keeps going while the crosshair stays near the target (the hit chance falls
-      // with the error); a new pull needs the crosshair on the target
-      const thr = this.pull.fired > 0 ? Math.max(fireThr * SPRAY_HOLD.errMult, SPRAY_HOLD.minDeg) : fireThr;
-      const ready = w.t >= r.fire && err <= thr && (this.pull.cs === Infinity || sp <= Math.max(this.pull.cs, 2));
-      if (ready && w.t + 1e-9 >= p.next_fire) out.fire = this.target;
+      // the first shot of an engagement goes at r.fire (the measured delay after the flick); a later pull waits
+      // until no submovement is in progress (the crosshair has settled); a burst or spray in progress keeps going.
+      // Bullets go where the crosshair, spread and recoil put them (ballistics.js); a teammate in the line of fire
+      // holds the shot (CS2 shows a friendly-fire warning on the crosshair).
+      const settled = this.pull.fired > 0 || !this.firstPullDone || !this.aim.busy(w.t);
+      const ready = w.t >= r.fire && settled && (this.pull.cs === Infinity || sp <= Math.max(this.pull.cs, 2));
+      if (ready && w.t + 1e-9 >= p.next_fire && !this._mateInLine(dist)) { out.fire = this.target; this.firstPullDone = true; }
       if (this.pull.fired >= this.pull.shots) {
         const rec = w.cb.recoveryTime(p.weapon_id);
         const pause = this.pull.kind === 'spray' ? rec * (0.5 + 0.5 * this.rng()) : rec * (0.7 + 0.6 * this.rng());
@@ -545,6 +592,16 @@ export class Body {
         this.pull = null;
       } else if (w.t - this.pull.t0 > 2.0 && this.pull.fired === 0) this.pull = null;   // never got a clean shot
     }
+  }
+
+  // a living teammate on the line of sight from the eye along the view, closer than the target
+  _mateInLine(dist) {
+    const w = this.w, p = this.p;
+    const yaw = p.yaw * D2R, pit = p.pitch * D2R;
+    const dx = Math.cos(pit) * Math.cos(yaw), dy = Math.cos(pit) * Math.sin(yaw), dz = -Math.sin(pit);
+    const mates = w.players.filter((q) => q.alive && q.team === p.team && q.pid !== p.pid && (q.x - p.x) ** 2 + (q.y - p.y) ** 2 < dist * dist);
+    if (!mates.length) return false;
+    return !!rayPlayers(mates, p.x, p.y, w.eye(p), dx, dy, dz, dist, p.pid);
   }
 
   // a burst or spray cut by the target's death or loss of sight goes on for 2-3 more bullets (the shooter's reaction)
@@ -610,7 +667,7 @@ export class Body {
   debug() {
     const p = this.p;
     return {
-      target: this.target, aim: this.flick ? 'flick' : this.target != null ? 'track' : 'free',
+      target: this.target, aim: this.target != null && this.aim.busy(this.w.t) ? 'flick' : this.target != null ? 'track' : 'free',
       pull: this.pull ? { kind: this.pull.kind, shots: this.pull.shots, fired: this.pull.fired } : null,
       path: this.path ? this.path.slice(Math.max(0, this.pathIdx - 1)).map((q) => [Math.round(q[0]), Math.round(q[1])]) : null,
       arrived: this.arrived, peek: this.peekState ? this.peekState.phase : null,

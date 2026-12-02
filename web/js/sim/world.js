@@ -12,6 +12,7 @@ import { TeamMemory, computeSeenPairs, footstepSounds, shotSound, smokeBlocked, 
 import { makeRng } from './rng.js';
 import { aimError, aimPoint, wrap180 } from './geom.js';
 import { Grenades, GRENADE_LIMITS } from './grenades.js';
+import { GunState, traceShot, weaponMode, HEAD_Z, CROUCH_DROP } from './ballistics.js';
 
 export const TICK_HZ = 64;
 export const DT = 1 / TICK_HZ;
@@ -20,6 +21,7 @@ export const PICKUP_RANGE = 48;       // units (2-D) to pick up a dropped bomb
 export const SMOKE_DURATION = 22.06;  // s, smokegrenade_detonate -> expired in the dataset (docs/BRAIN.md)
 export const DEPLOY_S = 0.5;          // s from a weapon switch to the first shot (no game-file source; proxy)
 export const APPEAR_GAP_TICKS = 32;   // an enemy 'appears' after >= 0.5 s unseen (same as the pro reaction stat)
+export const FF_BULLETS = 0.33;       // ff_damage_reduction_bullets (gamemode_competitive.cfg; mp_friendlyfire 1)
 const EYE = 64, EYE_DUCK = 46;
 
 export function roundRules(constants, combat) {
@@ -69,6 +71,7 @@ export class World {
     this.seenPairs = [];
     this.pullMoving = {};         // per weapon category: running share of trigger pulls started while moving
     this.bodies = new Map();
+    this.guns = new Map();        // pid -> GunState (accuracy penalty, recoil index, aim punch; ballistics.js)
     this.brainList = [];        // brain instances (index.js); each controls some pids of one team
     this.hooks = [];              // per-tick observers (recorder)
     this._initPlayers(scenario);
@@ -213,6 +216,7 @@ export class World {
     const living = this.players.filter((p) => p.alive);
     for (const p of living) { const b = this.bodies.get(p.pid); if (b) b.update(DT); }
     for (const p of living) this._move(p);
+    for (const p of living) this._gunStep(p);
     for (const p of living) if (p.alive) this._act(p);
     this._bombClock();
     this._checkEnd();
@@ -327,6 +331,14 @@ export class World {
     p.grounded = true;
   }
 
+  // weapon accuracy state and aim punch of a player, advanced once per tick (CS rules, ballistics.js)
+  gun(p) { let g = this.guns.get(p.pid); if (!g) { g = new GunState(); this.guns.set(p.pid, g); } return g; }
+  _gunStep(p) {
+    const w = this.weapon(p);
+    const gunW = w && this.cb.isGun(p.weapon_id) ? w : null;
+    this.gun(p).step(DT, gunW, p.weapon_id, gunW ? weaponMode(gunW, p.weapon_id, p.scoped) : 0, p.ducking);
+  }
+
   _act(p) {
     const b = this.bodies.get(p.pid);
     const o = b ? b.out : null;
@@ -416,30 +428,48 @@ export class World {
     const body = this.bodies.get(p.pid);
     const shotIndex = body ? body.shotIndexInPull() : 1;
     if (isShotWeapon(p.weapon_id, this.ctx.weapons)) this.pendingSounds.push(shotSound(p));
-    const tg = targetPid != null ? this.byPid.get(targetPid) : null;
+    const tg = targetPid != null && targetPid >= 0 ? this.byPid.get(targetPid) : null;
     const ev = { type: 'fire', pid: p.pid, weapon: p.weapon_id, x: Math.round(p.x), y: Math.round(p.y), z: Math.round(p.z) };
     this.emit(ev);
-    let len = 1500;
-    const shot = { shooter: p.pid, target: tg ? tg.pid : null, hit: false, t: this.t, shotIndex };
+    // the bullet: eye along the crosshair + aim punch + CS spread, traced against hitboxes and the map (ballistics.js)
+    const gun = this.gun(p);
+    const mode = weaponMode(w, p.weapon_id, p.scoped);
+    const eye = { x: p.x, y: p.y, z: this.eye(p) };
+    const motion = { speed: this.speed(p), walking: p.walking, grounded: true, ducking: p.ducking, scoped: p.scoped };
+    const pen = gun.penalty(w, p.weapon_id, mode, p.ducking);
+    const o = { origin: eye, yaw: p.yaw, pitch: p.pitch, weaponId: p.weapon_id, weapon: w, motion, gun, rng: this.rng.combat,
+      shooter: p.pid, players: this.players, los: this.ctx.los, wantWall: true };
+    const res = traceShot(this, o);
+    const punch = gun.bulletPunch();
+    gun.fire(w, p.weapon_id, mode, p.ducking);
+    const shot = { shooter: p.pid, target: tg ? tg.pid : null, hit: false, t: this.t, shotIndex, hitPid: res ? res.pid : null, hitgroup: res ? res.hitgroup : null,
+      inacc: o.usedInaccuracy, punch: Math.hypot(punch.pitch, punch.yaw), penalty: pen, speed: this.speed(p), wall: !!(o.result && o.result.wall) };
     if (tg && tg.alive) {
-      const ex = p.x, ey = p.y, ez = this.eye(p);
-      const [, , tz] = aimPoint(tg);
-      const dist = Math.hypot(tg.x - ex, tg.y - ey, tz - ez);
-      len = Math.hypot(tg.x - p.x, tg.y - p.y);
-      const aimErr = aimError(p, ex, ey, ez, tg.x, tg.y, tz);
-      const moving = this.speed(p) > 0.34 * this.maxSpeed(p);
-      const cat = w.category;
-      const visible = this.los(ex, ey, ez, tg.x, tg.y, tz) || this.los(ex, ey, ez, tg.x, tg.y, tg.z + (tg.ducking ? 46 : 64));
-      const pHit = visible ? this.cb.hitChance({ cat, moving, dist, aimErrDeg: aimErr, shotIndex }) : 0;
-      Object.assign(shot, { dist, aimErr, moving, pHit, cat, speed: this.speed(p) });
-      if (this.rng.combat() < pHit) {
-        shot.hit = true;
-        const hg = this.cb.sampleHitgroup(this.rng.combat, cat);
-        this.applyDamage(tg, p, p.weapon_id, dist, hg);
+      const ex = eye.x, ey = eye.y, ez = eye.z;
+      const duck = tg.ducking ? 1 : 0;
+      const hz = tg.z + HEAD_Z - CROUCH_DROP * duck;
+      Object.assign(shot, {
+        dist: Math.hypot(tg.x - p.x, tg.y - p.y, tg.z - p.z), moving: this.speed(p) > 0.34 * this.maxSpeed(p), cat: w.category,
+        errHead: aimError(p, ex, ey, ez, tg.x, tg.y, hz),
+        errH: wrap180(p.yaw - Math.atan2(tg.y - ey, tg.x - ex) * 180 / Math.PI),
+        cone: aimError(p, ex, ey, ez, tg.x, tg.y, tg.z + 48),
+        aimH: ez - Math.hypot(tg.x - ex, tg.y - ey) * Math.tan(p.pitch * Math.PI / 180) - tg.z, tduck: duck,
+      });
+    }
+    if (res) {
+      const v = this.byPid.get(res.pid);
+      if (v && v.alive) {
+        if (v.team !== p.team) shot.hit = true;
+        if (v.team === p.team) {
+          const d = this.cb.damage(p.weapon_id, res.dist, res.hitgroup, v.armor, v.helmet);
+          this.applyDamage(v, p, p.weapon_id, res.dist, res.hitgroup, Math.floor(d.health * FF_BULLETS), Math.floor(d.armor * FF_BULLETS));
+        } else this.applyDamage(v, p, p.weapon_id, res.dist, res.hitgroup);
       }
     }
     for (const h of this.hooks) if (h.onShot) h.onShot(this, shot);
-    this.fx.push({ kind: 'shot', x: p.x, y: p.y, yaw: p.yaw, len: Math.min(len, 2500), t: this.t, ttl: 0.12, team: p.team });
+    const end = o.result ? o.result.point : { x: p.x, y: p.y };
+    const len = Math.hypot(end.x - p.x, end.y - p.y);
+    this.fx.push({ kind: 'shot', x: p.x, y: p.y, yaw: Math.atan2(end.y - p.y, end.x - p.x) * 180 / Math.PI, len: Math.min(len, 2500), t: this.t, ttl: 0.12, team: p.team });
     return true;
   }
 
