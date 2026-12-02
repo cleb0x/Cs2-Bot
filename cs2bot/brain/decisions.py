@@ -1,20 +1,25 @@
 """Measured intent choice: what pros chose in the same combination of circumstances (docs/SIM.md "Rule brain").
 
-One sample = one living player at a decision step (4 Hz: every 2nd 8 Hz brain decision) in CONTACT, i.e. when
-the player has a reason to react (the same gate the rule brain uses to leave its plan):
-  he sees an enemy now; or an enemy he knows of (his own perception or a call) is <= 4 s old and <= 1600 u away;
-  or he was hurt in the last 2 s; or a teammate died <= 1000 u from him in the last 2.5 s.
-Inputs are only what that player knows at that moment (the two-layer knowledge model of knowledge.py: his own
-perception at once, his team's calls after the measured delay; teammates' state from the HUD; the scoreboard; the
-bomb as his side can know it; recent events he saw; utility he can see). Target = the intent label of the pro's
-next 2 s (labels.py, the rules of docs/BRAIN.md: hold, peek, push, fall_back, rotate, plant, defuse).
+One sample = one living player at a decision step (4 Hz: every 2nd 8 Hz brain decision). Inputs are only what that
+player knows at that moment (the two-layer knowledge model of knowledge.py: his own perception at once, his team's
+calls after the measured delay; teammates' state from the HUD; the scoreboard; the bomb as his side can know it;
+recent events he saw; utility he can see) and the plan facts of his own team (planfacts.py: the T team's release,
+first entry and target site, his CT rotation; the same definitions as the plan layers). Target = the intent label of
+the pro's next 2 s (labels.py, the rules of docs/BRAIN.md: hold, peek, push, fall_back, rotate, plant, defuse), with
+'hold' = he stays within TARGET_HOLD_U (a slower relocation is 'rotate').
+
+The CONTACT gate decides where the rule brain lets the model choose instead of the plan (chosen by the val
+log-likelihood over all decisions, decisions_study.gate_study); the model is trained on every decision or on the
+gate's (`train --pop`, compared in contact); the commitment is the pros' measured keep probability
+(decisions_study.commit_study, decide.js keepProb).
 
 `build(r)` is the one vectorised feature implementation (web/js/sim/decide.js mirrors it; the parity fixture
 tests/fixtures/decide_parity.json checks both). `arrays_from_world()` feeds it one CONTRACTS world + memory
-snapshot + recent events (N = 1); `round_samples()` feeds it a recorded round.
+snapshot + recent events + plan facts (N = 1); `round_samples()` feeds it a recorded round.
 
   python -m cs2bot.brain.decisions build  [--jobs 2]          # samples of the 40 annotated matches (cached)
-  python -m cs2bot.brain.decisions train                      # fit on train, early stop on val, metrics on val/test
+  python -m cs2bot.brain.decisions train [--pop all]          # fit on train, early stop on val, metrics on val/test
+  python -m cs2bot.brain.decisions gate | commit              # the gate and the commitment (decisions_study.py)
   python -m cs2bot.brain.decisions export                     # web/data/brain/decisions.json
 """
 from __future__ import annotations
@@ -39,8 +44,10 @@ FEATURE_VERSION = "decide-features-v2"     # v2: the plan facts of the player's 
 OUT_DIR = kcache.DECISIONS_DIR      # $CS2_DECISIONS_DIR, default $CS2_PROCESSED/decisions (samples, runs)
 FOURIER_F = (1.0, 2.0, 4.0, 8.0)
 WGROUPS = ("pistol", "smg", "rifle", "sniper", "other")
-# contact gate (the situations in which the rule brain lets the measured model choose instead of the plan)
-CONTACT = dict(age_s=4.0, dist=1600.0, hurt_s=2.0, mate_death_s=2.5, mate_death_dist=1000.0)
+# contact gate (the situations in which the rule brain lets the measured model choose instead of the plan): the best
+# setting of decisions_study.GRID by the val log-likelihood over all decisions (`decisions gate`, gate.json); the former
+# hand-set gate was age_s 4, dist 1600, hurt_s 2, mate_death_s 2.5, mate_death_dist 1000
+CONTACT = dict(age_s=4.0, dist=1200.0, hurt_s=10.0, mate_death_s=10.0, mate_death_dist=1000.0)
 RECENT = dict(window_s=10.0, mate_death_dist=1000.0, hurt_sum_s=3.0, smoke_dist=1000.0, fire_dist=400.0,
               nade_dist=1500.0, nade_s=3.0, info_recent_s=5.0, e1_max_age_s=10.0, near_hp_dist=1500.0,
               bomb_near_dist=300.0, bomb_near_age_s=2.0)
@@ -850,7 +857,10 @@ def evaluate_run(tr=None, va=None, te=None, baseline=None):
     # evaluated on the same decisions
     for rdir, key in ABLATIONS.items():
         if RUN != OUT_DIR / rdir and (OUT_DIR / rdir / "mlp.pt").exists():
-            models[key] = _load_pt("mlp", OUT_DIR / rdir)
+            try:
+                models[key] = _load_pt("mlp", OUT_DIR / rdir)
+            except RuntimeError as e:          # a run of another feature version
+                print(f"skip ablation {rdir}: {str(e).splitlines()[0]}")
     ev = {}
     for split, d in (("val", va), ("test", te)):
         y = d["intent"].astype(np.int64)
@@ -867,7 +877,9 @@ def evaluate_run(tr=None, va=None, te=None, baseline=None):
                 ev.setdefault(split, {})[f"brain_{tag}_coverage"] = round(float(ok.mean()), 4)
         leg = RUN / f"legacy_{split}.f32"
         if leg.exists():
-            P["hand_set_rules"] = np.fromfile(leg, dtype=np.float32).reshape(-1, NI).astype(np.float64)
+            L_ = np.fromfile(leg, dtype=np.float32).reshape(-1, NI).astype(np.float64)
+            if len(L_) == len(y):          # dumped for the same decisions (decisions dump with the same gate)
+                P["hand_set_rules"] = L_
         ev.setdefault(split, {})
         for k, pr in P.items():
             ok = np.isfinite(pr).all(1)
@@ -1047,8 +1059,11 @@ def cmd_export(args):
     gate = None
     if (RUN / "gate.json").exists():
         gj = json.loads((RUN / "gate.json").read_text())
-        gate = dict(choice=gj["choice"], best=gj["best"], former=gj["former"], eps=gj["eps"],
+        gate = dict(proxy=gj["proxy"], best=gj["best"], no_gate_better_on_val=gj["no_gate_better_on_val"], former=gj["former"],
+                    previous_label_proxy={k: gj["previous_label_proxy"][k] for k in ("best", "splits", "eps")},
                     splits=gj["splits"], population_in_contact=gj.get("population_in_contact"))
+        assert {k: float(v) for k, v in gj["best"]["gate"].items() if k != "seen"} == {k: float(v) for k, v in CONTACT.items()}, \
+            "CONTACT is not the gate study's best gate"
     doc = dict(format="cs2bot-decisions", version=2, feature_version=FEATURE_VERSION, intents=list(C.INTENTS),
                feature_names=list(NAMES), fourier_freqs=list(FOURIER_F), bounds=C.bounds(),
                sites={k: list(v) for k, v in SITES.items()}, contact=CONTACT, recent=RECENT, plan_caps=PLAN_CAPS,
@@ -1244,7 +1259,8 @@ def main(argv=None) -> int:
     gp.add_argument("--gate-run", default="run", help="run dir of the MLP trained on the current gate's decisions (train --pop contact)")
     sub.add_parser("commit")
     sub.add_parser("dump")
-    sub.add_parser("eval")
+    ev_ = sub.add_parser("eval")
+    ev_.add_argument("--baseline", default=None)
     ex = sub.add_parser("export")
     ex.add_argument("--out", default=None, help="default web/data/brain/decisions.json")
     fg = sub.add_parser("figure")
@@ -1255,7 +1271,7 @@ def main(argv=None) -> int:
     elif args.cmd == "dump":
         cmd_dump_val_test(args)
     elif args.cmd == "eval":
-        evaluate_run()
+        evaluate_run(baseline=args.baseline)
     elif args.cmd == "export":
         cmd_export(args)
     elif args.cmd == "figure":

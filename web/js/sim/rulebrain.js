@@ -54,7 +54,7 @@ export const CT_CHOKE = { B: [-1984, 1814, 30], A_site: [245, 1416, 3], A_long: 
 const CT_CROSS = true;
 const ROT_ALL = 3.5;             // rotation score of a confirmed hit: every CT but one anchor of the other site rotates       // rotation score per enemy grenade the team perceived on a site's approach (last 5 s)
 const DECIDE_EVERY = 8;      // ticks (8 Hz)
-const COMMIT_S = 2.0;        // [team-decisions] commitment = the intent label window (docs/BRAIN.md, constants.INTENT_WINDOW)
+const COMMIT_S = 2.0;        // [team-decisions] commitment of a decisions.json without a measured `commit` (version 1): the label window
 
 export class RuleBrain {
   constructor(world, team, opts = {}) {
