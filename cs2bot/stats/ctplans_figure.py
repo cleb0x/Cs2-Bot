@@ -1,9 +1,12 @@
 """docs/img/sim_ct_plans.png: the measured CT plan layer and throw choices, pros against bots (docs/SIM.md
 "CT plan layer (measured)").
 
-    python -m cs2bot.stats.ctplans_figure --before 'runs/main_s*.json' --after 'runs/ct_s*.json' [--out docs/img/sim_ct_plans.png]
+    python -m cs2bot.stats.ctplans_figure --before 'runs/main_s*.json' --after 'runs/ct_s*.json' [--before-ct 'runs/rot_s*.json'] \
+        [--out docs/img/sim_ct_plans.png]
 
---before / --after: globs of tools/simulate.mjs summaries (full_round_rifles, the same seeds), pooled.
+--before / --after: globs of tools/simulate.mjs summaries (full_round_rifles, the same seeds), pooled. --before-ct: the
+CT rotation metrics of the before code when its summaries have no `ct_plans` (files holding a `ct_plans` block or the
+bare block, e.g. web/js/sim/ctmetrics.js attached to the before code on the same seeds).
 Row 1: CT positions 20-45 s (pro heatmap, bots before, bots after) and the Pearson correlation of the bots' CT
 position heatmaps with the pros' by phase. Row 2: calibration of the fitted rotation and leave hazards on val / test
 (ctplans.json), rotation timing quantiles (pro full-buy rounds: ctplans.json validation, bots: summary.ct_plans), grenades per round by
@@ -56,6 +59,7 @@ def main(argv=None):
     ap = argparse.ArgumentParser()
     ap.add_argument("--before", required=True)
     ap.add_argument("--after", required=True)
+    ap.add_argument("--before-ct", default=None)
     ap.add_argument("--out", default=str(ROOT / "docs" / "img" / "sim_ct_plans.png"))
     a = ap.parse_args(argv)
     fb, fa = sorted(glob.glob(a.before)), sorted(glob.glob(a.after))
@@ -99,16 +103,23 @@ def main(argv=None):
     qs = ["p10", "p25", "p50", "p75", "p90"]
     V = D["validation"]["full_buy"]                            # rounds where both teams bought fully (full_round_rifles)
     ca = [json.load(open(f))["ct_plans"] for f in fa]
+    cb = [json.load(open(f)) for f in sorted(glob.glob(a.before_ct))] if a.before_ct else [json.load(open(f)).get("ct_plans") for f in fb]
+    cb = [c.get("ct_plans", c) for c in cb if c]
     for row, key, lab in ((1, "rotation_start_s", "start (s into the round)"), (0, "rotation_after_first_info_s", "after first info on that side (s)")):
         pv = [V[key][q] for q in qs]
         av = [float(np.mean([c[key][q] for c in ca])) for q in qs]
-        ax.plot(pv, [row + 0.12] * 5, "o-", color=PRO, ms=5)
-        ax.plot(av, [row - 0.12] * 5, "o-", color=AFTER, ms=5)
-        ax.text(1, row + 0.3, lab, fontsize=8)
+        ax.plot(pv, [row + 0.18] * 5, "o-", color=PRO, ms=5)
+        if cb:
+            bv = [float(np.mean([c[key][q] for c in cb])) for q in qs]
+            ax.plot(bv, [row] * 5, "o-", color=BEFORE, ms=5)
+        ax.plot(av, [row - 0.18] * 5, "o-", color=AFTER, ms=5)
+        ax.text(1, row + 0.36, lab, fontsize=8)
     rp = float(np.mean([c["rotations_per_round"] for c in ca]))
     ax.plot([], [], "o-", color=PRO, label=f"pros (full buy): {V['rotations_per_round']:.2f} per round")
+    if cb:
+        ax.plot([], [], "o-", color=BEFORE, label=f"bots before: {float(np.mean([c['rotations_per_round'] for c in cb])):.2f} per round")
     ax.plot([], [], "o-", color=AFTER, label=f"bots after: {rp:.2f} per round")
-    ax.set_yticks([]); ax.set_ylim(-0.5, 1.7); ax.set_xlabel("p10 / p25 / p50 / p75 / p90 (s)")
+    ax.set_yticks([]); ax.set_ylim(-0.5, 2.3); ax.set_xlabel("p10 / p25 / p50 / p75 / p90 (s)")
     ax.set_title("CT rotations (same definition for pros and bots)", fontsize=9); ax.legend(fontsize=8, loc="upper right")
 
     # grenades per round
