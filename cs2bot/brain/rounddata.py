@@ -10,6 +10,7 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 
 import numpy as np
+import pandas as pd
 import polars as pl
 
 from cs2bot.data import load as L
@@ -34,6 +35,7 @@ class Round:
     a: dict = field(default_factory=dict)   # name -> [n, 10] arrays (64 Hz from start_tick)
     smokes: list = field(default_factory=list)  # (x, y, z, tick0, tick1)
     shots: list = field(default_factory=list)   # (tick, player_index)
+    hurts: list = field(default_factory=list)   # (tick, attacker_index, victim_index, health damage capped at HP)
     plant: dict | None = None         # {tick, x, y, z, site, pid}
     bomb_end: tuple | None = None     # ('defused'|'exploded', tick)
     defuse_pid: int | None = None
@@ -118,6 +120,19 @@ def load_match(match_id: str, rounds_df=None, skip_missing: bool = True) -> list
             if s.weapon_id is not None and not (isinstance(s.weapon_id, float) and np.isnan(s.weapon_id)) \
                     and int(s.weapon_id) in shot_ids and int(s.player_id) in pid_index:
                 rd.shots.append((int(s.tick), pid_index[int(s.player_id)]))
+        # health damage between opposite teams (the knowledge model's 'damage the team dealt')
+        ph = e[(e.event == "player_hurt") & (e.tick >= r.start_tick) & (e.tick <= r.last_tick)]
+        for h in ph.itertuples():
+            if h.attacker_id is None or h.attacker_id is pd.NA or (isinstance(h.attacker_id, float) and np.isnan(h.attacker_id)):
+                continue
+            ai, vi = pid_index.get(int(h.attacker_id)), pid_index.get(int(h.player_id))
+            if ai is None or vi is None or rd.team[ai] == rd.team[vi]:
+                continue
+            ti = int(h.tick) - r.start_tick
+            hp_before = float(a["health"][max(ti - 1, 0), vi])
+            dmg = min(float(0 if h.dmg_health is None or h.dmg_health is pd.NA else h.dmg_health), hp_before)
+            if dmg > 0:
+                rd.hurts.append((int(h.tick), ai, vi, dmg))
         # bomb
         pe = e[e.event == "bomb_planted"]
         if len(pe):

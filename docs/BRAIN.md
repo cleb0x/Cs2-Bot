@@ -19,7 +19,7 @@ Code: `cs2bot/brain/` (Python), `web/js/brain/` (browser/Node), tests in `tests/
           |                                                    |
           v                                                    v
  features.py  ---- identical, parity-tested --> features.js
-   5 own tokens (58), 5 enemy-memory tokens (30), 1 global token (21)
+   5 own tokens (59), 5 enemy-memory tokens (31), 1 global token (21)
           |                                                    |
           v                                                    v
  model.py (PyTorch) ---- export.py -> model.json -> model.js (pure JS)
@@ -82,24 +82,34 @@ The rule was tuned on 2 val matches (first 8 rounds of 2762714ec0 and 41bcd2c602
 
 A heard sound reveals the source's exact position at that moment. Jumps and landings are not modelled. The 3000 u shot radius is a choice: CS2 gunshots carry across most of Dust2. It is documented here and in `constants.py`.
 
-**TeamMemory.** The memory is shared by the team, because pros call everything out. It holds, per enemy:
+**TeamMemory: what each player knows, and what his team has called.** A player knows what he sees or hears himself at once; what a teammate perceives reaches him only when it is called out. The memory therefore has two layers (`knowledge.py` / `knowledge.js`, identical rules):
 
-- last known position;
-- time of that information (features use the time since then);
-- source (`seen` > `heard` > `none`);
-- known dead (the kill feed shows deaths);
-- `seen_by`: the own players who see him now.
+- **direct**, per own player: the last position of each enemy *he* saw or heard (time, source `seen` / `heard`), known to him at once. Hearing is per listener: a sound is his only if he is within its radius.
+- **called**, per team (`enemies` in the snapshot): an observation of any teammate reaches the team `CALL_DELAY_S` = **0.8125 s** later, with the time it was made. The team's observation of an enemy at a step is the old rule (seen by any teammate, else heard, a later sound overwriting an earlier one).
+- **damage**: the health damage a player deals is known to him at once and to his team after the same delay (the shooter sees the hit; "lit for 80" is a call). Known HP = 100 minus the known damage (at least 1).
+- instant for everyone: the kill feed (`dead`), the scoreboard (enemies alive), teammates' own state (HUD), and `seen_by` (the own players who see the enemy now; each of them knows it directly).
+- **view(pid)**: per enemy, the newer of his direct entry and the called entry (direct on a tie), plus his known HP of that enemy. This is what a player decides with.
 
-It also holds the enemy alive count (scoreboard). An enemy with no information yet is placed at his team's spawn centroid (`map.json` spawns), with the time of the first update.
+The delay is **measured** (`python -m cs2bot.stats.build_comms`, `web/data/stats/comms.json`, method in docs/SIM.md "Callouts"): when a player first sees an enemy his team did not know about (nobody saw or heard him in the previous 5 s), teammates who cannot perceive that enemy themselves turn toward his position more often than they turn toward an enemy nobody knows about (the control). On the train split (2,217 teammate responses) the excess response reaches 26% by 4 s, and its onset (the start of the turn) has quantiles p10 / p25 / p50 / p75 / p90 = 0.19 / 0.47 / **0.91** / 1.81 / 2.50 s (val + test: median 1.13 s, n 639). The knowledge delay is that median minus the brain's mean wait for its next 8 Hz decision (1/16 s), on the 1/16 s knowledge grid: 0.8125 s. One delay for every call keeps the knowledge deterministic and the Python / JS parity exact; the spread of the measured distribution is not modelled (docs/SIM.md "Known gaps").
 
-The update rule, per call:
+What else was measured:
+
+- **Dead players' information still spreads.** When every observer died within 1 s of the sighting the excess response is 24% (train, n 334; median onset 1.28 s) against 27% when the observer lived; after a teammate's death (the "he's at X" call about the killer, n 428) it is 26% with a median onset of 0.81 s. So a call is delivered even if its observer dies before the delay is over.
+- **Heard-only information is called less** (excess 9% by 4 s for an enemy one player only heard, median onset 1.19 s). The knowledge model still calls it with the same delay; this is listed as a gap.
+- **Damage changes what teammates do.** For a player whose nearest enemy known to the team is 500-900 u away, the share of pushes is 8.2% when that enemy is undamaged, 11.0% after 1-49 known damage and 13.1% after 50 or more (peeks 7.9% / 12.5% / 11.8%; n 367 k / 65 k / 29 k decisions, train). A low-HP player (<= 30) peeks more against a damaged enemy (16% vs 11%) but does not push more; a healthy one pushes more (13% vs 9%). The push share is highest in the first 0.5 s after the damage (20%) and decays (11% after more than 4 s), so the timing of damage calls could not be separated from the fight itself; damage uses the same delay as positions.
+
+The update rule, per call (`update(world, seenPairs, sounds, hurts)`):
 
 1. Mark the dead and clear `seen_by`.
-2. Apply seen pairs from living own observers to living enemies.
-3. Apply sounds in list order from living enemies not seen in this update, if a living own player is in range. A later sound overwrites an earlier one.
-4. Count the living enemies.
+2. Seen pairs from living own observers to living enemies: the observer's direct entry, `seen_by`, and the team observation.
+3. Sounds in list order from living enemies: every living own listener within the radius who does not see that enemy gets a direct `heard` entry; if nobody on the team sees him, the team observation becomes `heard` (a later sound overwrites).
+4. Queue the team observations and the damage (`hurts` = `[{ attacker, victim, dmg }]`, own attackers, enemy victims) with the current time.
+5. Deliver every queued call whose time is at most `t - CALL_DELAY_S` (in time order) to the called layer.
+6. Count the living enemies.
 
-The dataset evaluates knowledge at 16 Hz and forward-fills it with vectorised numpy. A test checks that this gives exactly the snapshots of the sequential `TeamMemory`, and the parity test replays 128 steps of a real round in JS with identical snapshots.
+With `TeamMemory(side, 0)` the called layer equals the former instant team memory (tested).
+
+The dataset evaluates knowledge at 16 Hz and forward-fills it with vectorised numpy (`round_memory`: the called layer is the forward-filled team layer 13 knowledge steps earlier; the direct layer per own player; damage as cumulative sums). A test checks that this gives exactly the snapshots of the sequential `TeamMemory` (both layers and the damage, with the measured delay and with 0), and the parity test replays 128 steps of a real round in JS (with damage) with identical snapshots.
 
 ## Labels (what the pro did next)
 
@@ -150,7 +160,7 @@ Label distribution, 10 matches (6 train, 2 val, 2 test), 919,931 player-decision
 
 Movement: stop 28.5%, run 45.6%, walk 22.2%, crouch 3.8%. Survive-5-s base rate: 94.8%.
 
-## Features (`brain-features-v1`)
+## Features (`brain-features-v2`)
 
 `features.build()` is the single vectorised implementation. The dataset builder feeds it arrays from the recorded rounds, and `features.from_world(world, memory, side)` feeds it one CONTRACTS `world` and a memory snapshot. Both give identical values (tested; max difference 0.0 on the fixture samples). `features.js` mirrors it (max difference 5e-8 on 50 recorded decisions).
 
@@ -162,8 +172,8 @@ Inputs:
 
 | Token | Features |
 |---|---|
-| own (5 x 58), sorted by pid | x, y, z normalised to map bounds ([-1, 1]); velocity / 250; sin, cos yaw; pitch / 90; hp / 100; armor / 100; helmet; weapon category one-hot (10); weapon damage / 100, max speed / 250, cycle time / 2; has_bomb; has_defuser; flash (remaining s / 5); ducking; walking; scoped; alive; number of enemies he sees now / 5; distance / 3000 and relative bearing (sin, cos) to the nearest known-alive enemy (memory); distance to the bomb if known; bomb known; Fourier position code (sin/cos of pi f x and pi f y, f = 1, 2, 4, 8, 16; 20 values) |
-| enemy (5 x 30), from memory, sorted by pid | last known x, y, z; time since info / 60 and log1p / log 61 (capped at 60 s); source one-hot (none / seen / heard); known dead; seen now; Fourier code of the last known position |
+| own (5 x 59), sorted by pid | x, y, z normalised to map bounds ([-1, 1]); velocity / 250; sin, cos yaw; pitch / 90; hp / 100; armor / 100; helmet; weapon category one-hot (10); weapon damage / 100, max speed / 250, cycle time / 2; has_bomb; has_defuser; flash (remaining s / 5); ducking; walking; scoped; alive; number of enemies he sees now / 5; distance / 3000 and relative bearing (sin, cos) to the nearest known-alive enemy **in his own view** (his perception + the team's calls); distance to the bomb if known; bomb known; that enemy's known HP / 100 (1 if none); Fourier position code (sin/cos of pi f x and pi f y, f = 1, 2, 4, 8, 16; 20 values) |
+| enemy (5 x 31), from the team's called knowledge, sorted by pid | last known x, y, z; time since info / 60 and log1p / log 61 (capped at 60 s); source one-hot (none / seen / heard); known dead; seen now (by a teammate); known HP / 100 (100 minus the called damage); Fourier code of the last known position |
 | global (21) | round time / 115; side is T; team-visible bomb state one-hot (none, carried, dropped, planted, defused, exploded); site A / B (planted); time since plant / 40; bomb x, y (if known); bomb known; own alive / 5; enemies alive / 5 (scoreboard); own total HP / 500; own players with a primary weapon out / 5; enemies seen now / 5; enemies with info < 5 s old / 5; time left (bomb timer once planted, else round timer) |
 
 The model standardises every feature with training-set mean and std (std floored at 0.1). The statistics are stored in the checkpoint and in `model.json` (`norm`).

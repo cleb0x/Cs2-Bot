@@ -93,13 +93,14 @@ let nSnap = 0;
 for (const [i, st] of fx.memory_replay.steps.entries()) {
   const steps = footstepSounds(st.world, brain.weapons).map((s) => s.pid);
   assert.deepEqual(steps, st.footsteps, `replay step ${i}: footsteps`);
-  for (const s of ['T', 'CT']) mem[s].update(st.world, st.seen_pairs, st.sounds);
+  for (const s of ['T', 'CT']) mem[s].update(st.world, st.seen_pairs, st.sounds, st.hurts || []);
   if (st.snapshots) {
     for (const s of ['T', 'CT']) {
       const js = mem[s].snapshot();
       const py = st.snapshots[s];
       const rd = (v) => (typeof v === 'number' ? Math.round(v * 1e4) / 1e4 : v);
-      const norm = (m) => ({ ...m, t: rd(m.t), enemies: m.enemies.map((e) => Object.fromEntries(Object.entries(e).map(([k, v]) => [k, rd(v)]))) });
+      const rdo = (e) => Object.fromEntries(Object.entries(e).map(([k, v]) => [k, rd(v)]));
+      const norm = (m) => ({ ...m, t: rd(m.t), enemies: m.enemies.map(rdo), direct: (m.direct || []).map(rdo), dmg_pending: (m.dmg_pending || []).map(rdo) });
       assert.ok(deepEq(norm(js), norm(py)), `replay step ${i} ${s}: memory\nJS ${JSON.stringify(js)}\nPY ${JSON.stringify(py)}`);
       nSnap++;
     }
@@ -107,7 +108,9 @@ for (const [i, st] of fx.memory_replay.steps.entries()) {
 }
 const srcCount = {};
 for (const s of ['T', 'CT']) for (const e of mem[s].snapshot().enemies) srcCount[e.source] = (srcCount[e.source] || 0) + 1;
-console.log(`memory: ${fx.memory_replay.steps.length} steps replayed, ${nSnap} snapshots equal; final sources ${JSON.stringify(srcCount)}`);
+const nDirect = mem.T.snapshot().direct.length + mem.CT.snapshot().direct.length;
+const nHurt = fx.memory_replay.steps.reduce((a, st) => a + (st.hurts || []).length, 0);
+console.log(`memory: ${fx.memory_replay.steps.length} steps replayed (${nHurt} hurts, call delay ${K.call_delay_s} s), ${nSnap} snapshots equal (both knowledge layers); final sources ${JSON.stringify(srcCount)}, ${nDirect} direct entries`);
 
 // ---- 5. seen() with los.js vs Python seen() with awpy
 const los = await loadLOS(null, { buffer: fs.readFileSync(path.join(root, 'web', 'assets', 'de_dust2', 'geometry.bin')).buffer });

@@ -96,7 +96,7 @@ def test_team_memory_rules():
     own = [player(0, "T", 0, 0), player(1, "T", 3000, 0, alive=False)]
     en = [player(5, "CT", 1000, 0), player(6, "CT", 5000, 0), player(7, "CT", 900, 0, alive=False), player(8, "CT", 200, 200)]
     w = world(own + en, t=3.0)
-    m = K.TeamMemory("T")
+    m = K.TeamMemory("T", 0.0)            # instant calls: the team layer follows the old single-memory rules
     m.update(w, [[0, 5], [1, 6], [5, 0]], [dict(pid=8, x=210.0, y=200.0, z=0.0, kind="step"),
                                            dict(pid=6, x=5000.0, y=0.0, z=0.0, kind="shot"),
                                            dict(pid=5, x=1.0, y=1.0, z=1.0, kind="shot")])
@@ -114,17 +114,54 @@ def test_team_memory_rules():
     assert e[5]["t"] == 3.0 and e[5]["seen_by"] == [] and e[8]["source"] == "heard"
     # suppressed shot from 1500 u is not heard, unsuppressed is
     en2 = [dict(en[1], x=1500.0, weapon_id=60)]
-    m2 = K.TeamMemory("T").update(world(own + en2), [], [dict(pid=6, x=1500.0, y=0.0, z=0.0, kind="shot")])
+    m2 = K.TeamMemory("T", 0.0).update(world(own + en2), [], [dict(pid=6, x=1500.0, y=0.0, z=0.0, kind="shot")])
     assert m2.snapshot()["enemies"][0]["source"] == "none"
     en2 = [dict(en[1], x=1500.0, weapon_id=7)]
-    m2 = K.TeamMemory("T").update(world(own + en2), [], [dict(pid=6, x=1500.0, y=0.0, z=0.0, kind="shot")])
+    m2 = K.TeamMemory("T", 0.0).update(world(own + en2), [], [dict(pid=6, x=1500.0, y=0.0, z=0.0, kind="shot")])
     assert m2.snapshot()["enemies"][0]["source"] == "heard"
     # footsteps: 1100 u radius
     for d, want in ((1099.0, "heard"), (1101.0, "none")):
-        m3 = K.TeamMemory("T").update(world(own + [dict(en[0], x=d)]), [], [dict(pid=5, x=d, y=0.0, z=0.0, kind="step")])
+        m3 = K.TeamMemory("T", 0.0).update(world(own + [dict(en[0], x=d)]), [], [dict(pid=5, x=d, y=0.0, z=0.0, kind="step")])
         assert m3.snapshot()["enemies"][0]["source"] == want
     # snapshot round trip
     assert K.TeamMemory.from_snapshot(m.snapshot()).snapshot() == m.snapshot()
+
+
+def test_team_memory_callout_delay():
+    """Own perception at once; teammates after CALL_DELAY_S; damage: the shooter at once, the team after the delay."""
+    D = C.CALL_DELAY_S
+    assert 0.5 < D < 1.5 and abs(D * C.KNOWLEDGE_HZ - round(D * C.KNOWLEDGE_HZ)) < 1e-9
+    own = [player(0, "T", 0, 0), player(1, "T", 2000, 0), player(2, "T", 0, 3000, alive=False)]
+    en = [player(5, "CT", 500, 0, hp=100), player(6, "CT", 9000, 9000)]
+    m = K.TeamMemory("T")
+    m.update(world(own + en, t=10.0), [[0, 5]], [], [dict(attacker=0, victim=5, dmg=60.0)])
+    v0, v1 = m.view(0), m.view(1)
+    assert v0[5]["source"] == "seen" and v0[5]["via"] == "self" and v0[5]["seen_now"] and v0[5]["hp"] == 40.0
+    assert v1[5]["source"] == "none" and v1[5]["hp"] == 100.0           # the call has not arrived yet
+    assert m.snapshot()["enemies"][0]["source"] == "none" and m.snapshot()["enemies"][0]["seen_by"] == [0]
+    # just before the delay: still not called; at the delay: called with the time of the observation
+    m.update(world(own + [dict(en[0], x=700.0), en[1]], t=10.0 + D - 1 / 16), [], [])
+    assert m.view(1)[5]["source"] == "none"
+    m.update(world(own + [dict(en[0], x=800.0), en[1]], t=10.0 + D), [], [])
+    v1 = m.view(1)
+    assert v1[5]["source"] == "seen" and v1[5]["x"] == 500.0 and v1[5]["t"] == 10.0 and v1[5]["via"] == "team"
+    assert v1[5]["hp"] == 40.0 and m.known_hp(5) == 40.0
+    # the observer's own (newer) knowledge wins over the call; a dead observer's last call still arrives
+    m.update(world(own + [dict(en[0], x=900.0), en[1]], t=11.0 + D), [[0, 5]], [])
+    assert m.view(0)[5]["x"] == 900.0 and m.view(1)[5]["x"] == 500.0
+    own_dead = [dict(own[0], alive=False), own[1], own[2]]
+    m.update(world(own_dead + [dict(en[0], x=950.0), en[1]], t=11.0 + 2 * D), [], [])
+    assert m.view(1)[5]["x"] == 900.0
+    # per-listener hearing: only the player in range hears a footstep; his teammate learns it after the delay
+    m2 = K.TeamMemory("T")
+    m2.update(world(own + en, t=1.0), [], [dict(pid=5, x=500.0, y=0.0, z=0.0, kind="step")])
+    assert m2.view(0)[5]["source"] == "heard" and m2.view(1)[5]["source"] == "none"
+    snap = m2.snapshot()
+    assert snap["direct"] == [dict(obs=0, pid=5, x=500.0, y=0.0, z=0.0, t=1.0, source="heard")]
+    assert K.snapshot_view(snap, 0)[5] == m2.view(0)[5] and K.snapshot_view(snap, 1)[5] == m2.view(1)[5]
+    # delay 0 gives the old instant team memory
+    m3 = K.TeamMemory("T", 0.0).update(world(own + en, t=1.0), [[0, 5]], [])
+    assert m3.view(1)[5]["source"] == "seen"
 
 
 def test_spawn_centroid_matches_map():
@@ -197,8 +234,8 @@ def test_memory_vectorised_equals_sequential(real_round):
         m = K.TeamMemory(side)
         for k in range(0, len(kn["idx"])):
             w = R.world_at(rd, int(kn["idx"][k]))
-            pairs, sounds = K.step_inputs(rd, kn, k)
-            m.update(w, pairs, sounds)
+            pairs, sounds, hurts = K.step_inputs(rd, kn, k)
+            m.update(w, pairs, sounds, hurts)
             if k % 25 == 0 or k == len(kn["idx"]) - 1:
                 assert m.snapshot() == K.memory_snapshot(rd, mem, k, side), (side, k)
             # dataset footsteps follow the same rule as footstep_sounds(world)
@@ -228,7 +265,7 @@ def _scenario():
            player(2, "T", 0, 0, alive=False, hp=0, weapon_id=0)]
     en = [player(5, "CT", 300, 2000), player(6, "CT", 600, 2400)]
     w = world(own + en, t=30.0, bomb=dict(state="carried", x=-500.0, y=0.0, z=0.0, site=None, planted_t=None))
-    mem = K.TeamMemory("T").update(w, [[0, 5]], []).snapshot()
+    mem = K.TeamMemory("T", 0.0).update(w, [[0, 5]], []).snapshot()
     return w, mem
 
 
@@ -236,7 +273,7 @@ def test_feature_shapes_and_values():
     w, mem = _scenario()
     fx = F.from_world(w, mem, "T")
     assert fx["own"].shape == (5, F.F_OWN) and fx["enemy"].shape == (5, F.F_EN) and fx["glob"].shape == (F.F_G,)
-    assert (F.F_OWN, F.F_EN, F.F_G) == (58, 30, 21)
+    assert (F.F_OWN, F.F_EN, F.F_G) == (59, 31, 21)
     assert fx["own"].dtype == np.float32
     assert fx["own_mask"].tolist() == [True, True, True, False, False]
     assert fx["enemy_mask"].tolist() == [True, True, False, False, False]
@@ -250,7 +287,17 @@ def test_feature_shapes_and_values():
     e = dict(zip(F.EN_NAMES, fx["enemy"][0]))
     assert e["src_seen"] == 1 and e["seen_now"] == 1 and e["dt"] == 0
     e1 = dict(zip(F.EN_NAMES, fx["enemy"][1]))
-    assert e1["src_none"] == 1 and e1["dt"] == pytest.approx(0.0)
+    assert e1["src_none"] == 1 and e1["dt"] == pytest.approx(0.0) and e1["hp"] == 1.0
+    # with the measured callout delay the team (enemy tokens) does not know yet, but the observer does (own token)
+    w, _ = _scenario()
+    mem = K.TeamMemory("T").update(w, [[0, 5]], [], [dict(attacker=0, victim=5, dmg=30.0)]).snapshot()
+    fx = F.from_world(w, mem, "T")
+    e = dict(zip(F.EN_NAMES, fx["enemy"][0]))
+    assert e["src_none"] == 1 and e["seen_now"] == 1 and e["hp"] == 1.0
+    o0, o1 = dict(zip(F.OWN_NAMES, fx["own"][0])), dict(zip(F.OWN_NAMES, fx["own"][1]))
+    assert o0["near_enemy_hp"] == pytest.approx(0.7) and o1["near_enemy_hp"] == pytest.approx(1.0)
+    d0 = np.hypot(300 + 500, 2000) / C.DIST_SCALE
+    assert o0["near_enemy_dist"] == pytest.approx(d0, rel=1e-5) and o1["near_enemy_dist"] != pytest.approx(o0["near_enemy_dist"])
 
 
 def test_features_use_only_team_knowledge():
@@ -264,7 +311,7 @@ def test_features_use_only_team_knowledge():
     for k in ("own", "enemy", "glob"):
         assert np.array_equal(base[k], again[k]), k
     # the CT does not know where a carried bomb is; it learns it once the bomb is planted
-    mct = K.TeamMemory("CT").update(w, [], []).snapshot()
+    mct = K.TeamMemory("CT", 0.0).update(w, [], []).snapshot()
     g = dict(zip(F.G_NAMES, F.from_world(w, mct, "CT")["glob"]))
     assert g["bomb_known"] == 0 and g["bomb_none"] == 1 and g["bomb_x"] == 0
     w3 = dict(w, bomb=dict(state="planted", x=1100.0, y=2500.0, z=96.0, site="A", planted_t=20.0))
