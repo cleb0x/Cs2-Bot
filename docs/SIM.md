@@ -1095,7 +1095,7 @@ Gaps:
 | Plant rate | 51.0% | 47.4% | 56.9% (class full: train 60.8%, val + test 56.8%) |
 | Plants on A | 48.4% | 54.9% | 58% |
 | Plant time p10 / p25 / p50 / p75 / p90 (s) | 67.7 / 79.7 / 87.7 / 96.6 / 106.9 | 61.2 / 73.5 / 89.4 / 103.2 / 111.0 | 46.9 / 61.3 / 84.3 / 96.9 / 105.9 |
-| Commit to plant p10 / p50 / p90 (s) | 4.8 / 10.3 / 29.1 | 4.9 / 13.2 / 35.7 | 4.4 / 8.5 / 17.1 (train) |
+| Commit to plant p10 / p50 / p90 (s) | 4.8 / 10.3 / 29.1 | 4.9 / 13.2 / 35.7 | 4.4 / 8.5 / 17.0 (train, all classes, n 326; class full 4.3 / 8.4 / 17.2, n 243) |
 | T position heatmaps, Pearson r with the pros: 0-20 / 20-45 / 45-75 / 75+ s / after the plant | 0.76 / 0.59 / 0.60 / 0.65 / 0.84 | 0.94 / 0.78 / 0.80 / 0.79 / 0.85 | |
 | CT position heatmaps, same phases | 0.90 / 0.79 / 0.75 / 0.69 / 0.49 | 0.91 / 0.82 / 0.73 / 0.68 / 0.36 | |
 | Ts holding an area before the plant, share of time | 54.2% | 48.3% | train 32.7%, val 30.7%, test 31.1% |
