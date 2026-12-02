@@ -35,7 +35,7 @@ from cs2bot.data import load as L
 from . import common as SC
 
 CACHE = SC.PROC / "ctplans"
-VERSION = 3
+VERSION = 4   # 4: exact-position area lookups (deterministic)
 HZ = 4
 STEP = BC.TICK_RATE // HZ                       # 16 ticks
 KSTEP = BC.TICK_RATE // BC.KNOWLEDGE_HZ         # 4 ticks (knowledge steps)
@@ -47,11 +47,13 @@ KEVLAR, VESTHELM, KIT = 650, 1000, 400
 
 
 def call_delay() -> float:
-    """The measured callout delay (comms.json, sim/team-decisions); 0.8125 s (its value) until that file is on main."""
+    """The measured callout delay (comms.json `call.delay_s`, cs2bot/stats/build_comms.py); else the brain constant."""
     f = SC.OUT_DIR / "comms.json"
     if f.exists():
         try:
             d = json.loads(f.read_text())
+            if isinstance(d.get("call"), dict) and "delay_s" in d["call"]:
+                return float(d["call"]["delay_s"])
             for k in ("call_delay_s", "delay_s"):
                 if k in d:
                     return float(d[k])
@@ -124,7 +126,9 @@ class Nav:
         return True
 
     def find(self, x, y, z):
-        key = (int(x // 8), int(y // 8), int(z // 16))
+        # cached on the exact position (players standing still repeat it); a cache on a coarser grid made the answer
+        # depend on which point of the cell came first, i.e. on the order the matches were processed
+        key = (float(x), float(y), float(z))
         r = self._cache.get(key)
         if r is not None:
             return r
