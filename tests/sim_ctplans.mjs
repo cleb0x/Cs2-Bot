@@ -4,7 +4,7 @@ import fs from 'node:fs/promises';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createSim, loadContext, makeFileFetch } from '../web/js/sim/index.js';
-import { distField, viewOf, winProb } from '../web/js/sim/ctplan.js';
+import { distField, viewOf, winProb, siteDist, makeCtPlans } from '../web/js/sim/ctplan.js';
 import { reactiveTarget } from '../web/js/sim/throws.js';
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
@@ -229,6 +229,59 @@ await test('display: win estimate rises with the alive count, both teams sum to 
   w.players.find((p) => p.team === 'T').alive = false;
   w.memory.CT.enemiesAlive = 4;
   assert.ok(winProb(ctx.ctplans, w, 'CT') > a);
+});
+
+await test('area lookups are exact: a seed gives the same rotation features alone and after other rounds in the same context', async () => {
+  // points just inside the corners of nav areas, each looked up after a neighbour 4 u away (the old 8 u cell cache
+  // gave the second point the first one's area): every distance is the field of the area under the exact point
+  const nav = ctx.nav, M = ctx.ctplans;
+  let checked = 0;
+  for (let i = 0; i < nav.n; i += 3) {
+    const a = nav.areas[i];
+    const x = a.x0 + 1, y = a.y0 + 1, z = a.cz;
+    siteDist(M, nav, 'A', x - 4, y - 4, z);
+    let ai = nav.findArea(x, y, z);
+    if (ai < 0) { const q = nav.nearest(x, y, z, 300); ai = q ? q.ai : -1; }
+    assert.equal(siteDist(M, nav, 'A', x, y, z), ai >= 0 ? M.fields.A[ai] : Infinity, `area ${i}`);
+    checked++;
+  }
+  assert.ok(checked > 100);
+  // seed 7 to 40 s in a fresh context and in this one (after the rounds of the tests above): the same feature rows
+  const rows = async (c) => {
+    const sim = await createSim({ ctx: c });
+    sim.loadScenario(await scenario('full_round_rifles'), { seed: 7 });
+    sim.step(1);
+    const b = sim.world.brainList.find((x) => x.team === 'CT');
+    const f = b.ct.rotFeatures.bind(b.ct), out = [];
+    b.ct.rotFeatures = (...a) => { const r = f(...a); out.push(r.map((v) => Math.round(v * 1e6))); return r; };
+    sim.run({ until: 40 });
+    return out;
+  };
+  const fresh = await loadContext({ base: root + '/web/', fetch: makeFileFetch((p) => fs.readFile(p)) });
+  const r0 = await rows(fresh), r1 = await rows(ctx);
+  assert.ok(r0.length > 50, `${r0.length} feature rows`);
+  assert.deepEqual(r1, r0);
+});
+
+await test('a CT saver copies the pro saver nearest to his position at the plant, not where he decides to save', async () => {
+  const sim = await createSim({ ctx });
+  await sim.loadScenarioByName('b_retake_2v3', { seed: 1 });
+  const w = sim.world, b = w.brainList.find((x) => x.team === 'CT');
+  let at = null;
+  for (let k = 0; k < 64 && !(b.plan && b.plan.retake); k++) { at = new Map(w.players.map((p) => [p.pid, { x: p.x, y: p.y, z: p.z }])); sim.step(1); }
+  const R = b.plan.retake;
+  const pid = b.pids.find((q) => w.byPid.get(q).alive);
+  const p = w.byPid.get(pid), q = at.get(pid);
+  assert.ok(R.atPlant.get(pid) && Math.hypot(R.atPlant.get(pid).x - q.x, R.atPlant.get(pid).y - q.y) < 30, 'position at the plant recorded');
+  const L = D.postplant.saves[R.site];
+  let best = null, bd = Infinity;
+  for (const r of L) { const d = Math.hypot(r[0] - q.x, r[1] - q.y) + Math.abs(r[2] - q.z) * 2; if (d < bd) { bd = d; best = r; } }
+  // move him 1,500 u away before he decides: the copy stays keyed on the plant position
+  const [x0, y0] = [p.x, p.y];
+  p.x += 1500;
+  const s = b._saveSpot(p, b._situation(p));
+  p.x = x0; p.y = y0;
+  assert.ok(s && Math.hypot(s.x - best[3], s.y - best[4]) < 300, `save spot ${JSON.stringify(s)} vs pro end ${best.slice(3, 6)}`);
 });
 
 console.log(`\n${n}/${n + failed} tests passed`);

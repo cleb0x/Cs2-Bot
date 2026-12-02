@@ -36,6 +36,8 @@ function holdingHere(H, t, p) {
 // ------------------------------------------------------------------ model (once per context)
 export function makeCtPlans(doc, nav) {
   if (!doc || !doc.setups) return null;
+  // the Ts' kit estimate in winProb is the measured share of CTs with a kit at the plant (build_ctplans.py); no default
+  if (typeof (doc.display && doc.display.win && doc.display.win.kit_share_at_plant) !== 'number') throw new Error('sim: ctplans.json display.win.kit_share_at_plant is missing');
   const fields = { A: distField(nav, doc.sites.A), B: distField(nav, doc.sites.B) };
   const leavePlace = new Map(doc.leave.places.map((p, i) => [p, i]));
   const lib = doc.setups.library;
@@ -44,7 +46,6 @@ export function makeCtPlans(doc, nav) {
     rotW: doc.rotation.weights, leaveW: doc.leave.weights,
     winW: doc.display.win.weights, survW: doc.display.survive.weights,
     nearU: 2000, rAt: doc.rotation.definition.r_at,
-    snapCache: new Map(),
   };
 }
 
@@ -88,13 +89,14 @@ const dot = (w, x) => { let s = 0; for (let i = 0; i < w.length; i++) s += w[i] 
 // a hazard per STEP_S applied over dt seconds
 const stepP = (h, dt) => 1 - Math.pow(1 - h, dt / STEP_S);
 
-// distance of a point to a site (path field of the area under it)
-function siteDist(M, nav, site, x, y, z, ai = null) {
+// distance of a point to a site (path field of the area under it). The area is looked up at the exact point every time
+// (uniform-grid lookup, else the nearest area within 300 u), as in the measurement (ctplans_extract.py): no cache, so
+// the features of a round never depend on the rounds played before it in the same context
+export function siteDist(M, nav, site, x, y, z, ai = null) {
   let a = ai;
   if (a == null || a < 0) {
-    const key = ((x / 8) | 0) + ',' + ((y / 8) | 0) + ',' + ((z / 16) | 0);
-    a = M.snapCache.get(key);
-    if (a === undefined) { a = nav.findArea(x, y, z); if (a < 0) { const q = nav.nearest(x, y, z, 300); a = q ? q.ai : -1; } M.snapCache.set(key, a); }
+    a = nav.findArea(x, y, z);
+    if (a < 0) { const q = nav.nearest(x, y, z, 300); a = q ? q.ai : -1; }
   }
   return a >= 0 ? M.fields[site][a] : Infinity;
 }
@@ -347,8 +349,9 @@ export class CTPlan {
 }
 
 // where a saver goes: CT - the end spot of the pro saver whose position at the plant was nearest; T leaving the blast -
-// the pro escape whose position 7 s before the explosion was nearest (nearest-neighbour copy of a pro). site = the
-// bomb's site when the team knows it (else both sites' pros)
+// the pro escape whose position 7 s before the explosion was nearest (nearest-neighbour copy of a pro). `p` is the
+// position the copy is keyed on: for a CT his position when the bomb was planted (rulebrain.js records it at the plant),
+// for a T where he stands when he leaves (the last 7 s). site = the bomb's site when the team knows it (else both sites)
 export function saveSpot(M, w, team, p, site) {
   const pp = M.doc.postplant;
   const src = team === 'CT' ? pp.saves : pp.escapes;
@@ -382,7 +385,7 @@ export function winProb(M, w, team) {
   const nct = team === 'CT' ? mine.length : nE, nt = team === 'CT' ? nE : mine.length;
   const hct = team === 'CT' ? hpUs : hpThem, ht = team === 'CT' ? hpThem : hpUs;
   // kits: the CTs know their own; the Ts do not see them (the measured share of CTs with a kit at the plant)
-  const kits = team === 'CT' ? mine.filter((q) => q.has_defuser).length : nct * (W.kit_share_at_plant ?? 0.5);
+  const kits = team === 'CT' ? mine.filter((q) => q.has_defuser).length : nct * W.kit_share_at_plant;
   const c4left = planted ? Math.max(0, b.planted_t + W.c4_s - w.t) : 0;
   const rleft = Math.max(0, W.round_s - w.t);
   const p = sig(dot(W.weights, winX(Math.min(5, nct), Math.min(5, nt), hct, ht, planted, c4left, rleft, kits, W)));

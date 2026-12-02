@@ -242,11 +242,13 @@ export class RuleBrain {
 
   _startRetake(bomb) {
     const w = this.w;
-    const R = { site: bomb.site, x: bomb.x, y: bomb.y, z: bomb.z, go: false, defuser: null, staging: new Map() };
+    const R = { site: bomb.site, x: bomb.x, y: bomb.y, z: bomb.z, go: false, defuser: null, staging: new Map(), atPlant: new Map() };
     this.plan.retake = R; this.plan.phase = 'retake';
     for (const pid of this.pids) {
       const p = w.byPid.get(pid);
       if (!p || !p.alive) continue;
+      // [ct-plans] his position at the plant: the key of the staging and of the save-spot copies (pros paired the same way)
+      R.atPlant.set(pid, { x: p.x, y: p.y, z: p.z });
       // [ct-plans] staging: the held area of the pro retaker whose position at the plant was nearest; null: that pro went
       // straight in (no held area 500-2,500 u from the bomb on his way), so the bot does too
       R.staging.set(pid, this.ct ? this.ct.staging(p, bomb.site) : null);
@@ -378,7 +380,10 @@ export class RuleBrain {
   // [ct-plans] where a saver goes: the spot of the nearest pro saver (CT) / blast escape (T) (ctplan.js saveSpot)
   _saveSpot(p, info) {
     const b = info.bomb;
-    return measuredSaveSpot(this.w.ctx.ctplans, this.w, this.team, p, b && b.site ? b.site : null);
+    // a CT saver copies the pro saver whose position at the plant was nearest to his own position at the plant
+    const R = this.team === 'CT' ? this.plan.retake : null;
+    const key = (R && R.atPlant && R.atPlant.get(p.pid)) || p;
+    return measuredSaveSpot(this.w.ctx.ctplans, this.w, this.team, key, b && b.site ? b.site : null);
   }
 
   // [ct-plans] P(alive in 5 s): the measured death hazard on what he knows (ctplans.json display.survive)
