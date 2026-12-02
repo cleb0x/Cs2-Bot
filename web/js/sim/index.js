@@ -27,6 +27,7 @@ import { makeBelief } from './belief.js';
 import { K as KNOWLEDGE } from '../brain/knowledge.js';
 import { attachRoundEconomy } from './economy.js';   // [economy hook]
 import { makeGait } from './gait.js';
+import { prepareTPlans } from './tplan.js';   // [t-plans]
 
 export { DT, TICK_HZ };
 export const BRAINS = ['rules', 'learned'];
@@ -40,6 +41,7 @@ const FILES = {
   economy: 'data/stats/economy.json',   // [economy hook]
   decisions: 'data/brain/decisions.json', retake: 'data/stats/retake.json',
   movement: 'data/stats/movement.json',
+  tplans: 'data/stats/tplans.json',   // [t-plans]
 };
 
 // Build a fetch-like function from an injected file reader (Node): readFile(path) -> Promise<Buffer|Uint8Array>.
@@ -110,6 +112,8 @@ export async function loadContext(opts = {}) {
   };
   ctx.spots = buildSpots({ nav, map, heatmaps });
   ctx.belief = makeBelief(ctx.spots, nav);
+  // [t-plans] the T plan library copied from pro rounds (cs2bot/stats/build_tplans.py); the rule brain's T side needs it
+  ctx.tplans = prepareTPlans(await getJSON('tplans'), ctx);
   return ctx;
 }
 

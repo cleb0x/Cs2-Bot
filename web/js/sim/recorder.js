@@ -556,7 +556,7 @@ export function proReference(combat, proRef, group = 'all', utility = null, beha
     source: 'data/sim/pro_reference.json (group ' + (g ? group : 'n/a') + '), combat.json, docs/BRAIN.md label distribution',
     group: g ? group : null,
     outcomes: g ? { rounds: g.rounds, t_win: g.t_win, reasons: g.reasons, plant_rate: g.plant_rate, site_split: g.site_split,
-      duration: g.duration, plant_t: g.plant_t, note: 'live time includes tactical pauses (share > 120 s: ' + g.share_over_120s + ')' } : null,
+      duration: g.duration, plant_t: g.plant_t, note: 'live time, no tactical pauses: rounds without a plant end by 115 s; share > 120 s (rounds with a plant): ' + g.share_over_120s } : null,
     deaths_per_round: group === 'full_buy' ? { total: 6.69, pre_plant: { T: 3.02, CT: 2.42 }, post_plant: { T: 0.55, CT: 0.70 }, note: 'full-buy rounds, measured with the same round filter (docs/SIM.md)' } : null,
     reaction_ms: combat.reaction_ms.quantiles, reaction_given_aimed: combat.reaction_ms.quantiles_given_aimed_at_appearance,
     reaction_given_flick: combat.reaction_ms.quantiles_given_flick_needed,

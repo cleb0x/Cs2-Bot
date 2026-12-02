@@ -8,7 +8,7 @@
 //   const G = makeGait(movementJson)          // null without the file: the bodies keep the brain's modes
 //   G.drive(body)                             // every tick after body._movement(): mode, keys at a hold, duck, stops
 //   G.shapePath(body, path)                   // after A* + funnel: corners pushed out to the measured clearance
-//   G.peekPlan(world, p, threat, rng)         // { kind, mode, over, back, dwell, jump } of a similar pro peek
+//   G.peekPlan(world, p, threat, rng)         // { kind, mode, over, back, dwell, jump, hold } of a similar pro peek
 //   G.afterKill(world, killer, victim, rng)   // where a killer who was holding re-positions to
 //   G.anchor(body, spot), G.goalFor(body)     // that spot for hold goals the brain does not store
 //   G.on.{walk,crouch,shuffle,stops,corners,peek,afterKill} = false   // ablation switches (tools/simulate.mjs --gait-off)
@@ -417,7 +417,9 @@ export function makeGait(M) {
     // the keys the pro held (measured flags: crouch, walk); his speed at the exposure is returned as speedFrac (a slow
     // run-key peek is an approach that starts close to the edge or coasts, not a walk)
     const mode = r[c.crouch] ? 'crouch' : r[c.walk] ? 'walk' : 'run';
-    return { kind, mode, over: Math.max(0, r[c.overshoot_u]), back: !!r[c.back], dwell: r[c.dwell_s], jump: !!r[c.jump], speedFrac: r[c.speed_frac] };
+    // hold: the time from his stop at the peek to his next move or the loss of sight (build_movement.peeks hold_s)
+    return { kind, mode, over: Math.max(0, r[c.overshoot_u]), back: !!r[c.back], dwell: r[c.dwell_s], jump: !!r[c.jump], speedFrac: r[c.speed_frac],
+      hold: c.hold_s != null ? r[c.hold_s] : undefined };
   }
 
   // after a kill while holding (moving < 60 u/s, enemies left) the killer re-positions as pros do: the distance from
