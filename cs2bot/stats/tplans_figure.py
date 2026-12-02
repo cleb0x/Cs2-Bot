@@ -134,9 +134,10 @@ def main(argv=None):
     for x, v in zip(xs, rb):
         ax.text(x - 0.2, v + 0.01, f"{v:.2f}", ha="center", fontsize=8, color="#666")
     ax.set_xticks(xs); ax.set_xticklabels([l for _, l in PHASES], fontsize=8)
-    ax.set_ylim(0, 1.08); ax.set_ylabel("Pearson r with the pro heatmap")
+    # headroom above r = 1 for the legend, so it covers no bar (the bars start at 0)
+    ax.set_ylim(0, 1.25); ax.set_yticks(np.linspace(0, 1, 6)); ax.set_ylabel("Pearson r with the pro heatmap")
     ax.set_title("T position heatmaps by phase: bots vs pros", fontsize=10)
-    ax.legend(fontsize=8, loc="lower left"); ax.grid(alpha=0.3, axis="y")
+    ax.legend(fontsize=8, loc="upper center", ncol=2); ax.grid(alpha=0.3, axis="y")
     fig.suptitle("T plans copied from pro rounds (tplan.js): positions, commit and plant against the pros", fontsize=13, y=0.985)
     fig.savefig(a.out, dpi=80, bbox_inches="tight")
     print("wrote", a.out)
