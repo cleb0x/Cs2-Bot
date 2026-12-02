@@ -133,7 +133,7 @@ export function makeEconomy(ctx) {
         if (won) team = RULES.win[reason] ?? 3250;
         else {
           team = lossPay(lvl) + (s === 'T' && reason === 'bomb_defused' ? RULES.plantedButDefused : 0);
-          if (s === 'T' && reason === 'time_ran_out' && p.alive) team = 0;   // measured: 23 of 23 rounds
+          if (s === 'T' && reason === 'time_ran_out' && p.alive) team = 0;   // measured: 27 of 28 rounds (economy.json rules.round_end_money.loss_time_ran_out_alive_T)
         }
         add(p.pid, 'team', team);
         if (s === 'CT') add(p.pid, 'ct_bonus', RULES.ctPerDeadT * deadT);
@@ -156,7 +156,7 @@ export function makeEconomy(ctx) {
     const mine = new Set(ps.map((p) => p.pid));
     for (const e of events) {
       if (e.type === 'kill' && e.attacker != null && mine.has(e.attacker) && e.attacker !== e.pid) award += mine.has(e.pid) ? RULES.teamKill : killAward(e.weapon);
-      if ((e.type === 'plant' || e.type === 'defuse') && mine.has(e.pid)) award += 300;
+      if ((e.type === 'plant' || e.type === 'defuse') && mine.has(e.pid)) award += e.type === 'plant' ? RULES.plant : RULES.defuse;
     }
     return { won, survivors: ps.filter((p) => p.alive).length, income: award / Math.max(1, ps.length) };
   }
@@ -401,7 +401,8 @@ export function attachRoundEconomy(w, ctx, info = null) {
     for (const team of ['T', 'CT']) {
       const mates = w.players.filter((p) => p.team === team && p.alive);
       if (!mates.length) continue;
-      const enemies = w.memory[team].enemiesAlive;      // scoreboard
+      // the scoreboard, live: the kill event fires before the team memory's next update (knowledge.js counts the same)
+      const enemies = w.players.filter((q) => q.team !== team && q.alive).length;
       if (!enemies) continue;
       const bomb = w.bombView(team);
       const planted = bomb.state === 'planted';
@@ -437,7 +438,8 @@ export function attachRoundEconomy(w, ctx, info = null) {
     const oc = E.heldCat(own), gc = E.heldCat(g.id);
     const f = { own_1: +(oc === 1), own_2: +(oc === 2), own_3: +(oc === 3), ground_2: +(gc === 2), ground_3: +(gc === 3),
       dprice: (E.price(g.id) - E.price(own)) / 1000, side_T: team === 'T' ? 1 : 0, own_side_gun: E.canBuy(team, g.id) ? 1 : 0,
-      own_alive: w.players.filter((q) => q.team === team && q.alive).length, enemy_alive: w.memory[team].enemiesAlive,
+      own_alive: w.players.filter((q) => q.team === team && q.alive).length,
+      enemy_alive: w.players.filter((q) => q.team !== team && q.alive).length,   // the scoreboard, live (knowledge.js counts the same)
       t: w.t / 115, planted: w.bombView(team).state === 'planted' ? 1 : 0 };
     const z = PK.features.map((k, i) => ((f[k] ?? 0) - PK.mean[i]) / (PK.std[i] || 1));
     return sigmoid(PK.logit_weights.reduce((a, wi, i) => a + wi * z[i], 0) + PK.logit_bias);
