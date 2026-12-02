@@ -1,0 +1,166 @@
+// Movement tests (node): the measured gait (web/js/sim/gait.js) and the shared movement statistics
+// (web/js/sim/movestats.js).   Run: node tests/sim_movement.mjs
+import fs from 'node:fs/promises';
+import path from 'node:path';
+import assert from 'node:assert/strict';
+import { fileURLToPath } from 'node:url';
+import { createSim, loadContext, makeFileFetch } from '../web/js/sim/index.js';
+import { audibleDistance } from '../web/js/sim/gait.js';
+import { windowGeometry, pathWindows, attachMoveRecorder, movementSummary } from '../web/js/sim/movestats.js';
+import { makeRng } from '../web/js/sim/rng.js';
+
+const root = path.join(path.dirname(fileURLToPath(import.meta.url)), '..');
+const ctx = await loadContext({ base: root + '/web/', fetch: makeFileFetch((p) => fs.readFile(p)) });
+const scenario = async (name) => JSON.parse(await fs.readFile(path.join(root, 'web/data/scenarios', name + '.json'), 'utf8'));
+let nTests = 0, nFail = 0;
+const test = async (name, fn) => {
+  nTests++;
+  const t0 = performance.now();
+  try { await fn(); console.log(`ok   ${name} (${(performance.now() - t0).toFixed(0)} ms)`); }
+  catch (e) { nFail++; console.log(`FAIL ${name}\n     ${e.stack.split('\n').slice(0, 4).join('\n     ')}`); }
+};
+const G = ctx.gait;
+const M = ctx.movement;
+
+await test('movement.json: the measured parameters the gait reads are present and plausible', () => {
+  assert.ok(M && G, 'web/data/stats/movement.json is loaded and makeGait() returns a model');
+  assert.equal(M.gait.weights.length, M.gait.features.length);
+  assert.ok(M.gait.hear_radius >= 750 && M.gait.hear_radius <= 2500, `hear radius ${M.gait.hear_radius}`);
+  assert.ok(M.gait.fit.loglik_val_test.model > M.gait.fit.loglik_val_test.constant, 'the walk model beats the constant on val/test');
+  const sh = M.modes.all; const s = sh.still + sh.walk + sh.run + sh.crouch;
+  assert.ok(s > 0.8 && s <= 1, `mode shares sum ${s}`);
+  assert.ok(M.path.corners.quantile_knots_by_turn.length === 3 && M.crouch_hold.crouched_by.length > 3);
+  assert.ok(M.peeks.library.rows.length > 1000 && M.peeks.library.rows[0].length === M.peeks.library.features.length + M.peeks.library.profile.length);
+  console.log(`     v ${M.gait.v_approach} u/s, R ${M.gait.hear_radius} u; walk loglik val/test ${M.gait.fit.loglik_val_test.model} (constant ${M.gait.fit.loglik_val_test.constant}); ${M.peeks.library.rows.length} library peeks`);
+});
+
+await test('gait: d_eff comes from the team memory only (moving an unseen enemy changes nothing)', async () => {
+  const sim = await createSim({ ctx });
+  sim.loadScenario(await scenario('full_round_rifles'), { seed: 3 });
+  const w = sim.world;
+  sim.step(64);
+  const p = w.players.find((q) => q.team === 'T' && q.alive);
+  const d0 = audibleDistance(w, p, M.gait.v_approach);
+  // formula check against the memory entries
+  let ref = Infinity;
+  for (const e of w.memory.T.enemies.values()) if (!e.dead) ref = Math.min(ref, Math.max(0, Math.hypot(e.x - p.x, e.y - p.y) - M.gait.v_approach * (w.t - e.t)));
+  assert.equal(d0, ref);
+  // teleport an enemy next to the player without telling the team: no change
+  const e = w.players.find((q) => q.team === 'CT' && q.alive);
+  const keep = [e.x, e.y];
+  e.x = p.x + 50; e.y = p.y;
+  assert.equal(audibleDistance(w, p, M.gait.v_approach), d0);
+  e.x = keep[0]; e.y = keep[1];
+  // the team hears him there: d_eff drops to his distance
+  const m = w.memory.T.enemies.get(e.pid);
+  Object.assign(m, { x: p.x + 300, y: p.y, t: w.t, source: 'heard' });
+  assert.ok(Math.abs(audibleDistance(w, p, M.gait.v_approach) - 300) < 1e-6);
+});
+
+await test('gait: a teammate\'s sighting, own contact and time pressure lower the stealth drive (the whole team runs)', async () => {
+  const sim = await createSim({ ctx });
+  sim.loadScenario(await scenario('full_round_rifles'), { seed: 4 });
+  const w = sim.world;
+  sim.step(64 * 25);
+  const p = w.players.find((q) => q.team === 'T' && q.alive);
+  const body = w.bodies.get(p.pid);
+  const e = [...w.memory.T.enemies.values()].find((q) => !q.dead);
+  Object.assign(e, { x: p.x + 700, y: p.y, t: w.t, source: 'heard', seen_by: [] });
+  w._gaitTC = { T: { tick: w.tick, last: -1e9 }, CT: { tick: -1, last: -1e9 } };
+  const calm = G.stealth(w, p, body).s;
+  // a teammate sees an enemy somewhere else: the team contact age resets for everybody
+  w._gaitTC = { T: { tick: w.tick, last: w.t }, CT: { tick: -1, last: -1e9 } };
+  const team = G.stealth(w, p, body).s;
+  body.hurtBy = { pid: e.pid, t: w.t };
+  const hurt = G.stealth(w, p, body).s;
+  assert.ok(team < calm && hurt < team, `stealth calm ${calm.toFixed(2)} > team contact ${team.toFixed(2)} > own contact ${hurt.toFixed(2)}`);
+  // far from every possible enemy: much lower
+  Object.assign(e, { x: p.x + 2900, y: p.y });
+  for (const q of w.memory.T.enemies.values()) if (q !== e) q.dead = true;
+  body.hurtBy = null;
+  w._gaitTC = { T: { tick: w.tick, last: -1e9 }, CT: { tick: -1, last: -1e9 } };
+  const far = G.stealth(w, p, body).s;
+  assert.ok(far < calm - 1, `far ${far.toFixed(2)} vs near ${calm.toFixed(2)}`);
+  console.log(`     stealth drive (logit): enemy heard 700 u away ${calm.toFixed(2)}; + teammate contact ${team.toFixed(2)}; + own hit ${hurt.toFixed(2)}; enemy 2900 u away ${far.toFixed(2)}`);
+});
+
+await test('gait: corners are pushed off the wall by the measured clearance, the path stays walkable', async () => {
+  const sim = await createSim({ ctx });
+  sim.loadScenario(await scenario('full_round_rifles'), { seed: 5 });
+  const w = sim.world;
+  const body = w.bodies.get(w.players[0].pid);
+  const rng = makeRng(9);
+  let corners = 0, moved = 0, checked = 0;
+  for (let k = 0; k < 120; k++) {
+    const a = w.nav.randomPoint(rng, (ar) => w.nav.reach2[ar.i]), b = w.nav.randomPoint(rng, (ar) => w.nav.reach2[ar.i]);
+    const path = w.nav.findPath(a, b);
+    if (!path || path.pts.length < 3) continue;
+    const sp = G.shapePath(body, path);
+    assert.equal(sp.pts.length, path.pts.length);
+    assert.deepEqual(sp.pts[0], path.pts[0]); assert.deepEqual(sp.pts.at(-1), path.pts.at(-1));
+    for (let i = 1; i + 1 < sp.pts.length; i++) {
+      corners++;
+      const d = Math.hypot(sp.pts[i][0] - path.pts[i][0], sp.pts[i][1] - path.pts[i][1]);
+      if (d > 0.5) {
+        moved++;
+        // the new legs are walkable on the mesh
+        const ai = w.nav.findArea(sp.pts[i - 1][0], sp.pts[i - 1][1], sp.pts[i - 1][2]);
+        if (ai >= 0) { checked++; assert.ok(w.nav.walkable(ai, sp.pts[i - 1][0], sp.pts[i - 1][1], sp.pts[i][0], sp.pts[i][1], 12, new Set(sp.areas)).ok); }
+      }
+    }
+    assert.ok(sp.length >= path.length - 1e-6);
+  }
+  // pros pass most gentle bends within the funnel margin (median 8-11 u from the funnel corner), so only the draws
+  // beyond the margin move a corner
+  assert.ok(corners > 100 && moved > 0.08 * corners, `${moved} of ${corners} corners moved`);
+  console.log(`     ${moved} of ${corners} corners pushed out (${checked} new legs checked walkable)`);
+});
+
+await test('gait: peek profiles come from similar pro peeks; deterministic with the seed', async () => {
+  const sim = await createSim({ ctx });
+  sim.loadScenario(await scenario('long_a_duel'), { seed: 1 });
+  const w = sim.world;
+  const p = w.players.find((q) => q.team === 'T');
+  const th = { x: p.x + 900, y: p.y + 200, z: p.z, t: w.t - 1 };
+  const a = G.peekPlan(w, p, th, makeRng(1)), b = G.peekPlan(w, p, th, makeRng(1));
+  assert.deepEqual(a, b);
+  assert.ok(['jump', 'crouch', 'jiggle', 'wide', 'slow', 'stop'].includes(a.kind) && ['run', 'walk', 'crouch'].includes(a.mode));
+  const kinds = {};
+  const r = makeRng(2);
+  for (let i = 0; i < 300; i++) { const q = G.peekPlan(w, p, th, r); kinds[q.kind] = (kinds[q.kind] || 0) + 1; }
+  assert.ok(Object.keys(kinds).length >= 3, JSON.stringify(kinds));
+  console.log(`     T rifle, threat 920 u, 1 s old: ${JSON.stringify(kinds)} over 300 draws`);
+});
+
+await test('rounds run with the gait: deterministic, nobody stuck, walk and crouch happen, recorder output', async () => {
+  const run = async (seed) => {
+    const sim = await createSim({ ctx });
+    sim.loadScenario(await scenario('full_round_rifles'), { seed });
+    const rec = attachMoveRecorder(sim.world, M);
+    sim.run({ until: 60 });
+    return { pos: sim.world.players.map((q) => [Math.round(q.x * 100), Math.round(q.y * 100)]), rec: rec.finish() };
+  };
+  const a = await run(11), b = await run(11);
+  assert.deepEqual(a.pos, b.pos);
+  const S = movementSummary([a.rec], ctx.nav);
+  assert.ok(S.modes.all.walk > 0.02 && S.modes.all.run > 0.1, JSON.stringify(S.modes.all));
+  assert.ok(S.path && S.path.n_windows > 5);
+  console.log(`     60 s: ${JSON.stringify(S.modes.all)}; path ratio p50 ${S.path.ratio.p50}; corner clearance p50 ${S.path.corners.all ? S.path.corners.all.p50 : '-'} u`);
+});
+
+await test('movestats: a straight window has ratio 1 and no corner; window rule', () => {
+  const nav = ctx.nav;
+  // Long A: a straight run along the corridor (x = 1300, y 600 -> 1080)
+  const S = [];
+  for (let i = 0; i < 60; i++) S.push({ x: 1300, y: 600 + i * 8, z: 0, s: 215, de: 2000 });
+  const q = nav.nearest(1300, 800, null, 300);
+  for (const s of S) s.z = q.z;
+  const W = pathWindows(S);
+  assert.equal(W.length, 1);
+  assert.equal(W[0].length, 25);
+  const g = windowGeometry(nav, W[0]);
+  assert.ok(g && Math.abs(g.ratio - 1) < 0.03 && g.corners.length === 0, JSON.stringify(g));
+});
+
+console.log(`\n${nTests - nFail}/${nTests} movement tests passed`);
+process.exit(nFail ? 1 : 0);

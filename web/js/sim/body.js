@@ -24,6 +24,7 @@ export const SPRAY_HOLD = { errMult: 2.5, minDeg: 6, tail: 2, tailP: 0.5 };
 export const PLACE_OMEGA = 15;
 export const FLASH_AVOID = { team: 0.85, enemy: 0.7, dodge: 0.75, dodgeFight: 0.3 };
 
+export const CORNER_REACH = 8;    // u: a path corner counts as reached this close (22 without the gait; docs/SIM.md "Movement")
 export const RT_MECH_S = 0.04;   // s, mean simulated mechanical delay (calibration: the realized reaction given aimed / flick matches combat.json)
 
 // Human timing model from combat.json (reaction_ms, time_to_aim_ms). Quantile knots are linear between the
@@ -150,6 +151,7 @@ export class Body {
     if (th && this.target != null && w.t < th.release - 0.15) w.nades.abortThrow(this.p);
     this._aim(dt);
     this._movement();
+    if (w.ctx.gait) w.ctx.gait.drive(this);          // measured speed / stance control (gait.js, docs/SIM.md "Movement")
     // snipers move unscoped and scope when they stand (a scoped walk is too slow to beat friction: 52 u/s wish)
     if (out.scope && (out.wx || out.wy)) out.scope = false;
     this._trigger();
@@ -279,7 +281,8 @@ export class Body {
       for (const f of fires) for (const a of f.areas) blocked.add(a);
       opts = { cost: (ai) => (blocked.has(ai) ? 12 : 1) };
     }
-    const path = w.nav.findPath({ x: p.x, y: p.y, z: p.z, ai: p.ai }, goal, opts);
+    let path = w.nav.findPath({ x: p.x, y: p.y, z: p.z, ai: p.ai }, goal, opts);
+    if (path && w.ctx.gait) path = w.ctx.gait.shapePath(this, path);   // measured corner clearance (gait.js)
     this.pathGoal = { x: goal.x, y: goal.y, z: goal.z };
     this.lastReplan = w.t;
     this.progT = w.t; this.progD = Infinity;
@@ -316,7 +319,12 @@ export class Body {
     if (this.pathIdx >= this.path.length) { this.arrived = true; return null; }
     while (this.pathIdx < this.path.length - 1) {
       const q = this.path[this.pathIdx];
-      if (Math.hypot(q[0] - p.x, q[1] - p.y) < 22) this.pathIdx++;
+      const dq = Math.hypot(q[0] - p.x, q[1] - p.y);
+      // a corner is passed within CORNER_REACH, or once the player is beyond the line through it across the incoming
+      // leg (so a corner the gait pushed out is really swung round, docs/SIM.md "Movement")
+      const pr = this.path[this.pathIdx - 1];
+      const passed = pr && dq < 60 && (p.x - q[0]) * (q[0] - pr[0]) + (p.y - q[1]) * (q[1] - pr[1]) > 0;
+      if (dq < (w.ctx.gait ? CORNER_REACH : 22) || passed) this.pathIdx++;
       else break;
     }
     const q = this.path[this.pathIdx];
@@ -471,11 +479,12 @@ export class Body {
       this.setGoal(pk.spot);
       const wish = this._steer(6);
       if (at(pk.spot, 14) || this.target != null || w.t - st.t > 2.5) { st.phase = 'hold'; st.t = w.t; }
-      this.out.mode = 'run';
+      this.out.mode = pk.mode || 'run';                // measured peek profile (gait.js peekPlan), else run
+      if (pk.mode === 'crouch') this.out.duck = true;
       return wish;
     }
     if (st.phase === 'hold') {
-      const hold = pk.kind === 'jiggle' ? 0.06 : (pk.hold ?? 0.9);
+      const hold = pk.kind === 'jiggle' ? (pk.dwell ?? 0.06) : (pk.hold ?? 0.9);
       if (this.target != null) st.t = Math.max(st.t, w.t - hold + 0.4);
       if (w.t - st.t > hold) { st.phase = pk.cover ? 'back' : 'done'; st.t = w.t; }
       return null;

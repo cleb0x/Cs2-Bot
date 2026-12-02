@@ -139,6 +139,7 @@ export class RuleBrain {
 
   onKill(world, victim, attacker) {
     const w = this.w;
+    if (attacker && attacker.team === this.team && victim.team !== this.team && w.ctx.gait && this.pids.includes(attacker.pid)) this._afterKill(attacker, victim);
     if (victim.team === this.team) {
       this.teamKills.push({ t: w.t, x: victim.x, y: victim.y, z: victim.z, killer: attacker ? attacker.pid : null });
       for (const pid of this.pids) {
@@ -148,6 +149,20 @@ export class RuleBrain {
         if (d < TRADE.r) { const m = this.mind(pid); m.trade = { until: w.t + TRADE.s, killer: attacker ? attacker.pid : null, x: victim.x, y: victim.y, z: victim.z }; m.dirty = true; }
       }
     }
+  }
+
+  // after a kill while holding, the hold spot moves to a new angle at the measured post-kill displacement (gait.js)
+  _afterKill(p, victim) {
+    const w = this.w, m = this.mind(p.pid);
+    const spot = w.ctx.gait.afterKill(w, p, victim, this.rng);
+    if (!spot) return;
+    const keep = (old) => ({ ...spot, yaw: old ? old.yaw : null, place: w.nav.areas[spot.ai].place });
+    const st = m.route && m.route.stops[m.stop];
+    if (this.team === 'CT' && m.setup && m.setup.spot && !this.plan.retake && !m.rotate) m.setup.spot = keep(m.setup.spot);
+    else if (this.team === 'T' && this.plan.phase === 'planted' && m.post) m.post = keep(m.post);
+    else if (this.team === 'T' && st && st.hold && this._reached(p, st)) st.spot = keep(st.spot);
+    else return;
+    m.holdAim = null; m.dirty = true;
   }
 
   // ------------------------------------------------------------------ strategic layer
@@ -889,11 +904,15 @@ export class RuleBrain {
         if (keepPeek) { cmd.peek = body.cmd.peek; cmd.look = body.cmd.look; break; }
         const tgt = (m.trade && w.t < m.trade.until && m.trade.killer != null && w.memory[this.team].enemies.get(m.trade.killer)) || th;
         if (tgt) {
+          // peek execution copied from a pro peek in a similar situation (gait.js peekPlan); without movement.json
+          // the old hand-set choice (wide when healthy or trading, jiggle at low HP or against an AWP)
+          const pp = w.ctx.gait ? w.ctx.gait.peekPlan(w, p, tgt, this.rng) : null;
           const wide = !!(m.trade && w.t < m.trade.until) || p.hp > 60;
-          const kind = p.hp <= 40 || info.enCat === 'sniper' ? 'jiggle' : wide ? 'wide' : 'jiggle';
-          const pk = findPeekSpot(w, p, tgt, { wide: kind === 'wide', maxDist: 260 });
+          const kind = pp ? (pp.back ? 'jiggle' : 'wide') : p.hp <= 40 || info.enCat === 'sniper' ? 'jiggle' : wide ? 'wide' : 'jiggle';
+          const pk = findPeekSpot(w, p, tgt, { wide: kind === 'wide' && (!pp || pp.over > 4), wideExtra: pp ? pp.over : 60, maxDist: 260 });
           if (pk) {
-            cmd.peek = { spot: pk.spot, cover: kind === 'wide' ? null : pk.cover, kind, threat: { x: tgt.x, y: tgt.y, z: tgt.z }, hold: 0.8 + this.rng() * 0.8 };
+            cmd.peek = { spot: pk.spot, cover: kind === 'wide' ? null : pk.cover, kind, threat: { x: tgt.x, y: tgt.y, z: tgt.z }, hold: 0.8 + this.rng() * 0.8,
+              mode: pp ? pp.mode : 'run', dwell: pp && pp.back ? pp.dwell : undefined, profile: pp ? pp.kind : null };
             cmd.look = { at: { x: tgt.x, y: tgt.y, z: tgt.z } };
             m.peekN++; m.lastPeek = w.t;
             break;
