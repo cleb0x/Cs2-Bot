@@ -515,7 +515,7 @@ The thoughts panel shows `intent_probs` (the masked distribution the bot sampled
 
 **Turning the intent into a body command:**
 
-- hold: stay, or go to the hold spot, walking.
+- hold: go to the plan's hold spot, or, when the measured choice holds while the plan moves on, hold the spot where he chose to hold; walking. The gait's measured shuffle and ducking work around that spot (before the merge with the movement pass such holds had no spot, so 71% of the measured hold ticks stood dead still).
 - peek: a peek spot against the threat, executed with the profile of a pro peek from a similar situation (`gait.js` `peekPlan`, see "Movement"); without `movement.json` the old hand-set choice (a wide swing when trading or healthy, a jiggle at HP ≤ 40 or against an AWP).
 - push: go toward the threat or the plan goal. Walk or run is decided by the measured gait (see "Movement"), not by the brain; the brain's own run / walk choices remain only without `movement.json` (and for the learned brain, whose model outputs the mode).
 - fall_back: a cover spot 140-600 u away, out of LOS of all known threats and toward home.
