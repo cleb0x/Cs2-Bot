@@ -3,7 +3,7 @@
 `knowledge.round_knowledge` costs about 6 s per match (awpy line-of-sight). The comms measurement
 (cs2bot/stats/build_comms.py) and the decision dataset (cs2bot/brain/decisions.py) both need it for all 40
 annotated matches, so the expensive part (seen, clear line of sight, sound lists) is stored once per match in
-/home/user/cs2-data/processed/decisions/kn/<match>.pkl (bit-packed, about 1 MB per match) and the cheap
+$CS2_DECISIONS_DIR (default $CS2_PROCESSED/decisions)/kn/<match>.pkl (bit-packed, about 1 MB per match) and the cheap
 derived arrays are rebuilt from the round.
 """
 from __future__ import annotations
@@ -14,12 +14,16 @@ from pathlib import Path
 
 import numpy as np
 
+from cs2bot import paths
+
 from . import constants as C
 from . import knowledge as K
 from . import rounddata as R
 
-CACHE = Path(os.environ.get("CS2_DECISIONS_DIR", "/home/user/cs2-data/processed/decisions")) / "kn"
-VERSION = 1
+# working dir of the callout measurement and the decision model (caches, samples, runs); not in git
+DECISIONS_DIR = Path(os.environ["CS2_DECISIONS_DIR"]).expanduser() if os.environ.get("CS2_DECISIONS_DIR") else paths.PROCESSED / "decisions"
+CACHE = DECISIONS_DIR / "kn"
+VERSION = 2     # 2: rebuilt with the loader fixes of PR #16 (recovered rounds, phantom players)
 
 
 def _pack(b: np.ndarray):

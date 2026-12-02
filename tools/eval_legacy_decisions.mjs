@@ -1,7 +1,7 @@
 // Score the rule brain's former hand-set intent weights (web/js/sim/decide_legacy.js) on the pro val/test
 // decisions, so cs2bot/brain/decisions.py can compare them with the measured model on the same samples.
 //   python -m cs2bot.brain.decisions dump        # writes X_val.f32 / X_test.f32 (+ names) in the run dir
-//   node tools/eval_legacy_decisions.mjs [--run /home/user/cs2-data/processed/decisions/run]
+//   node tools/eval_legacy_decisions.mjs [--run $CS2_DECISIONS_DIR/run]   (default ~/cs2-data/processed/decisions/run)
 // Writes legacy_val.f32 / legacy_test.f32 ([N, 7] probabilities in INTENTS order).
 // The situation the old rules needed is rebuilt from the decision features; what the features do not hold is
 // proxied and listed in docs/SIM.md: the plan's intent (running > 130 u/s -> rotate, else hold; a T carrier within
@@ -9,6 +9,7 @@
 // motion (moving, the old default for unseen enemies), the T 'default' phase (a T more than 1200 u from both sites
 // before the plant), the CT retake timing (own travel at 225 u/s x 1.25 + defuse time) and no peek cooldown.
 import fs from 'node:fs';
+import os from 'node:os';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { makeDuel } from '../web/js/sim/tactics.js';
@@ -17,7 +18,9 @@ import { legacyProbs, INTENTS } from '../web/js/sim/decide_legacy.js';
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const argv = process.argv.slice(2);
 const arg = (k, d) => { const i = argv.indexOf('--' + k); return i >= 0 ? argv[i + 1] : d; };
-const run = arg('run', '/home/user/cs2-data/processed/decisions/run');
+const env = process.env;
+const decDir = env.CS2_DECISIONS_DIR || resolve(env.CS2_PROCESSED || resolve(env.CS2BOT_DATA || resolve(os.homedir(), 'cs2-data'), 'processed'), 'decisions');
+const run = arg('run', resolve(decDir, 'run'));
 const combat = JSON.parse(fs.readFileSync(resolve(root, 'web/data/stats/combat.json'), 'utf8'));
 const duel = makeDuel(combat);
 const names = JSON.parse(fs.readFileSync(resolve(run, 'X_names.json'), 'utf8'));

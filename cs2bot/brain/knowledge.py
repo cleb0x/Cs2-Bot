@@ -80,8 +80,8 @@ def visibility_checker():
     """awpy VisibilityChecker for de_dust2 / awpy-data 2000951 (cached)."""
     global _VC
     if _VC is None:
-        import os
-        os.environ.setdefault("AWPY_DATA_DIR", "/home/user/cs2-data/awpy-data")
+        from cs2bot import paths
+        paths.set_awpy_env()
         from awpy import VisibilityChecker
         _VC = VisibilityChecker("de_dust2", version=2000951)
     return _VC

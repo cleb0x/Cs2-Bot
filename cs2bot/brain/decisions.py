@@ -22,17 +22,19 @@ from __future__ import annotations
 import argparse
 import json
 import math
-import os
 import time
 from pathlib import Path
 
 import numpy as np
 
+from cs2bot import paths
+
 from . import constants as C
+from . import kcache
 from . import knowledge as K
 
 FEATURE_VERSION = "decide-features-v1"
-OUT_DIR = Path(os.environ.get("CS2_DECISIONS_DIR", "/home/user/cs2-data/processed/decisions"))
+OUT_DIR = kcache.DECISIONS_DIR      # $CS2_DECISIONS_DIR, default $CS2_PROCESSED/decisions (samples, runs)
 FOURIER_F = (1.0, 2.0, 4.0, 8.0)
 WGROUPS = ("pistol", "smg", "rifle", "sniper", "other")
 # contact gate (the situations in which the rule brain lets the measured model choose instead of the plan)
@@ -451,7 +453,7 @@ def _build_one(mid, split, force):
 def cmd_build(args):
     from concurrent.futures import ProcessPoolExecutor
     from cs2bot.data import load as L
-    os.environ.setdefault("AWPY_DATA_DIR", "/home/user/cs2-data/awpy-data")
+    paths.set_awpy_env()
     lm = L.list_matches()
     lm = lm[lm.split != "extra"]
     if args.limit:
@@ -493,7 +495,7 @@ def cmd_brainprobs(args):
     from .dataset import side_samples
     from .export import load_model_json
     from . import samples as S
-    os.environ.setdefault("AWPY_DATA_DIR", "/home/user/cs2-data/awpy-data")
+    paths.set_awpy_env()
     C.CALL_DELAY_S = float(args.delay)
     model, doc = load_model_json(args.model)
     assert doc.get("feature_version") == C.FEATURE_VERSION, (doc.get("feature_version"), C.FEATURE_VERSION)

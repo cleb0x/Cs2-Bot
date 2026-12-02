@@ -3,16 +3,16 @@ from __future__ import annotations
 
 import copy
 import json
-import os
 
 import numpy as np
 import pytest
 
+from cs2bot import paths
 from cs2bot.brain import constants as C
 from cs2bot.brain import decisions as D
 from cs2bot.brain import knowledge as K
 
-HAVE_DATA = os.path.isdir("/home/user/cs2-data/hf/labels")
+HAVE_DATA = (paths.HF_DIR / "labels").is_dir()
 data = pytest.mark.skipif(not HAVE_DATA, reason="no pro data")
 
 

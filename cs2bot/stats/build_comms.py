@@ -1,6 +1,6 @@
 """Measure how information spreads inside a pro team (callouts) -> web/data/stats/comms.json.
 
-    /home/user/cs2-venv/bin/python -m cs2bot.stats.build_comms [--limit N] [--jobs 2] [--no-cache]
+    python -m cs2bot.stats.build_comms [--limit N] [--jobs 2] [--no-cache]
 
 Data: the 40 annotated matches (cs2bot.data.load.list_matches(), never the extras), rounds usable by the brain
 (cs2bot.brain.rounddata). Perception uses the brain's knowledge rules at 16 Hz (seen: frustum + static line of
@@ -36,6 +36,7 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 
+from cs2bot import paths
 from cs2bot.brain import constants as BC
 from cs2bot.brain import kcache
 from cs2bot.brain import knowledge as K
@@ -45,7 +46,7 @@ from cs2bot.data import load as L
 from . import common as SC
 
 OUT = SC.OUT_DIR / "comms.json"
-CACHE = Path(os.environ.get("CS2_DECISIONS_DIR", "/home/user/cs2-data/processed/decisions")) / "comms"
+CACHE = kcache.DECISIONS_DIR / "comms"
 VERSION = 4
 STEP = BC.TICK_RATE // BC.KNOWLEDGE_HZ          # 4 ticks per knowledge step
 W_NEW = 5 * BC.KNOWLEDGE_HZ                     # 5 s without team perception -> new information
@@ -415,7 +416,7 @@ def main(argv=None) -> int:
     ap.add_argument("--no-cache", action="store_true")
     ap.add_argument("--out", default=str(OUT))
     args = ap.parse_args(argv)
-    os.environ.setdefault("AWPY_DATA_DIR", "/home/user/cs2-data/awpy-data")
+    paths.set_awpy_env()
     ms = SC.matches(limit=args.limit)
     t0 = time.time()
     with ProcessPoolExecutor(max_workers=args.jobs) as ex:
