@@ -344,9 +344,9 @@ await test('bomb: plant 3.125 s, explosion at mp_c4timer 40 s, defuse 5 s with k
 });
 
 // ------------------------------------------------------------------ determinism
-await test('determinism: same seed -> identical round; other seed -> different round', async () => {
-  const run = async (seed) => {
-    const sim = await createSim({ ctx });
+await test('determinism: same seed -> identical round, whatever ran before in the same context; other seed -> different round', async () => {
+  const run = async (seed, c0 = ctx) => {
+    const sim = await createSim({ ctx: c0 });
     sim.loadScenario(await scenario('full_round_rifles'), { seed });
     sim.run();
     const w = sim.world;
@@ -355,6 +355,14 @@ await test('determinism: same seed -> identical round; other seed -> different r
   const a = await run(7), b = await run(7), c = await run(8);
   assert.equal(a, b);
   assert.notEqual(a, c);
+  // no state carried between rounds through the shared context (e.g. a geometry cache whose entries depend on the
+  // exact positions of the round that filled them): seed 17 in a fresh context and after seeds 15 and 16 in another
+  // fresh context is the same round (these seeds differed with the former context-wide appearance-point cache)
+  const fresh = () => loadContext({ base: root + '/web/', fetch: fetchFs });
+  const x = await run(17, await fresh());
+  const ctx3 = await fresh();
+  await run(15, ctx3); await run(16, ctx3);
+  assert.equal(await run(17, ctx3), x, 'seed 17 after seeds 15 and 16 differs from seed 17 alone');
   // the compared rounds include every grenade type
   const types = new Set(JSON.parse(a).ev.map((e) => e.type));
   for (const k of ['smoke', 'flash', 'he', 'molotov', 'molotov_end']) assert.ok(types.has(k), `determinism round without ${k}`);

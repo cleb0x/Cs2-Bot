@@ -918,7 +918,7 @@ export class RuleBrain {
   // where an enemy at `src` coming toward p would first become visible (nav path, static LOS; tactics.js)
   _appear(p, src, grid = 32) {
     const w = this.w;
-    const cache = w.ctx.appearCache || (w.ctx.appearCache = new Map());
+    const cache = w.appearCache || (w.appearCache = new Map());
     return appearancePoint(w, { x: src.x, y: src.y, z: src.z }, { x: p.x, y: p.y, z: p.z, ai: p.ai }, { x: p.x, y: p.y, z: p.z + (p.ducking ? 46 : 64) }, { cache, grid });
   }
 
