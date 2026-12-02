@@ -834,7 +834,9 @@ export class RuleBrain {
         }
       }
       if (I.state === 'flash' && w.t >= I.goAt) I.state = 'go';
-      if (I.state === 'flash') return { intent: 'hold', goal: { x: p.x, y: p.y, z: p.z }, holdYaw: I.spot.yaw, mode: 'walk' };
+      // waiting for his own flash to pop: look toward the spot he is about to take (the spot's measured yaw is for the
+      // spot itself; from here it can face a wall). The flash reaction (body.js) turns him away if it would blind him.
+      if (I.state === 'flash') return { intent: 'hold', goal: { x: p.x, y: p.y, z: p.z }, look: { x: I.spot.x, y: I.spot.y, z: I.spot.z }, mode: 'walk' };
       if (I.state !== 'pending' && (m.rotate || near(p, 700) >= 2 || (body && body.hurtBy && w.t - body.hurtBy.t < 2))) I.state = 'done';
       const d = Math.hypot(p.x - I.spot.x, p.y - I.spot.y);
       if (I.state === 'go' && d < 70) { I.state = 'hold'; I.until = w.t + I.hold; }
@@ -996,7 +998,18 @@ export class RuleBrain {
       if (m) m.w += o.w; else merged.push({ ...o, yaw: ay });
     }
     merged.sort((a, b) => b.w - a.w);
-    return merged.length > 1 && this.rng() < 0.3 ? merged[1] : merged[0];
+    return merged;
+  }
+
+  // a signature of what the team knows about the enemies (latest information time, known deaths): crosshair
+  // placement is re-evaluated when it changes (a reason to look elsewhere), not on a timer
+  _memSig() {
+    const w = this.w;
+    if (this._sigT === w.tick) return this._sig;
+    let s = 0;
+    for (const e of w.memory[this.team].enemies.values()) s += e.dead ? 1e6 : e.source === 'none' ? 0 : e.t;
+    this._sigT = w.tick; this._sig = s;
+    return s;
   }
 
   // Crosshair placement: threat (team memory) > hold yaw (measured) > likely angle (measured enemy holds) > path
@@ -1008,46 +1021,60 @@ export class RuleBrain {
       const A = m.thAim;
       if (!A || A.pid !== th.pid || w.t - A.t > 0.5 || Math.hypot(A.x - th.x, A.y - th.y) > 100) {
         const a = this._appear(p, th);
-        m.thAim = { pid: th.pid, x: th.x, y: th.y, t: w.t, at: a ? { x: a.x, y: a.y, z: a.z } : null };
+        m.thAim = { pid: th.pid, x: th.x, y: th.y, t: w.t, at: a ? { x: a.x, y: a.y, z: a.z } : { x: th.x, y: th.y, z: th.z }, sig: this._memSig() };
       }
-      return { at: m.thAim.at || { x: th.x, y: th.y, z: th.z } };
+      m.thAim.sig = this._memSig();
+      return { at: m.thAim.at };
     }
     if (plan.look) return { at: plan.look };
+    // the threat's information is no longer fresh (> 3 s): keep watching his corner while the team learns nothing new
+    // (up to 8 s, as the memory weight of the hold candidates) instead of turning back on a timer
+    const T0 = m.thAim;
+    if (T0 && T0.at && w.t - T0.t < 8 && T0.sig === this._memSig() && !(th && th.visible)) return { at: T0.at };
+    // Commit to one appearance point until there is a reason to change (docs/SIM.md "Crosshair placement"): the team
+    // learned something new about the enemies (re-evaluated at most every 0.5 s), the point is no longer valid from
+    // here (out of the hold cone / behind the walk direction / too close), or 3 s passed while moving (own position).
+    // A new point replaces the current one only if it is clearly more likely (x 1.5, hysteresis).
+    const sig = this._memSig();
     if (plan.intent === 'hold' && plan.holdYaw != null && Math.hypot(p.x - plan.goal.x, p.y - plan.goal.y) < 120) {
       // holding: pre-aim where an enemy would first appear (appearance points of remembered enemies and of the
-      // measured enemy spots, within 60 deg of the measured hold yaw), re-chosen every 1.5-4 s (pros switch
-      // between the angles of their position); else the most likely visible spot, else the measured yaw
-      if (!m.holdAim || w.t > m.holdAim.until) {
-        let a = this._holdAngle(p, plan.holdYaw);
-        if (!a) {
-          const spots = w.bomb.state === 'planted' ? this.angleSpotsPost : this.angleSpots;
-          a = likelyAngle(w, p, plan.holdYaw, w.memory[this.team], spots, { cone: 55, maxLos: 10 });
+      // measured enemy spots, within 60 deg of the measured hold yaw); else the most likely visible spot, else the yaw
+      const H = m.holdAim;
+      const due = !H || H.yaw0 !== plan.holdYaw || (H.sig !== sig && w.t - H.t >= 0.5);
+      if (due) {
+        const list = this._holdAngle(p, plan.holdYaw) || [];
+        let pick = list[0] || null;
+        if (H && H.at && list.length) {
+          const ay = Math.atan2(H.at.y - p.y, H.at.x - p.x) * R2D;
+          const cur = list.find((q) => Math.abs(wrap180(q.yaw - ay)) < 6);
+          if (cur && !(list[0].w > 1.5 * cur.w)) pick = cur;
         }
-        m.holdAim = { at: a ? { x: a.x, y: a.y, z: a.z } : null, d: (this.rng() - 0.5) * 16, until: w.t + 1.5 + this.rng() * 2.5 };
+        if (!pick && H && H.at && H.yaw0 === plan.holdYaw) pick = H.at;
+        if (!pick) {
+          const spots = w.bomb.state === 'planted' ? this.angleSpotsPost : this.angleSpots;
+          pick = likelyAngle(w, p, plan.holdYaw, w.memory[this.team], spots, { cone: 55, maxLos: 10 });
+        }
+        m.holdAim = { at: pick ? { x: pick.x, y: pick.y, z: pick.z } : null, yaw0: plan.holdYaw, sig, t: w.t };
       }
       if (m.holdAim.at) return { at: m.holdAim.at };
-      return { yaw: wrap180(plan.holdYaw + m.holdAim.d), pitch: 0 };
+      return { yaw: plan.holdYaw, pitch: 0 };
     }
-    // moving or holding without a measured yaw: likely enemy angle in front, re-chosen every 0.4-0.8 s; the
-    // current angle is kept (hysteresis, up to 1.6 s) while it stays in front and farther than 250 u
-    if (w.t - m.lastAngleT > 0.4 + this.rng() * 0.4) {
-      const body = w.bodies.get(p.pid);
-      let facing = p.yaw;
-      if (body && body.path && body.pathIdx < body.path.length) {
-        const q = body.path[Math.min(body.path.length - 1, body.pathIdx)];
-        facing = Math.atan2(q[1] - p.y, q[0] - p.x) * R2D;
-      } else if (plan.holdYaw != null) facing = plan.holdYaw;
-      const cone = plan.intent === 'hold' ? 120 : 110;
-      const A = m.angle;
-      const keep = A && w.t - (m.angleSince ?? -9) < 1.6 && Math.hypot(A.x - p.x, A.y - p.y) > 250 &&
-        Math.abs(wrap180(Math.atan2(A.y - p.y, A.x - p.x) * R2D - facing)) < cone;
-      m.lastAngleT = w.t;
-      if (!keep) {
-        const spots = w.bomb.state === 'planted' ? this.angleSpotsPost : this.angleSpots;
-        const a = likelyAngle(w, p, facing, w.memory[this.team], spots, { cone, maxLos: 12 });
-        m.angle = a ? { x: a.x, y: a.y, z: a.z } : null;
-        m.angleSince = w.t;
-      }
+    // moving or holding without a measured yaw: the most likely enemy point in front (path direction)
+    const body = w.bodies.get(p.pid);
+    let facing = p.yaw;
+    if (body && body.path && body.pathIdx < body.path.length) {
+      const q = body.path[Math.min(body.path.length - 1, body.pathIdx)];
+      facing = Math.atan2(q[1] - p.y, q[0] - p.x) * R2D;
+    } else if (plan.holdYaw != null) facing = plan.holdYaw;
+    const cone = plan.intent === 'hold' ? 120 : 110;
+    const A = m.angle;
+    const valid = A && Math.hypot(A.x - p.x, A.y - p.y) > 250 && Math.abs(wrap180(Math.atan2(A.y - p.y, A.x - p.x) * R2D - facing)) < cone;
+    const due = !valid || (m.angleSig !== sig && w.t - m.lastAngleT >= 0.5) || w.t - m.lastAngleT >= 3;
+    if (due && w.t - m.lastAngleT >= 0.25) {
+      const spots = w.bomb.state === 'planted' ? this.angleSpotsPost : this.angleSpots;
+      const a = likelyAngle(w, p, facing, w.memory[this.team], spots, { cone, maxLos: 12 });
+      m.lastAngleT = w.t; m.angleSig = sig;
+      if (!valid || (a && (!m.angleS || a.s > 1.5 * m.angleS))) { m.angle = a ? { x: a.x, y: a.y, z: a.z } : null; m.angleS = a ? a.s : 0; }
     }
     if (m.angle) return { at: m.angle };
     if (plan.holdYaw != null) return { yaw: plan.holdYaw, pitch: 0 };
