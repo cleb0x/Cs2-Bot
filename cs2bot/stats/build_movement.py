@@ -1,7 +1,7 @@
 """How pros drive the CS movement physics: speed and stance choices from what the team knows, stops,
 holds, repositioning, peeks and path geometry (docs/SIM.md "Movement").
 
-    python -m cs2bot.stats.build_movement            # web/data/stats/movement.json (about 4 min)
+    python -m cs2bot.stats.build_movement            # web/data/stats/movement.json (about 2 min cached, 8 min fresh)
     python -m cs2bot.stats.build_movement --limit 3  # a few matches per split (smoke run)
 
 Inputs: the 40 annotated matches (cs2bot.data.load.list_matches(), splits by match). Mechanism parameters
@@ -17,7 +17,7 @@ Path geometry (path-length ratio against the nav shortest path, clearance at the
 computed by tools/movement_geometry.mjs with the simulator's own NavMesh code (web/js/sim/nav.js), on the
 same windows for pros (exported here) and bots (web/js/sim/movestats.js), so both sides use one definition.
 
-Per-match samples are cached in /home/user/cs2-data/processed/stats/movement/ (--no-cache recomputes).
+Per-match samples are cached in <processed>/stats/movement/ (cs2bot/paths.py; --no-cache recomputes).
 """
 from __future__ import annotations
 
@@ -31,6 +31,7 @@ from pathlib import Path
 import numpy as np
 import polars as pl
 
+from cs2bot.attribution import ATTRIBUTION
 from cs2bot.brain import constants as BC
 from cs2bot.brain import knowledge as K
 from cs2bot.brain import rounddata as RD
@@ -978,6 +979,7 @@ def main(argv=None) -> int:
         ids = lm[lm.split == sp].match_id.tolist()
         ml += [(m, sp) for m in (ids[:args.limit] if args.limit else ids)]
     out = build(ml, use_cache=not args.no_cache)
+    out.update(ATTRIBUTION)
     Path(args.out).write_text(json.dumps(out, separators=(",", ":")))
     print(f"wrote {args.out} ({Path(args.out).stat().st_size / 1e6:.2f} MB)")
     return 0

@@ -324,7 +324,13 @@ export class Body {
     }
     const lk = this.cmd.look;
     if (lk || (this.path && this.pathIdx < this.path.length)) this.restYaw = null;
-    if (lk && lk.at) return { ang: angTo(lk.at.x, lk.at.y, (lk.at.z ?? p.z) + 56), engage: false };
+    if (lk && lk.at) {
+      // tapping the keys while holding an area (gait.js shuffle), the view stays on the line from the hold spot: no
+      // re-aim for the parallax of a few units (docs/SIM.md "Movement")
+      const o = this.gait && this.gait.sh ? this.gait.sh.goal : null;
+      if (o) return { ang: [Math.atan2(lk.at.y - o.y, lk.at.x - o.x) * R2D, -Math.atan2((lk.at.z ?? p.z) + 56 - ez, Math.hypot(lk.at.x - o.x, lk.at.y - o.y)) * R2D], engage: false };
+      return { ang: angTo(lk.at.x, lk.at.y, (lk.at.z ?? p.z) + 56), engage: false };
+    }
     if (lk && lk.yaw != null) return { ang: [lk.yaw, lk.pitch ?? 0], engage: false };
     // default: look along the path, ~300 u ahead
     if (this.path && this.pathIdx < this.path.length) {
