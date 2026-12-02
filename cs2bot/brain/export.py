@@ -87,7 +87,7 @@ def load_model_json(path) -> tuple[BrainNet, dict]:
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--ckpt", required=True)
-    ap.add_argument("--eval", default=None, help="evaluate.py --out JSON to embed (metrics + probes)")
+    ap.add_argument("--eval", nargs="*", default=None, help="evaluate.py --out JSON file(s) to embed (metrics per split + probes)")
     ap.add_argument("--out", default=str(DEFAULT_OUT))
     ap.add_argument("--fp16", action="store_true")
     args = ap.parse_args(argv)
@@ -103,9 +103,11 @@ def main(argv=None) -> int:
         ms_per_batch=summ.get("ms_per_batch_median"), batch_size=cfg.get("batch_size"), lr=cfg.get("lr"),
         loss_weights=cfg.get("loss_weights"), intent_class_weights=ck.get("intent_weights"), stop_reason=summ.get("stop_reason")))
     if args.eval:
-        ev = json.loads(Path(args.eval).read_text())
-        meta["metrics"] = dict(split=ev.get("split"), matches=ev.get("matches"), **ev.get("metrics", {}))
-        meta["probes"] = ev.get("probes", [])
+        meta["metrics"] = {}
+        for f in args.eval:
+            ev = json.loads(Path(f).read_text())
+            meta["metrics"][ev.get("split")] = dict(matches=ev.get("matches"), **ev.get("metrics", {}))
+            meta["probes"] = ev.get("probes", [])
     info = export(model, meta, Path(args.out), args.fp16)
     print(json.dumps(info))
     return 0
