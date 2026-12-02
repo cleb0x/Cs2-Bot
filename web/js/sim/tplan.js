@@ -18,7 +18,7 @@
 // Re-plan: after the first bot steps onto the target site and before the plant, the team switches to the other site
 // with the measured hazard (tplans.json switch.sim: pros' rate of a first entry onto the other site after the commit).
 //
-//   const TP = prepareTPlans(doc, ctx)             // once per context (null without tplans.json)
+//   const TP = prepareTPlans(doc, ctx)             // once per context (tplans.json is required)
 //   const planner = new TPlanner(brain, TP)        // per rule brain (T)
 //   planner.init(mine) -> plan                     // at the first tick of the round
 //   planner.team()                                 // 8 Hz team layer: site entry, switch hazard
@@ -27,7 +27,7 @@
 const SITES = ['A', 'B'];
 
 export function prepareTPlans(doc, ctx) {
-  if (!doc || !doc.library || !doc.library.length) return null;
+  if (!doc || !doc.library || !doc.library.length) throw new Error('sim: tplans.json has no plan library');
   const nav = ctx.nav;
   const places = doc.places;
   const snap = (x, y, z) => nav.nearest(x, y, z, 160) || nav.nearest(x, y, z, 400, { twoWay: true });
