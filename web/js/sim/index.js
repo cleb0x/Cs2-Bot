@@ -26,6 +26,7 @@ import { makeDuel, arrivalSampler } from './tactics.js';
 import { makeBelief } from './belief.js';
 import { K as KNOWLEDGE } from '../brain/knowledge.js';
 import { makeGait } from './gait.js';
+import { makeCtPlans } from './ctplan.js';   // [ct-plans]
 
 export { DT, TICK_HZ };
 export const BRAINS = ['rules', 'learned'];
@@ -37,6 +38,7 @@ const FILES = {
   model: 'data/brain/model.json', scenarios: 'data/scenarios/', proRef: 'data/sim/pro_reference.json',
   utility: 'data/stats/utility.json', aim: 'data/stats/aim.json',
   movement: 'data/stats/movement.json',
+  ctplans: 'data/stats/ctplans.json',   // [ct-plans]
 };
 
 // Build a fetch-like function from an injected file reader (Node): readFile(path) -> Promise<Buffer|Uint8Array>.
@@ -66,8 +68,8 @@ export async function loadContext(opts = {}) {
     if (!r.ok) throw new Error(`sim: cannot load ${base + FILES[k]} (${r.status})`);
     return r.json();
   };
-  const [map, navJson, weapons, constants, combat, heatmaps, aim] = await Promise.all(
-    ['map', 'nav', 'weapons', 'constants', 'combat', 'heatmaps', 'aim'].map(getJSON));
+  const [map, navJson, weapons, constants, combat, heatmaps, aim, ctplans] = await Promise.all(
+    ['map', 'nav', 'weapons', 'constants', 'combat', 'heatmaps', 'aim', 'ctplans'].map(getJSON));
   // optional: pro round outcomes (tools/sim_pro_reference.py); the T plan times its execute with the plant times
   let proRef = opts.proRef ?? null;
   if (!proRef) { try { const r = await f(base + FILES.proRef); if (r.ok) proRef = await r.json(); } catch { proRef = null; } }
@@ -95,6 +97,8 @@ export async function loadContext(opts = {}) {
     movement: movement || null, gait: makeGait(movement),
   };
   ctx.spots = buildSpots({ nav, map, heatmaps });
+  // [ct-plans] the CT plan layer and the throw choices measured from pro rounds (cs2bot/stats/build_ctplans.py)
+  ctx.ctplans = makeCtPlans(ctplans, nav);
   ctx.belief = makeBelief(ctx.spots, nav);
   return ctx;
 }

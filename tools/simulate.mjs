@@ -8,6 +8,7 @@ import { fileURLToPath } from 'node:url';
 import { createSim, makeFileFetch } from '../web/js/sim/index.js';
 import { attachRecorder, Aggregator, proReference } from '../web/js/sim/recorder.js';
 import { attachMoveRecorder, movementSummary, movementReference } from '../web/js/sim/movestats.js';
+import { attachCtMetrics, ctPlanSummary } from '../web/js/sim/ctmetrics.js';
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const argv = process.argv.slice(2);
@@ -35,10 +36,12 @@ let ticks = 0, simMs = 0;
 const wall0 = performance.now();
 let decideMs = 0, decideN = 0;
 const moveRecs = [];
+const ctRecs = [], ctThrows = [];
 for (let i = 0; i < rounds; i++) {
   await sim.loadScenarioByName(scenario, { seed: seed0 + i });
   const rec = attachRecorder(sim.world, { labels: !flag('no-labels') });
   const mrec = flag('no-movement') ? null : attachMoveRecorder(sim.world, sim.ctx.movement);
+  const crec = attachCtMetrics(sim.world);
   const t0 = performance.now();
   sim.run();
   simMs += performance.now() - t0;
@@ -47,6 +50,12 @@ for (let i = 0; i < rounds; i++) {
   const r = rec.finish();
   agg.add(r);
   if (mrec) moveRecs.push(mrec.finish());
+  if (crec) {
+    ctRecs.push(crec.finish());
+    const th = {};
+    for (const b of sim.world.brainList) if (b.util && b.util.stats) th[b.team] = b.util.stats.reactive_def;
+    ctThrows.push(th);
+  }
   if (!quiet) console.log(`round ${i + 1}/${rounds} seed ${seed0 + i}: ${r.winner} ${r.reason} ${r.duration.toFixed(1)} s` + (r.plant_site ? ` plant ${r.plant_site} @ ${r.plant_t.toFixed(1)}` : '') + `, ${r.kills.length} kills`);
 }
 const wall = (performance.now() - wall0) / 1000;
@@ -58,6 +67,11 @@ const summary = agg.summary({
 });
 summary.reference = proReference(sim.ctx.combat, sim.ctx.proRef, sim.scenario.reference || 'all', sim.ctx.utility, sim.ctx.behaviour, sim.ctx.aim);
 if (moveRecs.length) { summary.movement = movementSummary(moveRecs, sim.ctx.nav); summary.reference.movement = movementReference(sim.ctx.movement); }
+if (ctRecs.length) {
+  summary.ct_plans = ctPlanSummary(ctRecs, ctThrows);
+  const V = sim.ctx.ctplans.doc;
+  summary.reference.ct_plans = { ...V.validation.all, reactive_throws_per_round: V.throws.per_round, source: 'web/data/stats/ctplans.json (40 matches)' };
+}
 if (out) {
   const p = resolve(root, out);
   await fs.mkdir(dirname(p), { recursive: true });
@@ -91,6 +105,12 @@ if (summary.utility) {
   for (const s of ['T', 'CT']) console.log(`grenades/round ${s.padEnd(2)} ${JSON.stringify(u.per_round[s])}` + (ru ? ` (pro ${JSON.stringify(ru.per_round[s])})` : ''));
   console.log(`enemies blinded/flash ${JSON.stringify(u.enemies_blinded_per_flash)} team ${JSON.stringify(u.teammates_blinded_per_flash)}; enemy blind p50 ${u.enemy_blind_s.p50} s` + (ru ? ` (pro ${JSON.stringify(ru.enemies_blinded_per_flash)} team ${JSON.stringify(ru.teammates_blinded_per_flash)}, p50 ${JSON.stringify(ru.enemy_blind_s.p50)})` : ''));
   console.log(`HE dmg/round ${JSON.stringify(u.he_enemy_damage_per_round)}, fire dmg/round ${JSON.stringify(u.fire_enemy_damage_per_round)}` + (ru ? ` (pro ${JSON.stringify(ru.he_enemy_damage_per_round)}, ${JSON.stringify(ru.fire_enemy_damage_per_round)})` : ''));
+}
+if (summary.ct_plans) {
+  const c = summary.ct_plans, rc = summary.reference.ct_plans;
+  const q = (x) => (x ? `${x.p25}/${x.p50}/${x.p75}` : '-');
+  console.log(`CT rotations/round ${c.rotations_per_round} (pro ${rc.rotations_per_round}), rounds with one ${c.rounds_with_rotation} (pro ${rc.rounds_with_rotation}); start p25/50/75 ${q(c.rotation_start_s)} (pro ${q(rc.rotation_start_s)}) s; after first info ${q(c.rotation_after_first_info_s)} (pro ${q(rc.rotation_after_first_info_s)}) s`);
+  for (const s of ['T', 'CT']) console.log(`reactive throws/round ${s.padEnd(2)} ${JSON.stringify(c.reactive_throws_per_round[s])} (pro ${JSON.stringify(rc.reactive_throws_per_round[s])})`);
 }
 if (summary.behaviour) {
   const b = summary.behaviour, rb = summary.reference.behaviour || {};
