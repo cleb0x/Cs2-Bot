@@ -892,10 +892,11 @@ def cmd_export(args):
                layers=layers, params=res["params"]["mlp"], trained_on=res["n"], metrics=slim,
                source="cs2bot/brain/decisions.py (fit on the train split, early stopping on val; docs/SIM.md)")
     doc.update(ATTRIBUTION)
-    EXPORT.parent.mkdir(parents=True, exist_ok=True)
+    out = Path(args.out) if getattr(args, "out", None) else EXPORT
+    out.parent.mkdir(parents=True, exist_ok=True)
     txt = json.dumps(doc, separators=(",", ":"))
-    EXPORT.write_text(txt)
-    print(dict(path=str(EXPORT), bytes=len(txt), params=doc["params"]))
+    out.write_text(txt)
+    print(dict(path=str(out), bytes=len(txt), params=doc["params"]))
 
 
 def load_export(path=EXPORT):
@@ -1070,7 +1071,8 @@ def main(argv=None) -> int:
     t.add_argument("--drop", nargs="*", default=list(DEFAULT_DROP), help="feature names the models do not read (still computed); --drop with no names = every input")
     sub.add_parser("dump")
     sub.add_parser("eval")
-    sub.add_parser("export")
+    ex = sub.add_parser("export")
+    ex.add_argument("--out", default=None, help="default web/data/brain/decisions.json")
     fg = sub.add_parser("figure")
     fg.add_argument("--out", default=str(C.ROOT / "docs" / "img" / "decisions_examples.png"))
     args = ap.parse_args(argv)

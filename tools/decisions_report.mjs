@@ -6,6 +6,10 @@
 // when the brain exposes them, how decisions were taken (measured model in contact / plan intent otherwise).
 // Also asks the ten_hp_corner CT (P5) what it would do (one tick, as the Sandbox's Ask-the-bot sliders do).
 // --root runs another checkout (for a 'before' baseline); the tool only uses the public sim API.
+// --decisions file.json runs another export of the decision model (e.g. the all-inputs model:
+//   CS2_DECISIONS_RUN=run_allinputs python -m cs2bot.brain.decisions export --out file.json);
+// --summary file.json also writes the runner summary of the same rounds (the format of tools/simulate.mjs);
+// --no-probe skips the ten_hp_corner probe.
 import fs from 'node:fs/promises';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -15,11 +19,13 @@ const argv = process.argv.slice(2);
 const arg = (k, d) => { const i = argv.indexOf('--' + k); return i >= 0 && argv[i + 1] && !argv[i + 1].startsWith('--') ? argv[i + 1] : d; };
 const root = resolve(arg('root', here));
 const rounds = +arg('rounds', 20), seed0 = +arg('seed', 1), scenario = arg('scenario', 'full_round_rifles');
-const out = arg('out', null);
+const out = arg('out', null), summaryOut = arg('summary', null), decisionsFile = arg('decisions', null);
+const probe = !argv.includes('--no-probe');
 const { createSim, makeFileFetch } = await import(resolve(root, 'web/js/sim/index.js'));
 const { attachRecorder, Aggregator } = await import(resolve(root, 'web/js/sim/recorder.js'));
 
-const sim = await createSim({ base: root + '/web/', fetch: makeFileFetch((p) => fs.readFile(p)) });
+const decisions = decisionsFile ? JSON.parse(await fs.readFile(resolve(decisionsFile), 'utf8')) : undefined;
+const sim = await createSim({ base: root + '/web/', fetch: makeFileFetch((p) => fs.readFile(p)), decisions });
 const agg = new Aggregator(sim.ctx);
 const TRADE_S = 5;
 const res = { rounds, seed: seed0, scenario, deaths: 0, traded: 0, kills: 0, by_side: { T: { deaths: 0, traded: 0 }, CT: { deaths: 0, traded: 0 } },
@@ -59,6 +65,8 @@ for (let i = 0; i < rounds; i++) {
   res.kills += kills.length;
 }
 const s = agg.summary({ scenario, brains: { T: 'rules', CT: 'rules' }, seed: seed0 });
+if (summaryOut) { await fs.mkdir(dirname(resolve(summaryOut)), { recursive: true }); await fs.writeFile(resolve(summaryOut), JSON.stringify(s)); }
+res.decisions_model = decisionsFile ? { file: decisionsFile, dropped_inputs: decisions.dropped_inputs ?? null } : 'default';
 const o = s.outcomes;
 res.wall_s = Math.round((performance.now() - wall0) / 100) / 10;
 res.outcomes = { t_win: o.t_win, plant_rate: o.plant_rate, site_A: o.site_split.A, reasons: o.reasons, duration_mean: o.duration.mean, kills_per_round: o.kills_per_round };
@@ -84,6 +92,7 @@ async function ask(hp, left) {
   const d = sim.state().debug.players[5];
   return { hp: p5.hp, left: Math.round((sc.bomb.planted_t + 40 - sc.t) * 10) / 10, intent: d.intent, probs: d.intent_probs };
 }
+if (probe) {
 res.ten_hp = [];
 for (const [hp, left] of [[10, 15], [100, 15], [10, 5], [10, 35], [50, 15]]) res.ten_hp.push(await ask(hp, left));
 // what the 10 HP CT actually does over 30 rounds (seed 1..30): picks in the first 3 s and the outcome
@@ -99,6 +108,7 @@ for (let i = 0; i < 30; i++) {
   ends[k] = (ends[k] || 0) + 1;
 }
 res.ten_hp_run = { first_3s_picks: norm(picks), endings: ends };
+}
 
 console.log(JSON.stringify(res, null, 1));
 if (out) { await fs.mkdir(dirname(resolve(out)), { recursive: true }); await fs.writeFile(resolve(out), JSON.stringify(res, null, 1)); }
