@@ -28,26 +28,26 @@ export const HEAD_Z = 66.0, CHEST_Z = 48.0, CROUCH_DROP = 18.0;
 // hand 117.78 / 119.81, left/right as listed. Radii, centres and axes are PROXIES (no public CS2 dump): body
 // proportions of the 72-unit player in a rifle-holding pose; each capsule's segment length is solved from its cited
 // area, L = (A - 4 pi r^2) / (2 pi r), so every capsule keeps the CS2 surface area. Three choices were FITTED to
-// 26,707 recorded pro shots (tools/aim_ballistics.mjs --fit, hitgroup log-likelihood, docs/SIM.md): spine_3 sits at
-// 61 (was 53) and spine_2 at 50 (was 48), so from the front the upper chest covers the neck and chin; the arms sit
-// 6 units further back (less in front of the chest); spine_1 counts as chest (CS:GO's hitgroup of that bone is not
-// documented). With them the predicted head share of pro hits is 9.2% against 9.3% measured (22.9% with the
-// anatomical guess).
+// 57,322 recorded pro shots with an enemy within 10 deg of the crosshair (tools/aim_ballistics.mjs --fit, hitgroup
+// log-likelihood, docs/SIM.md "Ballistics validation"): the upper chest (spine_3) sits at 59 (anatomical guess 53)
+// and spine_2 at 52 (48), so from the front the upper chest covers the neck and chin, and spine_1 counts as chest
+// (CS:GO's hitgroup of that bone is not documented). Head share of the pro hits: 12.9% predicted, 13.2% measured
+// (20% with the anatomical guess).
 // Local frame: x forward (yaw), y left, z up, origin at the feet. [bone, group, area, r, standCentre, standAxis, crouchCentre, crouchAxis]
 const B = [
   ['head_0', 'head', 361.39, 4.2, [-0.5, 0, 66.0], [0.1, 0, 1], [-0.5, 0, 48.0], [0.1, 0, 1]],
   ['neck_0', 'neck', 185.04, 3.0, [-0.9, 0, 58.4], [0.05, 0, 1], [-0.4, 0, 40.4], [0.2, 0, 1]],
-  ['spine_3', 'chest', 691.15, 5.8, [-0.8, 0, 61.0], [0, 1, 0], [1.2, 0, 43.0], [0, 1, 0]],
-  ['spine_2', 'chest', 802.49, 6.3, [-0.4, 0, 50.0], [0, 1, 0], [1.6, 0, 32.0], [0, 1, 0]],
+  ['spine_3', 'chest', 691.15, 5.8, [-0.8, 0, 59.0], [0, 1, 0], [1.2, 0, 41.0], [0, 1, 0]],
+  ['spine_2', 'chest', 802.49, 6.3, [-0.4, 0, 52.0], [0, 1, 0], [1.6, 0, 34.0], [0, 1, 0]],
   ['spine_1', 'chest', 727.64, 6.0, [0, 0, 43.5], [0, 1, 0], [1.5, 0, 26.5], [0, 1, 0]],
   ['spine_0', 'stomach', 686.12, 5.8, [0, 0, 39.5], [0, 1, 0], [0.8, 0, 23.5], [0, 1, 0]],
   ['pelvis', 'stomach', 693.66, 5.8, [-0.5, 0, 35.5], [0, 1, 0], [-0.5, 0, 20.5], [0, 1, 0]],
-  ['arm_upper_R', 'arm', 369.07, 3.3, [-5, -8.5, 52.25], [5, -2, -9.5], [-3, -8.5, 34.25], [5, -2, -9.5]],
-  ['arm_lower_R', 'arm', 301.83, 2.8, [2.25, -6.75, 47.25], [9.5, 5.5, -0.5], [4.25, -6.75, 29.25], [9.5, 5.5, -0.5]],
-  ['hand_R', 'arm', 117.78, 2.0, [9.5, -3.75, 47.25], [5, 0.5, 0.5], [11.5, -3.75, 29.25], [5, 0.5, 0.5]],
-  ['arm_upper_L', 'arm', 369.07, 3.3, [-4.25, 7.5, 52.25], [6.5, 0, -9.5], [-2.25, 7.5, 34.25], [6.5, 0, -9.5]],
-  ['arm_lower_L', 'arm', 301.59, 2.8, [4.5, 4.75, 49.0], [11, -5.5, 3], [6.5, 4.75, 31.0], [11, -5.5, 3]],
-  ['hand_L', 'arm', 119.81, 2.0, [12.5, 1.75, 50.75], [5, -0.5, 0.5], [14.5, 1.75, 32.75], [5, -0.5, 0.5]],
+  ['arm_upper_R', 'arm', 369.07, 3.3, [1, -8.5, 52.25], [5, -2, -9.5], [3, -8.5, 34.25], [5, -2, -9.5]],
+  ['arm_lower_R', 'arm', 301.83, 2.8, [8.25, -6.75, 47.25], [9.5, 5.5, -0.5], [10.25, -6.75, 29.25], [9.5, 5.5, -0.5]],
+  ['hand_R', 'arm', 117.78, 2.0, [15.5, -3.75, 47.25], [5, 0.5, 0.5], [17.5, -3.75, 29.25], [5, 0.5, 0.5]],
+  ['arm_upper_L', 'arm', 369.07, 3.3, [1.75, 7.5, 52.25], [6.5, 0, -9.5], [3.75, 7.5, 34.25], [6.5, 0, -9.5]],
+  ['arm_lower_L', 'arm', 301.59, 2.8, [10.5, 4.75, 49.0], [11, -5.5, 3], [12.5, 4.75, 31.0], [11, -5.5, 3]],
+  ['hand_L', 'arm', 119.81, 2.0, [18.5, 1.75, 50.75], [5, -0.5, 0.5], [20.5, 1.75, 32.75], [5, -0.5, 0.5]],
   ['leg_upper_L', 'leg', 791.94, 5.0, [0.5, 4.75, 26.0], [1, 0.5, -15], [7.5, 5.0, 18.75], [15, 1, -2.5]],
   ['leg_upper_R', 'leg', 791.69, 5.0, [0.5, -4.75, 26.0], [1, -0.5, -15], [7.5, -5.0, 18.75], [15, -1, -2.5]],
   ['leg_lower_L', 'leg', 625.99, 4.3, [0, 5.25, 11.25], [-2, 0.5, -14.5], [11.0, 5.75, 11.25], [-8, 0.5, -12.5]],
@@ -371,7 +371,7 @@ export function traceShot(world, o) {
     dir = shotDirection(o.yaw, o.pitch, punch, off);
   }
   const r = traceRay(world || {}, o.origin, dir, { players: o.players, los: o.los, shooter: o.shooter, maxDist: o.maxDist ?? (w && w.range) ?? 8192, wantWall: o.wantWall });
-  o.result = r;
+  o.result = r; o.usedInaccuracy = inacc;
   if (r.pid == null) return null;
   return { pid: r.pid, hitgroup: r.hitgroup, bone: r.bone, dist: r.dist, point: r.point, dir, inaccuracy: inacc };
 }

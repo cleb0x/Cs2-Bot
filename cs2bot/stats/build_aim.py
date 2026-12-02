@@ -223,7 +223,8 @@ def engagement_series(g):
 
 def measure(ds):
     """Aggregate all appearances into the aim-mechanism measurements and the fitted controller."""
-    R = dict(reaction=[], flicks=[], corrections=[], track=[], hold=[], shots=[], aimh=[], spray=[], first=[], appear=[])
+    R = dict(reaction=[], flicks=[], corrections=[], track=[], hold=[], shots=[], aimh=[], spray=[], first=[], appear=[],
+             corr_trigger=[], fs_after_flick=[], ou=[0.0, 0.0, 0.0, 0.0, 0, []])
     for d in ds:
         for g in d["eng"]:
             ehh, evh, ehc, evc, wh, wv, th = engagement_series(g)
@@ -254,7 +255,7 @@ def measure(ds):
                 if sub is not None:
                     on, pk, en = sub
                     if not moving_toward0 and on > k0:
-                        R["reaction"].append(((on - k0) / TPS, float(ec[k0]), float(g["dist"][k0]), g["cat"], g["moving0"]))
+                        R["reaction"].append(((on - k0) / TPS, float(ec[k0]), float(g["dist"][k0]), g["cat"], g["moving0"], first_shot is not None))
                     Aamp, gain, along, perp = A.endpoint_error(ehc[on], evc[on], ehc[en], evc[en])
                     # endpoint relative to the head as well
                     R["flicks"].append(dict(
@@ -262,7 +263,13 @@ def measure(ds):
                         eh_end=float(ehh[en]), ev_end=float(evh[en]), ec_end=float(ec[en]), dist=float(g["dist"][on]),
                         tw=float(np.mean(np.abs(th[on:en + 1]))), own=float(g["spd"][on]), cat=g["cat"], on_rel=(on - k0) / TPS,
                         moving0=bool(moving_toward0), horiz=float(abs(ehc[on]) / max(Aamp, 1e-6)),
+                        mjD=float(1.875 * max(Aamp * gain, 0.5) / max(s[pk], 1.0)),
                     ))
+                    if first_shot is not None and first_shot >= on:
+                        R["fs_after_flick"].append((first_shot - en) / TPS)
+                        if not moving_toward0 and on > k0:
+                            # joint timing of the same engagement: onset delay, flick duration, shot after the flick end
+                            R.setdefault("timing", []).append(((on - k0) / TPS, (en - on) / TPS, (first_shot - en) / TPS, (first_shot - k0) / TPS))
                     # corrective submovements after the primary one (before the first shot / 1 s)
                     k = en
                     lim = min(nk, en + 64)
@@ -275,8 +282,11 @@ def measure(ds):
                         A2, g2, al2, pe2 = A.endpoint_error(ehc[on2], evc[on2], ehc[en2], evc[en2])
                         R["corrections"].append(dict(i=ncor, gap=(on2 - k) / TPS, A=float(A2), D=(en2 - on2) / TPS, gain=float(g2),
                                                      perp=float(pe2), vpk=float(s[pk2])))
+                        if ncor == 0:
+                            first_gap = (on2 - en) / TPS
                         ncor += 1
                         k = max(en2, on2 + 1)
+                    R["corr_trigger"].append((float(ec[en]), ncor > 0, first_gap if ncor else None, float(g["dist"][en])))
             # ---- tracking: target visible and moving sideways, crosshair close (error to chest < 4 deg),
             #      no submovement in progress (|s| < V_ON)
             rng_k = np.arange(k0 + 8, nk)
@@ -284,6 +294,18 @@ def measure(ds):
                 m = vis[rng_k] & (ec[rng_k] < 4.0) & (np.abs(s[rng_k]) < A.V_ON)
                 for k in rng_k[m]:
                     R["track"].append((float(th[k]), float(ehc[k]), float(evc[k]), float(g["dist"][k]), float(g["spd"][k])))
+                # OU fit of the tracking error: runs of >= 12 consecutive tracking ticks, deviations from the run mean
+                # (the run mean is the aim-point offset of that engagement, in degrees)
+                st_, en_ = C.find_runs(m)
+                for a0, b0 in zip(st_, en_):
+                    if b0 - a0 < 12:
+                        continue
+                    ks_ = rng_k[a0:b0]
+                    for e_ in (ehc[ks_] + 0.0, evh[ks_] + 0.0):
+                        x = e_ - e_.mean()
+                        R["ou"][0] += float(np.dot(x[:-1], x[1:])); R["ou"][1] += float(np.dot(x, x)); R["ou"][4] += len(x)
+                        R.setdefault("ou_dist", []).append((float(g["dist"][ks_].mean()), float(np.dot(x, x)), len(x)))
+                    R["ou"][5].append((float(ehc[ks_].mean()), float(evh[ks_].mean()), float(g["dist"][ks_].mean())))
             # ---- shots: crosshair error to head / chest, aim height on the target
             for k in range(k0, nk):
                 if g["shot"][k] == 0 or not vis[k]:
@@ -325,6 +347,8 @@ def fit_controller(R):
     rmv = np.array([r[4] for r in R["reaction"]], dtype=bool)
     out["reaction_delay_s"] = dict(
         all=_q(rc[:, 0]), own_still=_q(rc[~rmv, 0]), own_moving=_q(rc[rmv, 0]),
+        given_shot_within_1_5s=_q(rc[np.array([r[5] for r in R["reaction"]], dtype=bool), 0]),
+        given_no_shot=_q(rc[~np.array([r[5] for r in R["reaction"]], dtype=bool), 0]),
         by_amplitude={f"{lo}-{hi}": _q(rc[(rc[:, 1] >= lo) & (rc[:, 1] < hi), 0]) for lo, hi in ((5, 15), (15, 40), (40, 90), (90, 180))},
         by_distance={f"{lo}-{hi}": _q(rc[(rc[:, 2] >= lo) & (rc[:, 2] < hi), 0]) for lo, hi in ((0, 500), (500, 1000), (1000, 2000), (2000, 4000))},
         samples=[round(float(v), 4) for v in np.random.default_rng(0).choice(rc[:, 0], min(500, len(rc)), replace=False)],
@@ -374,6 +398,29 @@ def fit_controller(R):
         by_amplitude=rows, dependence=dep,
         onset_after_appearance_s=_q([f["on_rel"] for f in fl]),
     )
+    # minimum-jerk equivalent duration: the duration of a min-jerk movement with the measured amplitude and peak
+    # speed (1.875 x moved amplitude / peak speed); its log-law in the amplitude and log scatter
+    mjD = np.array([f["mjD"] for f in fl])
+    okm = ok & (mjD > 0.02) & (mjD < 1.0)
+    ma, mb, mr2 = A.fit_log_law(Aa[okm], mjD[okm], c=1.0)
+    resid = np.log(mjD[okm]) - np.log(ma + mb * np.log2(1 + Aa[okm]))
+    out["flick"]["min_jerk_duration_law"] = dict(form="D_mj = a + b * log2(1 + A / 1 deg), D_mj = 1.875 x moved amplitude / peak speed",
+                                                 a=round(ma, 4), b=round(mb, 4), r2=round(mr2, 3), log_sd=round(float(A.robust_sd(resid)), 4),
+                                                 by_amplitude=[dict(A_lo=lo, A_hi=hi, D_mj_p50=round(float(np.median(mjD[okm & (Aa >= lo) & (Aa < hi)])), 4))
+                                                               for lo, hi in zip(bins[:-1], bins[1:]) if (okm & (Aa >= lo) & (Aa < hi)).sum() >= 30])
+    # endpoint gain / perpendicular scatter tables used by the controller (amplitude <= 80 deg)
+    out["flick"]["endpoint_table"] = [dict(A=r["A_mean"], gain_mean=r["gain_mean"], gain_sd=r["gain_sd"], perp_sd_deg=r["perp_sd_deg"]) for r in rows]
+    tm = np.array(R.get("timing", []), dtype=float)
+    if len(tm):
+        rs = np.random.default_rng(2).choice(len(tm), min(600, len(tm)), replace=False)
+        out["flick"]["joint_timing"] = dict(
+            note="flick engagements with a shot: onset delay, flick duration (20 deg/s onset -> 20% of peak), first shot after the flick end, first shot after the appearance (s); samples are joint draws",
+            onset_s=_q(tm[:, 0]), flick_s=_q(tm[:, 1]), shot_after_end_s=_q(tm[:, 2]), first_shot_s=_q(tm[:, 3]),
+            spearman_onset_vs_shot_after_end=round(float(np.corrcoef(np.argsort(np.argsort(tm[:, 0])), np.argsort(np.argsort(tm[:, 2])))[0, 1]), 3),
+            samples=[[round(float(a_), 4), round(float(c_), 4)] for a_, c_ in tm[rs][:, [0, 2]]])
+    fs = np.array(R["fs_after_flick"], dtype=float)
+    out["flick"]["first_shot_after_flick_end_s"] = _q(fs)
+    out["flick"]["share_first_shot_before_flick_end"] = round(float((fs < 0).mean()), 4) if len(fs) else None
     # corrections
     co = R["corrections"]
     c1 = [c for c in co if c["i"] == 0]
@@ -389,6 +436,50 @@ def fit_controller(R):
         m = (cA > 0) & (cD > 0) & (cD < 0.6)
         ca, cb, cr2 = A.fit_log_law(cA[m], cD[m], c=1.0)
         out["corrections"]["duration_law"] = dict(a=round(ca, 4), b=round(cb, 4), r2=round(cr2, 3))
+    # correction trigger: share of flicks followed by a correction (within 1 s) by the error left at the flick end
+    ct = np.array([(c[0], c[1]) for c in R["corr_trigger"]], dtype=float)
+    trig = []
+    for lo, hi in ((0, 1), (1, 2), (2, 3), (3, 5), (5, 8), (8, 12), (12, 20), (20, 40), (40, 180)):
+        m = (ct[:, 0] >= lo) & (ct[:, 0] < hi)
+        if m.sum() >= 30:
+            trig.append(dict(lo=lo, hi=hi, n=int(m.sum()), share_corrected=round(float(ct[m, 1].mean()), 4)))
+    # error at which half of the flicks are followed by a correction (linear interpolation over the bins)
+    thr = None
+    for a_, b_ in zip(trig[:-1], trig[1:]):
+        if a_["share_corrected"] < 0.5 <= b_["share_corrected"]:
+            xa, xb = (a_["lo"] + a_["hi"]) / 2, (b_["lo"] + b_["hi"]) / 2
+            thr = xa + (0.5 - a_["share_corrected"]) * (xb - xa) / (b_["share_corrected"] - a_["share_corrected"])
+            break
+    out["corrections"]["trigger_by_end_error"] = trig
+    out["corrections"]["threshold_deg_50pct"] = round(float(thr), 3) if thr is not None else None
+    out["corrections"]["gap_after_flick_s"] = _q([c[2] for c in R["corr_trigger"] if c[2] is not None])
+    # tracking OU: lag-1 autocorrelation of the error deviations pooled over runs; run means = aim-point offsets
+    o_ = R["ou"]
+    r1 = o_[0] / o_[1] if o_[1] > 0 else 0.0
+    rm = np.array(o_[5], dtype=float)
+    out["tracking_ou"] = dict(
+        note="tracking runs (>= 12 ticks, chest error < 4 deg, no submovement): deviations from the run mean are an OU process",
+        lag1_autocorr=round(float(r1), 4), tau_s=round(float(-1 / TPS / np.log(min(max(r1, 1e-3), 0.999))), 4),
+        sd_deg=round(float(np.sqrt(o_[1] / max(1, o_[4]))), 4), n_ticks=int(o_[4]), n_runs=int(len(rm)),
+        run_mean_h_deg=_q(rm[:, 0]) if len(rm) else None, run_mean_v_to_head_deg=_q(rm[:, 1]) if len(rm) else None,
+        run_mean_v_to_head_units=_q(np.tan(np.radians(rm[:, 1])) * rm[:, 2], nd=2) if len(rm) else None,
+    )
+    # the OU sd by distance: sd^2 = a^2 + (b / d)^2 (an angular part and a part fixed in units at the target)
+    od = np.array(R.get("ou_dist", []), dtype=float)
+    if len(od):
+        rows_ = []
+        for lo, hi in ((0, 300), (300, 600), (600, 1000), (1000, 1500), (1500, 2200), (2200, 5000)):
+            m = (od[:, 0] >= lo) & (od[:, 0] < hi)
+            if od[m, 2].sum() > 500:
+                rows_.append(dict(lo=lo, hi=hi, d_mean=round(float(np.average(od[m, 0], weights=od[m, 2])), 1),
+                                  sd_deg=round(float(np.sqrt(od[m, 1].sum() / od[m, 2].sum())), 4), n_ticks=int(od[m, 2].sum())))
+        d_ = np.array([r_["d_mean"] for r_ in rows_]); v_ = np.array([r_["sd_deg"] for r_ in rows_]) ** 2
+        X = np.stack([np.ones_like(d_), (np.degrees(1.0) / d_) ** 2], 1)
+        coef, *_ = np.linalg.lstsq(X, v_, rcond=None)
+        coef = np.maximum(coef, 0)
+        out["tracking_ou"]["by_distance"] = rows_
+        out["tracking_ou"]["sd_law"] = dict(form="sd_deg^2 = a_deg^2 + (b_units / d * 57.3)^2", a_deg=round(float(np.sqrt(coef[0])), 4),
+                                            b_units=round(float(np.sqrt(coef[1])), 3))
     # tracking: lag along the target's motion; error = -tau * omega + noise (h error sign: view - target)
     tr = np.array(R["track"], dtype=float)
     if len(tr):
@@ -432,6 +523,7 @@ def fit_controller(R):
     out["aim_point"] = dict(
         note="crosshair height minus head-centre height (units) at the first shot of an engagement when the crosshair is horizontally on the body",
         offset_units=_q(off, nd=2), offset_mean=round(float(np.mean(off)), 3), offset_robust_sd=round(float(A.robust_sd(off)), 3),
+        offset_units_standing_target=_q(off[sh[on, 13] < 0.1], nd=2), offset_units_crouched_target=_q(off[sh[on, 13] > 0.9], nd=2),
         samples=[round(float(v), 2) for v in np.random.default_rng(1).choice(off, min(500, len(off)), replace=False)],
     )
     # spray pull-down: vertical error to the head by shot index within an engagement (rifles, continuous pulls)

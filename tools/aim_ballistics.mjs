@@ -122,9 +122,34 @@ const clampP = (p) => Math.min(0.995, Math.max(0.005, p));
 const ll = (arr) => arr.reduce((a, [p, y]) => a + Math.log(y ? clampP(p) : 1 - clampP(p)), 0) / Math.max(1, arr.length);
 const r4 = (v) => (v == null || !Number.isFinite(v) ? null : Math.round(v * 1e4) / 1e4);
 
-// population: a visible enemy within the 10 deg cone (combat.json hit_prob population), no wallbang hurt
-const pop = shots.filter((s) => s.tgt >= 0 && !s.pen && s.tdist != null);
-console.log(`population (visible enemy in the 10 deg cone, no penetration): ${pop.length}`);
+// Population: an alive enemy within 10 deg of the view (to his head or chest reference point), no wallbang hurt.
+// Occlusion is left to the replay (map mesh), so head-only exposures count: the camera annotation of the dataset
+// marks many of them not visible, and 39% of the rifle hits on enemies outside the annotated cone are headshots
+// against 6% inside it. `cone_target` (the annotated-visible enemy in the cone, combat.json's hit_prob population)
+// is kept as a sub-population for the comparison with combat.json.
+const D2R = Math.PI / 180;
+for (const s of shots) {
+  let best = null, ba = 10;
+  for (const q of s.players) {
+    if (q.mate) continue;
+    for (const hz of [BL.HEAD_Z - BL.CROUCH_DROP * q.duck, BL.CHEST_Z - BL.CROUCH_DROP * q.duck]) {
+      const dx = q.x - s.eye.x, dy = q.y - s.eye.y, dz = q.z + hz - s.eye.z;
+      const L = Math.hypot(dx, dy, dz) || 1;
+      const y = s.yaw[2] * D2R, p = s.pitch[2] * D2R;
+      const c = (Math.cos(p) * Math.cos(y) * dx + Math.cos(p) * Math.sin(y) * dy - Math.sin(p) * dz) / L;
+      const a = Math.acos(Math.max(-1, Math.min(1, c))) / D2R;
+      if (a <= ba) { ba = a; best = q; }
+    }
+  }
+  s.near = best ? best.pid : -1;
+  s.ndist = best ? Math.hypot(best.x - s.eye.x, best.y - s.eye.y, best.z + 64 - s.eye.z) : null;
+  s.vis = s.tgt >= 0;
+  if (s.vis) { s.near = s.tgt; s.ndist = s.tdist; }
+}
+const pop = shots.filter((s) => s.near >= 0 && !s.pen);
+for (const s of pop) { s.tgt = s.near; s.tdist = s.ndist; }
+const popVis = pop.filter((s) => s.vis);
+console.log(`population (enemy within 10 deg of the view, no penetration): ${pop.length}; annotated-visible cone: ${popVis.length}`);
 
 // ---------------------------------------------------------------- replay settings and model variants (log-likelihood)
 // Replay settings describe how the recorded data relate to the real shot (they are not part of the bots' model):
@@ -150,7 +175,7 @@ const evalCfg = (name, cfg, set = sub) => {
   return v;
 };
 // default replay settings (chosen by --fit on the 40 matches; see docs/SIM.md "Ballistics validation")
-let REPLAY = { offset: 0, subtick: true, sigma: 0.3, sigmaPos: 8, shift: 2 / 64 };
+let REPLAY = { offset: 0, subtick: true, sigma: 0.3, sigmaPos: 8, shift: 4 / 64 };
 const fit = argv.includes('--fit');
 const bestOf = (names, key = 'll_hit') => names.reduce((a, b) => (variants[b][key] > variants[a][key] ? b : a));
 if (fit) {
@@ -166,7 +191,7 @@ if (fit) {
   REPLAY.sigma = bs[1]; REPLAY.sigmaPos = bs[2];
   // 3. lag compensation (victims where the shooter saw them, one or two ticks earlier)
   const ln = [];
-  for (const sh of [0, 1 / 64, 2 / 64]) { const n = `victim_shift_${Math.round(sh * 64)}ticks`; evalCfg(n, { ...REPLAY, shift: sh }); ln.push([n, sh]); }
+  for (const sh of [0, 2 / 64, 4 / 64, 6 / 64]) { const n = `victim_shift_${Math.round(sh * 64)}ticks`; evalCfg(n, { ...REPLAY, shift: sh }); ln.push([n, sh]); }
   REPLAY.shift = ln.find((x) => x[0] === bestOf(ln.map((x) => x[0])))[1];
 }
 // model variants (reported; the chosen ones are written into ballistics.js by hand, with this table as the record)
@@ -183,16 +208,16 @@ if (fit) {
   const bone = (n) => BL.BONES.find((b) => b.bone === n);
   const params = [
     ['spine_1_group', ['stomach', 'chest'], (v) => { bone('spine_1').group = v; }],
-    ['spine_3_z', [55, 57, 59, 61], (v) => { const b = bone('spine_3'); b.stand.c = [b.stand.c[0], 0, v]; b.crouch.c = [b.crouch.c[0], 0, v - 18]; }],
-    ['spine_2_z', [48, 50, 52], (v) => { const b = bone('spine_2'); b.stand.c = [b.stand.c[0], 0, v]; b.crouch.c = [b.crouch.c[0], 0, v - 18]; }],
+    ['spine_3_z', [51, 53, 55, 57, 59, 61], (v) => { const b = bone('spine_3'); b.stand.c = [b.stand.c[0], 0, v]; b.crouch.c = [b.crouch.c[0], 0, v - 18]; }],
+    ['spine_2_z', [46, 48, 50, 52], (v) => { const b = bone('spine_2'); b.stand.c = [b.stand.c[0], 0, v]; b.crouch.c = [b.crouch.c[0], 0, v - 18]; }],
     ['neck_z', [58.4, 60.4, 62.4], (v) => { const b = bone('neck_0'); b.stand.c = [b.stand.c[0], 0, v]; b.crouch.c = [b.crouch.c[0], 0, v - 18]; }],
-    ['head_z', [66, 68, 70], (v) => { const b = bone('head_0'); b.stand.c = [b.stand.c[0], 0, v]; b.crouch.c = [b.crouch.c[0], 0, v - 18]; }],
-    ['arms_dx', [0, -3, -6], (v) => { for (const b of arms) { b.stand.c = [armC[b.bone][0][0] + v, armC[b.bone][0][1], armC[b.bone][0][2] + cur.arms_dz]; b.crouch.c = [armC[b.bone][1][0] + v, armC[b.bone][1][1], armC[b.bone][1][2] + cur.arms_dz]; } }],
+    ['head_z', [63, 64.5, 66, 67.5, 69], (v) => { const b = bone('head_0'); b.stand.c = [b.stand.c[0], 0, v]; b.crouch.c = [b.crouch.c[0], 0, v - 18]; }],
+    ['arms_dx', [3, 0, -3, -6], (v) => { for (const b of arms) { b.stand.c = [armC[b.bone][0][0] + v, armC[b.bone][0][1], armC[b.bone][0][2] + cur.arms_dz]; b.crouch.c = [armC[b.bone][1][0] + v, armC[b.bone][1][1], armC[b.bone][1][2] + cur.arms_dz]; } }],
     ['arms_dz', [0, -4, -8], (v) => { for (const b of arms) { b.stand.c = [armC[b.bone][0][0] + cur.arms_dx, armC[b.bone][0][1], armC[b.bone][0][2] + v]; b.crouch.c = [armC[b.bone][1][0] + cur.arms_dx, armC[b.bone][1][1], armC[b.bone][1][2] + v]; } }],
   ];
   const arms = BL.BONES.filter((b) => b.group === 'arm');
   const armC = Object.fromEntries(arms.map((b) => [b.bone, [b.stand.c.slice(), b.crouch.c.slice()]]));
-  const cur = { spine_1_group: 'chest', spine_3_z: 61, spine_2_z: 50, neck_z: 58.4, head_z: 66, arms_dx: 0, arms_dz: 0 };   // = ballistics.js (arms_dx relative to it)
+  const cur = { spine_1_group: 'chest', spine_3_z: 59, spine_2_z: 52, neck_z: 58.4, head_z: 66, arms_dx: 0, arms_dz: 0 };   // = ballistics.js (arms relative); the anatomical guess was stomach / 53 / 48
   const setAll = (c) => { const keep = { ...cur }; Object.assign(cur, c); for (const [k, , f] of params) f(c[k]); Object.assign(cur, keep); };
   const geomFit = [];
   for (let pass = 0; pass < 2; pass++) {
@@ -216,6 +241,13 @@ if (fit) {
   for (const drop of [18, 14, 10]) { hb.crouch.c = [hc0[0], 0, hb.stand.c[2] - drop]; evalCfg(`crouch_head_drop${drop}_crouched_targets`, REPLAY, crouched); }
   hb.crouch.c = hc0;
 }
+if (argv.includes('--sniper-check')) {
+  const sn = pop.filter((s) => s.cat === 'sniper');
+  for (const sh of [2, 4, 6, 8, 12]) evalCfg(`sniper_shift${sh}`, { ...REPLAY, shift: sh / 64 }, sn);
+  for (const sh of [4, 6, 8]) evalCfg(`all_shift${sh}`, { ...REPLAY, shift: sh / 64 });
+  const rf = sub.filter((s) => s.cat === 'rifle' && s.tdist > 1500);
+  for (const [sg, sp] of [[0.3, 8], [0, 8], [0, 4], [0.3, 4]]) evalCfg(`rifle_far_ang${sg}_pos${sp}`, { ...REPLAY, sigma: sg, sigmaPos: sp }, rf);
+}
 console.log(`replay settings: ${JSON.stringify(REPLAY)}`);
 const best = REPLAY.offset;
 
@@ -231,6 +263,8 @@ const agg = (arr) => {
   return { n, pred: r4(pred), actual: r4(act), pred_head_share_of_hits: r4(pHits ? ph / pHits : null), actual_head_share_of_hits: r4(aHits ? ah / aHits : null), loglik: r4(ll(arr.map((s) => [s.pred.p, s.hit]))) };
 };
 cal.overall = agg(pop);
+cal.annotated_visible = agg(popVis);
+cal.not_annotated_visible = agg(pop.filter((s) => !s.vis));
 for (const c of ['pistol', 'smg', 'rifle', 'sniper']) {
   const pc = pop.filter((s) => s.cat === c);
   if (!pc.length) continue;
@@ -272,10 +306,10 @@ for (const [lo, hi] of [[0, 0.02], [0.02, 0.1], [0.1, 0.25], [0.25, 0.5], [0.5, 
 cal.val_test = agg(pop.filter((s) => s.split === 'val' || s.split === 'test'));
 
 // hits outside the population (no visible enemy in the cone): how many does the replay explain
-const outside = shots.filter((s) => s.tgt < 0 && s.hit && !s.pen);
+const outside = shots.filter((s) => s.near < 0 && s.hit && !s.pen);
 let explained = 0;
 for (const s of outside) explained += replay(s, { ...REPLAY, samples: 16 }).p;
-cal.hits_outside_population = { n: outside.length, pred_hits: r4(explained), note: 'hurts by shots without a visible enemy in the 10 deg cone (annotation misses, through smoke, sprays at the edge of view)' };
+cal.hits_outside_population = { n: outside.length, pred_hits: r4(explained), note: 'hurts by shots without an enemy within 10 deg of the view (sprays dragged off the reference points, very close targets)' };
 cal.wallbang_hurts = shots.filter((s) => s.pen).length;
 
 // ---------------------------------------------------------------- recoil compensation of pro sprays
@@ -330,7 +364,7 @@ const exOut = examples.map((s) => ({
 }));
 
 const out = {
-  version: 1, created: new Date().toISOString().slice(0, 10), samples_per_shot: NS, n_shots: shots.length, n_population: pop.length,
+  version: 1, created: new Date().toISOString().slice(0, 10), samples_per_shot: NS, n_shots: shots.length, n_population: pop.length, n_population_annotated_visible: popVis.length,
   replay: REPLAY, variants, calibration: cal, recoil_compensation: compensation, examples: exOut,
   model: { recoil: BL.RECOIL, move: BL.MOVE, eye: [BL.EYE_STAND, BL.EYE_DUCK], bones: BL.BONES.map((b) => ({ bone: b.bone, group: b.group, area: b.area, r: b.r, len: Math.round(b.len * 100) / 100 })) },
   runtime_s: Math.round((performance.now() - t0) / 100) / 10,
