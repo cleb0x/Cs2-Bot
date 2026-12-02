@@ -542,7 +542,10 @@ def cmd_brainprobs(args):
 
 # ----------------------------------------------------------------------------- model, training, evaluation
 RUN = OUT_DIR / os.environ.get("CS2_DECISIONS_RUN", "run")      # training run dir (models, metrics, probabilities)
-ABLATIONS = {"run_nomotion": "mlp_no_motion"}                   # run dir -> key in the evaluation (docs/SIM.md)
+# The shipped model does not read the player's own current motion (DEFAULT_DROP, docs/SIM.md "Why no own-motion inputs");
+# the same MLP with every input is trained in run_allinputs (train --drop with no names) and evaluated alongside.
+DEFAULT_DROP = ("speed", "v_toward", "ducking", "walking")
+ABLATIONS = {"run_allinputs": "mlp_all_inputs"}                 # run dir -> key in the evaluation
 EXPORT = C.ROOT / "web" / "data" / "brain" / "decisions.json"
 NI = len(C.INTENTS)
 
@@ -746,8 +749,8 @@ def evaluate_run(tr=None, va=None, te=None):
     ytr = tr["intent"].astype(np.int64)
     prior = (np.bincount(ytr, minlength=NI) + 1.0) / (len(ytr) + NI)
     models = {k: _load_pt(k) for k in ("logistic", "mlp")}
-    # ablations (other run dirs, e.g. CS2_DECISIONS_RUN=run_nomotion ... train --drop speed v_toward ducking walking):
-    # the same MLP without some inputs, evaluated on the same decisions
+    # ablations (other run dirs, e.g. CS2_DECISIONS_RUN=run_allinputs ... train --drop): the same MLP with other inputs,
+    # evaluated on the same decisions
     for rdir, key in ABLATIONS.items():
         if RUN != OUT_DIR / rdir and (OUT_DIR / rdir / "mlp.pt").exists():
             models[key] = _load_pt("mlp", OUT_DIR / rdir)
@@ -920,19 +923,19 @@ def cmd_figure(args):
     res = json.loads((RUN / "results.json").read_text())
     ev = res["eval"]
     INK, INK2, GRID = "#191919", "#666666", "#e6e6e6"
-    COL = {"pros": "#257de0", "mlp": "#f47230", "mlp_no_motion": "#f9b48c", "logistic": "#00b894", "hand_set_rules": "#f2a600",
+    COL = {"pros": "#257de0", "mlp": "#f47230", "mlp_all_inputs": "#f9b48c", "logistic": "#00b894", "hand_set_rules": "#f2a600",
            "brain_smoke_v1": "#ee7fac", "brain_smoke_v2": "#6a4ce2", "prior": "#9c9c9c"}
-    LAB = {"pros": "Pros (observed)", "mlp": "Measured model (MLP, interactions)", "logistic": "Main effects only (logistic)",
+    LAB = {"pros": "Pros (observed)", "mlp": "Measured model (MLP, shipped)", "logistic": "Main effects only (logistic)",
            "hand_set_rules": "Former hand-set weights", "brain_smoke_v1": "Learned brain, smoke v1 (main; its rows only)",
            "brain_smoke_v2": "Learned brain, smoke v2 (this branch)", "prior": "Constant prior",
-           "mlp_no_motion": "MLP without the player's own motion (ablation)"}
+           "mlp_all_inputs": "MLP with the player's own current motion (not shipped)"}
     plt.rcParams.update({"font.size": 9, "axes.edgecolor": INK2, "axes.labelcolor": INK, "xtick.color": INK2,
                          "ytick.color": INK2, "text.color": INK, "axes.spines.top": False, "axes.spines.right": False})
     fig = plt.figure(figsize=(15, 10.5), dpi=110)
     gs = fig.add_gridspec(3, 4, height_ratios=[1.0, 1.0, 1.0], hspace=0.55, wspace=0.28)
     # ---- (a) log-loss per model, val and test
     ax = fig.add_subplot(gs[0, :2])
-    keys = [k for k in ("prior", "hand_set_rules", "brain_smoke_v1", "brain_smoke_v2", "logistic", "mlp_no_motion", "mlp") if k in ev["test"]]
+    keys = [k for k in ("prior", "hand_set_rules", "brain_smoke_v1", "brain_smoke_v2", "logistic", "mlp_all_inputs", "mlp") if k in ev["test"]]
     xs = np.arange(len(keys))
     for o, split in ((-0.18, "val"), (0.18, "test")):
         vals = [ev[split][k]["log_loss"] for k in keys]
@@ -942,7 +945,7 @@ def cmd_figure(args):
             ax.text(x_, v + 0.02, f"{v:.2f}", ha="center", va="bottom", fontsize=7.5, color=INK2)
     SHORT = {"prior": "Constant\nprior", "hand_set_rules": "Former\nhand-set\nweights", "brain_smoke_v1": "Learned brain\nsmoke v1 (main)\n*its rows only",
              "brain_smoke_v2": "Learned brain\nsmoke v2\n(this branch)", "logistic": "Main effects\nonly\n(logistic)",
-             "mlp_no_motion": "MLP without\nown motion\n(ablation)", "mlp": "Measured\nmodel (MLP,\ninteractions)"}
+             "mlp_all_inputs": "MLP + own\ncurrent motion\n(not shipped)", "mlp": "Measured\nmodel (MLP,\nshipped)"}
     ax.set_xticks(xs, [SHORT[k] for k in keys], fontsize=7.5)
     ax.set_ylabel("log-loss (lower is better)")
     ax.set_title("(a) Held-out log-loss of the pro's next intent in contact (light: val, dark: test)", loc="left", fontsize=10)
@@ -1031,7 +1034,7 @@ def cmd_figure(args):
            "Target: the pro's labelled intent over the",
            "next 2 s (docs/BRAIN.md rules), in contact.",
            f"Fit on {res['n']['train']:,} train decisions (30 matches);",
-           *([f"not read: own {', '.join(res['dropped_inputs'])}"] if res.get("dropped_inputs") else []),
+           *(["not read: his own current motion"] if res.get("dropped_inputs") else []),
            f"val {res['n']['val']:,} / test {res['n']['test']:,} (5 + 5 matches).",
            "(c)-(h): mean predicted distribution over",
            "the decisions of that combination (val + test)",
@@ -1064,7 +1067,7 @@ def main(argv=None) -> int:
     t.add_argument("--batch", type=int, default=4096)
     t.add_argument("--threads", type=int, default=2)
     t.add_argument("--seed", type=int, default=0)
-    t.add_argument("--drop", nargs="*", default=[], help="feature names the models do not read (still computed)")
+    t.add_argument("--drop", nargs="*", default=list(DEFAULT_DROP), help="feature names the models do not read (still computed); --drop with no names = every input")
     sub.add_parser("dump")
     sub.add_parser("eval")
     sub.add_parser("export")
