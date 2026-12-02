@@ -475,8 +475,8 @@ The first shot of an engagement goes at the flick's end plus the measured delay;
 
 1. **Contact gate.** The player has a reason to react when he sees an enemy now, or an enemy in his own view (his perception or a call) is at most 4 s old and 1,600 u away, or he was hit in the last 2 s, or a teammate died within 1,000 u of him in the last 2.5 s (the triggers of the former table). Outside contact the plan's intent stands (its timings are measured, see the strategic layer). In the pro data 48.6% of the player decisions are in contact (train, 4 Hz, 822,187 of 1,692,565). There pros hold 72.2%, peek 7.4%, push 7.3%, fall back 5.9%, rotate 6.8% and plant 0.4%; outside contact they hold 66.8% and rotate 28.8% (the plan's moves).
 2. **What is possible** (the plan supplies the goals; nothing here is a preference): hold always; peek only against a known threat not in sight, or the killer of a teammate who just died nearby when this player knows where the killer is (a shot he heard or the call; an angle to peek); push with a known threat or a push plan; fall back with a known threat, when blind, when the CTs' bomb is planted or when the plan saves; rotate only toward the plan's goal (plan intent rotate or push); plant and defuse only when the plan offers them, and a defuse only if it can finish in the time left.
-3. **What is chosen**: in contact, the intent is sampled from the measured model's distribution restricted to the possible intents (renormalised): what pros chose in the same combination of circumstances. The model sees everything the player knows at that moment, together (85 inputs):
-   - himself: side, HP, armor, helmet, weapon group, bomb, kit, grenades left, speed and velocity toward the nearest known enemy, ducking, walking, scoped, blind time, position (normalised x, y, z, a Fourier code and the distances to both bombsites);
+3. **What is chosen**: in contact, the intent is sampled from the measured model's distribution restricted to the possible intents (renormalised): what pros chose in the same combination of circumstances. The model sees everything the player knows at that moment, together (85 features are computed; the shipped model reads 81 of them, all but his own current motion, see "Why no own-motion inputs"):
+   - himself: side, HP, armor, helmet, weapon group, bomb, kit, grenades left, scoped, blind time, position (normalised x, y, z, a Fourier code and the distances to both bombsites); computed but not read by the shipped model: speed, velocity toward the nearest known enemy, ducking, walking;
    - every teammate (HUD): alive count, the nearest one's distance and HP, how many within 500 / 1,000 u, their mean HP;
    - the enemies in his view: alive count (scoreboard), the man advantage, the nearest and second nearest known enemy (distance, age of the information, seen / heard, seen by him now, known HP, bearing relative to his view, whether it came from a call), known enemies within 1,000 / 2,000 u, how many he sees, the sum of their known HP, the lowest known HP near him, known enemies next to the bomb (a defuse heard or seen);
    - the clock (round time, time left on the round or the bomb), the bomb as his side knows it (state, site, time since the plant, his distance to it), whether his side is defending;
@@ -485,7 +485,9 @@ The first shot of an engagement goes at the flick's end plus the measured delay;
 
 The thoughts panel shows `intent_probs` (the masked distribution the bot sampled from, or 1 on the plan's intent), plus `decision` (`measured` / `plan`) and `model_probs` (the model's unmasked distribution) in `state().debug`.
 
-**Why a small MLP.** Gradient-boosted trees would need a new dependency (none is installed and the site has none); torch is already the brain's dependency, and the export and pure-JS forward pass of the learned brain are reused in miniature. Two hidden layers of 128 ReLU units (85-128-128-7, 28,423 parameters) can represent interactions such as "low HP and the enemy damaged and a teammate close"; a multinomial logistic regression on the same inputs (602 parameters, main effects only) is fitted as the control. Cross-entropy without class weights, so the probabilities follow the pros' frequencies, which sampling needs; AdamW, cosine schedule, early stopping on val log-loss; 10 epochs, 81 s of CPU (2 threads) for both models. In JS one decision costs about 54 µs (features 7 µs + forward pass), 10 bots at 8 Hz add about 0.07 ms per tick.
+**Why a small MLP.** Gradient-boosted trees would need a new dependency (none is installed and the site has none); torch is already the brain's dependency, and the export and pure-JS forward pass of the learned brain are reused in miniature. Two hidden layers of 128 ReLU units (81-128-128-7, 27,911 parameters) can represent interactions such as "low HP and the enemy damaged and a teammate close"; a multinomial logistic regression on the same inputs (574 parameters, main effects only) is fitted as the control. Cross-entropy without class weights, so the probabilities follow the pros' frequencies, which sampling needs; AdamW, cosine schedule, early stopping on val log-loss; 10 epochs, 72 s of CPU (2 threads) for both models. In JS one decision costs about 54 µs (features 7 µs + forward pass), 10 bots at 8 Hz add about 0.07 ms per tick.
+
+**Why no own-motion inputs.** The player's own speed, velocity toward the enemy, ducking and walking are the output of his previous decisions. For pros they carry real momentum: the same MLP with them fits held-out pros better (test log-loss 0.671 against 0.769). In the simulator they carry the bots' own movement, which is much calmer than the pros' (they stand still 65% of the time against 20%), and feed it back: with them the bots hold in 87% of their contact decisions (pros 72%), the model itself gives hold 89% on the simulator's contact situations, and on the merged code (with the aim pass) T executes stall, 24.7% of the rounds run out of time (pro 5.5%) and T wins 44.7%. Without them the bots hold 81% in contact, time-outs fall to 16.3% and T wins 48.3% (300 rounds each, table below). So the shipped model decides from the situation, and the movement gap stays a movement gap. `train --drop` with no names trains the all-inputs model (`CS2_DECISIONS_RUN=run_allinputs`); `decisions.json` `inputs` lists the feature indices a model reads.
 
 **Evaluation** (`python -m cs2bot.brain.decisions train`, `results.json`; the pro's next-2-s intent in contact, held-out matches):
 
@@ -495,16 +497,17 @@ The thoughts panel shows `intent_probs` (the masked distribution the bot sampled
 | Former hand-set scores (`decide_legacy.js`, scored by `tools/eval_legacy_decisions.mjs`) | 1.737 | 1.713 | 0.658 | 0.264 | 0.212 |
 | Learned brain intent head, smoke v1 (main; 99% of val and 83% of test rows) | 0.828 | 0.798 | 0.726 | 0.485 | 0.065 |
 | Learned brain intent head, smoke v2 (this branch) | 0.809 | 0.786 | 0.722 | 0.444 | 0.048 |
-| Main effects only (logistic) | 0.755 | 0.736 | 0.735 | 0.437 | 0.011 |
-| **Measured model (MLP)** | **0.686** | **0.671** | **0.751** | **0.543** | **0.008** |
+| Main effects only (logistic, the shipped inputs) | 0.876 | 0.863 | 0.706 | 0.308 | 0.015 |
+| **Measured model (MLP, shipped: no own-motion inputs)** | **0.784** | **0.769** | **0.725** | **0.412** | **0.004** |
+| MLP with the own-motion inputs too (not shipped) | 0.686 | 0.671 | 0.751 | 0.543 | 0.008 |
 
-- On the smoke v1 rows alone the MLP scores 0.658 on test (smoke v1 0.798), so the comparison does not depend on the rows.
-- The former hand-set scores are worse than knowing nothing (log-loss 1.71 against 1.05 for the prior) and badly calibrated (ECE 0.21): they almost never pushed or peeked (0.3-3% where pros push 4-16%) and over-rotated. The situation they needed is rebuilt from the decision features with proxies (the plan's intent from the speed and the bomb, the enemy's weapon and motion, the T default phase), listed in `tools/eval_legacy_decisions.mjs`; their in-sim behaviour is in the before / after table below.
-- The interactions matter: the MLP beats the same inputs without interactions by 0.065-0.069 nats, and it is calibrated (ECE 0.008; the bot samples from it).
+- On the smoke v1 rows alone the shipped MLP scores 0.760 on test (smoke v1 0.798), so the comparison does not depend on the rows. It beats both learned-brain smoke models on log-loss and calibration (the smoke v1 head has a better macro-F1, 0.485 against 0.412: it was trained with class weights, the MLP is not, because the bot samples from it).
+- The former hand-set scores are worse than knowing nothing (log-loss 1.71 against 1.05 for the prior) and badly calibrated (ECE 0.21): they almost never pushed or peeked (0.3-3% where pros push 4-16%) and over-rotated. The situation they needed is rebuilt from the decision features with proxies (the plan's intent from the speed and the bomb, the enemy's weapon and motion, the T default phase), listed in `tools/eval_legacy_decisions.mjs`; their in-sim behaviour is in the before / after tables below.
+- The interactions matter: on the same inputs the MLP beats the main-effects model by 0.09 nats (0.769 against 0.863 on test, 0.784 against 0.876 on val), and it is calibrated (ECE 0.004; the bot samples from it).
 
 ![Measured decisions: evaluation and combinations](img/decisions_examples.png)
 
-**Combinations** (val + test pooled; pros vs the mean predicted distribution over the same decisions). With own HP <= 20 against an enemy known to be at HP <= 50, pros with a teammate within 500 u push 16.4% and fall back 9.1% (n 397); alone they push 3.7% and fall back 12.0% (n 640). The measured model gives push 11.0 vs 5.6% and fall back 6.8 vs 10.0% (the same direction, about half the size of the push gap); the former hand-set scores pushed 0.6 vs 0.3% and the main-effects model 11.5 vs 6.0%. Healthy (HP > 70) with a teammate close against a damaged enemy pros push 11.4% (model 11.1%) against 5.6% (model 5.0%) when alone against an undamaged one. The what-if (panel i) moves only the teammate of the 961 low-HP decisions against a damaged enemy: the model's push goes from 8.0 to 8.8% and peek from 11.4 to 10.0%, so it attributes most of the difference between the pro groups to the inputs that come with a close teammate (numbers alive, positions, recent deaths, how many enemies he sees), not to the teammate's distance alone. In the same way, moving only the known HP of the nearest enemy from 100 to 30 (a "lit for 70" call) raises the model's push by 0.4-1.0 points and lowers its peek by 0.9-1.3 points in each of the four groups own HP <= 20 / > 70 × teammate within 500 u / alone (`results.json` `whatif.enemy_hp`). The damage-call effect measured in the callouts section (push 8.2 → 13.2% at 500-900 u) therefore travels mostly with the fight that caused the damage (recent hits, kills, enemies in sight), which the model sees directly.
+**Combinations** (val + test pooled; pros vs the mean predicted distribution over the same decisions). With own HP <= 20 against an enemy known to be at HP <= 50, pros with a teammate within 500 u push 16.4% and fall back 9.1% (n 397); alone they push 3.7% and fall back 12.0% (n 640). The shipped model gives push 12.7 vs 8.2% and fall back 5.5 vs 8.9% (the same direction, the push gap about 40% as large); the former hand-set scores pushed 0.6 vs 0.3% and the main-effects model 11.0 vs 7.7%. Healthy (HP > 70) with a teammate close against a damaged enemy pros push 11.4% (model 11.7%) against 5.6% (model 5.1%) when alone against an undamaged one. The what-if (panel i) moves only the teammate of the 961 low-HP decisions against a damaged enemy: the model's push goes from 7.9% (nobody within 1,000 u) to 10.2% (a teammate 300 u away), fall back from 8.6 to 7.1% and peek from 10.5 to 9.6%, so it attributes part of the difference between the pro groups to the teammate's distance itself and the rest to the inputs that come with it (numbers alive, positions, recent deaths, how many enemies he sees). Moving only the known HP of the nearest enemy from 100 to 30 (a "lit for 70" call) raises the model's push by 0.0-1.2 points and lowers its peek by 1.2-1.5 points in each of the four groups own HP <= 20 / > 70 × teammate within 500 u / alone (`results.json` `whatif.enemy_hp`). The damage-call effect measured in the callouts section (push 8.2 → 13.2% at 500-900 u) therefore travels mostly with the fight that caused the damage (recent hits, kills, enemies in sight), which the model sees directly.
 
 **Turning the intent into a body command:**
 
@@ -787,28 +790,45 @@ Reading it:
 
 ## Results: rule brain on `full_round_rifles`
 
-`sim_rules.json` is the committed 100-round run (seeds 1-100, intent labels on); with the measured decisions merged on top of the aim pass it gives T TWIN_MERGED, plants PLANT_MERGED, deaths traded TRADES_MERGED (T / CT). A 100-round win rate has a standard error of about 5 points, so each before/after comparison uses more rounds: 300 rounds for the aim pass (seeds 1-100 and 20001-20200) and for the behaviour pass (seeds 1-300), and 1,200 rounds (seeds 20001-21200, `--no-labels`) for the earlier pass (main `5b5a62e` against its result; there the code before that pass gave a T win rate of 56.1 ± 1.4%, and the 51% of the earlier `sim_rules.json` was a favourable draw of seeds 1-100). The comparison group is the pro **full-buy** rounds (both teams with at least 4 players with armor and a rifle or sniper); pro durations and plant times are live time, so they include tactical pauses (17% of full-buy rounds last more than 120 s).
+`sim_rules.json` is the committed 100-round run (seeds 1-100, intent labels on); with the measured decisions merged on top of the aim pass it gives T 48%, plants 46%, deaths traded 12.5 / 10.7% (T / CT); 300-round comparisons below. A 100-round win rate has a standard error of about 5 points, so each before/after comparison uses more rounds: 300 rounds for the aim pass (seeds 1-100 and 20001-20200) and for the behaviour pass (seeds 1-300), and 1,200 rounds (seeds 20001-21200, `--no-labels`) for the earlier pass (main `5b5a62e` against its result; there the code before that pass gave a T win rate of 56.1 ± 1.4%, and the 51% of the earlier `sim_rules.json` was a favourable draw of seeds 1-100). The comparison group is the pro **full-buy** rounds (both teams with at least 4 players with armor and a rifle or sniper); pro durations and plant times are live time, so they include tactical pauses (17% of full-buy rounds last more than 120 s).
 
 ### Before / after: measured decisions, callouts and saves
 
-"Before" = main `235fd48` (hand-set intent scores, instant team memory, hand-set save rules), "after" = this branch (`tools/decisions_report.mjs`, the same recorder and seeds 1-300 on both sides; a 300-round win rate has a standard error of 2.9 points). Pro = full-buy rounds; trades and intents from all rounds of the 40 matches (`comms.json`, the decision dataset). The last column is the ablation without the player's own motion inputs (not shipped, see "Measured decisions").
+`tools/decisions_report.mjs`, seeds 1-300 on both sides with the same recorder (a 300-round win rate has a standard error of 2.9 points). Pro = full-buy rounds; trades and intents from all rounds of the 40 matches (`comms.json`, the decision dataset). "Shipped" = the measured model without the player's own motion inputs; "with motion" = the same model with them (see "Why no own-motion inputs").
 
-| Measure | Before | After | Pro | After, no own-motion inputs |
+**On the merged code** ("before" = main `2f2513a`: behaviour, pros vs bots and aim passes; "after" = this branch merged with it):
+
+| Measure | Before | After, shipped | After, with motion | Pro |
 |---|---|---|---|---|
-| T win | 50.7 ± 2.9% | 50.3 ± 2.9% | 50.8% | 62.0 ± 2.8% |
-| Plant rate | 78.7% | **67.0%** | 56.9% | 72.3% |
-| `ct_killed` / `t_killed` | 18.3 / 15.3% | **26.0 / 22.3%** | 31.0 / 32.4% | 36.7 / 16.3% |
-| `bomb_exploded` / `bomb_defused` / `time_ran_out` | 32.3 / 29.0 / 5.0% | **24.3 / 18.3** / 9.0% | 19.8 / 11.3 / 5.5% | 25.3 / 15.7 / 6.0% |
-| Deaths per round before the plant, T / CT | 2.25 / 2.25 | **2.73** / 2.75 | 3.02 / 2.42 | 2.48 / 3.03 |
-| Deaths per round after the plant, T / CT | 1.09 / 0.81 | **0.95** / 0.60 | 0.55 / 0.70 | 0.88 / 0.73 |
-| Deaths traded within 5 s, T / CT | 14.8 / 14.6% | 11.8 / 9.5% | 24.2 / 20.4% | 18.4 / 10.7% |
-| Intents labelled with the pro rules: hold / peek / push / fall back / rotate | 77.3 / 1.8 / 3.0 / 2.0 / 15.2% | 78.3 / 1.9 / 2.9 / 1.7 / 14.6% | 69.4 / 4.4 / 4.3 / 3.3 / 18.1% | 78.0 / 2.4 / 3.0 / 1.5 / 14.6% |
-| Choice in contact: hold / peek / push / fall back / rotate | (scores, not comparable) | 86.8 / 3.6 / 4.9 / 2.1 / 2.6% | 72.2 / 7.4 / 7.3 / 5.9 / 6.8% | 80.0 / 5.1 / 7.4 / 4.7 / 2.7% |
-| Decisions taken by the measured model | 0 | 35% (65% follow the plan outside contact) | | 39% |
+| T win | 51.3 ± 2.9% | 48.3 ± 2.9% | 44.7 ± 2.9% | 50.8% |
+| Plant rate | 70.0% | **50.3%** | 51.7% | 56.9% |
+| `ct_killed` / `t_killed` | 14.7 / 14.3% | **29.3 / 26.3%** | 25.3 / 21.7% | 31.0 / 32.4% |
+| `bomb_exploded` / `bomb_defused` / `time_ran_out` | 36.7 / 19.0 / 15.3% | **19.0 / 9.0** / 16.3% | 19.3 / 9.0 / 24.7% | 19.8 / 11.3 / 5.5% |
+| Kills per round | 5.96 | **6.83** | 6.54 | 6.69 |
+| Deaths per round before the plant, T / CT | 2.41 / 2.00 | **3.00** / 2.85 | 2.83 / 2.59 | 3.02 / 2.42 |
+| Deaths per round after the plant, T / CT | 0.80 / 0.76 | **0.53** / 0.45 | 0.55 / 0.58 | 0.55 / 0.70 |
+| Deaths traded within 5 s, T / CT | 12.7 / 11.5% | 12.5 / 8.4% | 11.5 / 8.3% | 24.2 / 20.4% |
+| Intents labelled with the pro rules: hold / peek / push / fall back / rotate | 78.0 / 1.8 / 3.1 / 2.2 / 14.3% | 79.5 / 2.4 / 3.1 / 1.5 / 13.3% | 79.7 / 1.9 / 2.9 / 1.7 / 13.5% | 69.4 / 4.4 / 4.3 / 3.3 / 18.1% |
+| Choice in contact: hold / peek / push / fall back / rotate | (scores) | 80.7 / 4.9 / 7.6 / 4.3 / 2.5% | 87.4 / 3.3 / 4.9 / 2.1 / 2.3% | 72.2 / 7.4 / 7.3 / 5.9 / 6.8% |
+| Decisions taken by the measured model | 0 | 44% (56% follow the plan outside contact) | 42% | |
 
-- **Outcomes moved toward pro** on every bomb and elimination line: fewer plants (78.7 → 67.0%, pro 56.9), more elimination wins (`ct_killed` 18 → 26%, `t_killed` 15 → 22%), fewer explosions and defuses, and more T deaths before the plant (2.25 → 2.73, pro 3.02). The T win rate is unchanged. CT deaths before the plant overshoot (2.75 against 2.42), and post-plant CT deaths fell below pro (0.60 against 0.70): the measured CT save (pros save at 31% of post-plant decision points) keeps CTs alive that the former rule sent into the site.
-- **Regressions:** time-outs rose from 5.0 to 9.0% (pro 5.5%). In 60 diagnostic rounds most of them are T teams that saved (the measured T save) and then were not hunted. Trades fell from 14.7 to 10.7% (pro about 22%). The former table added +2.2 to peek and +1.0 to push for 2.5 s after a nearby death; now the choice is what pros chose: right after a teammate's death within 1,000 u the model gives peek 18.5% and push 10% on pro situations, in the simulator it gives peek 15% and push 6% and the bots pick peek 12% / push 8% (166 cases, 40 rounds); the rest of the gap is in how fast and how well a swing is executed (body), not in the choice.
-- **Intent mix:** the labelled mix barely moved. In contact the bots hold 87% against the pros' 72%, and the measured model itself gives hold 89% on the simulator's contact situations (unmasked, 62,737 decisions): one of its strongest inputs is the player's own current motion, and the bots stand still far more than pros (65% against 20% of the time, see "Known gaps"), so the model predicts that they keep holding. Without the motion inputs the contact choice is closer to pro (hold 80%), but the model is worse on held-out pro data (test log-loss 0.769 against 0.671) and the rounds become T-sided (62%) with too many CT deaths, so the model with every input is shipped. The fix belongs to movement.
+**On the code before the aim pass** ("before" = main `235fd48`), the run that chose between the two models:
+
+| Measure | Before | After, shipped | After, with motion | Pro |
+|---|---|---|---|---|
+| T win | 50.7 ± 2.9% | 62.0 ± 2.8% | 50.3 ± 2.9% | 50.8% |
+| Plant rate | 78.7% | 72.3% | 67.0% | 56.9% |
+| `ct_killed` / `t_killed` | 18.3 / 15.3% | 36.7 / 16.3% | 26.0 / 22.3% | 31.0 / 32.4% |
+| `bomb_exploded` / `bomb_defused` / `time_ran_out` | 32.3 / 29.0 / 5.0% | 25.3 / 15.7 / 6.0% | 24.3 / 18.3 / 9.0% | 19.8 / 11.3 / 5.5% |
+| Deaths per round before the plant, T / CT | 2.25 / 2.25 | 2.48 / 3.03 | 2.73 / 2.75 | 3.02 / 2.42 |
+| Deaths per round after the plant, T / CT | 1.09 / 0.81 | 0.88 / 0.73 | 0.95 / 0.60 | 0.55 / 0.70 |
+| Deaths traded within 5 s, T / CT | 14.8 / 14.6% | 18.4 / 10.7% | 11.8 / 9.5% | 24.2 / 20.4% |
+| Choice in contact: hold / peek / push / fall back / rotate | (scores) | 80.0 / 5.1 / 7.4 / 4.7 / 2.7% | 86.8 / 3.6 / 4.9 / 2.1 / 2.6% | 72.2 / 7.4 / 7.3 / 5.9 / 6.8% |
+
+- **On the merged code the shipped model moves every bomb and elimination line to pro:** plants 70 → 50% (pro 57), elimination wins 15 / 14 → 29 / 26% (pro 31 / 32), explosions and defuses 37 / 19 → 19 / 9% (pro 20 / 11), kills per round 5.96 → 6.83 (6.69), T deaths before the plant 2.41 → 3.00 (3.02) and after it 0.80 → 0.53 (0.55). The T win rate stays within noise (51.3 → 48.3%). CT deaths overshoot before the plant (2.85 against 2.42) and undershoot after it (0.45 against 0.70): the measured CT save (pros save at 31% of post-plant decision points) keeps CTs alive that the former rule sent into the site.
+- **What did not improve:** time-outs stay high (15.3 → 16.3%, pro 5.5%; they rose from 5% with the aim pass, whose fights last longer, and the measured T save adds T teams that save and are not hunted). Trades stay at half the pro rate (12.5 / 8.4% against 24 / 20%). Right after a teammate's death within 1,000 u the all-inputs model gave peek 18.5% and push 10% on pro situations but peek 15% / push 6% on the simulator's (166 cases), and the bots picked peek 12% / push 8%: the choice to trade is close to the pros'; the gap is in the situations the bots are in and in how fast and how well a swing is executed (body). The former table forced trades with +2.2 peek / +1.0 push.
+- **Intent mix:** the labelled mix barely moved; in contact the bots hold 81% against the pros' 72%. The rest of the gap is the bots' calmer movement (they move less, so fewer of their 2 s windows are peeks or pushes even when they choose them).
+- **On the code before the aim pass** the shipped model was T-sided (62%), and the model with motion inputs balanced it (50.3%). With the aim pass merged the order flipped (48.3% against 44.7%, and 16% against 25% time-outs). The shipped choice is the one that decides from the situation and fits the merged code; both numbers are kept here because the outcome balance clearly depends on the fight model underneath.
 
 ### Aim and ballistics pass: before / after
 
@@ -979,24 +999,24 @@ Positions and timings:
 
 Fights and body (100 rounds, after): rifle P(hit) and counter-strafe are as before (rifle shots below 34% of max speed 88%, pro 86%); rifle headshot kills 58% (pro 54%); kill distance p50 643 u; a still player beats a moving one in 0.69 of the duels (pro 0.73). Time to aim p50 when not already aimed is 172 ms (pro 281 ms): flicks are faster than pro flicks once started.
 
-Other scenarios, 40 rounds each with the rule brain on both sides (seeds 1-40, `--no-labels`; in brackets the previous table):
+Other scenarios, 40 rounds each with the rule brain on both sides (seeds 1-40, `--no-labels`, the merged code; in brackets the previous table):
 
 | Scenario | Result |
 |---|---|
-| `long_a_duel` | T 35% (47.5% before the measured decisions); CT (holder) 65% |
-| `mid_control` | T 77.5% (67.5%); plant 7.5% (25%) |
-| `pistol_round` | T 67.5% (75%) against 49% in the pro 'other' rounds (plants 67.5%, before 92.5%); the scenario has no flashes, HE or molotovs |
-| `b_retake_2v3` | T 92.5% (100%): the CTs now go for the retake as pros do at 2v3 with time (the measured save chance is 8%; before they saved in most rounds); 70% end with both CTs dead, 7.5% with a defuse |
-| `ten_hp_corner` | T 95% (97.5%) |
+| `long_a_duel` | T 57.5% (47.5% in the previous table); CT (holder) 42.5% |
+| `mid_control` | T 75% (67.5%); plant 5% (25%) |
+| `pistol_round` | T 72.5% (75%) against 49% in the pro 'other' rounds (plants 70%, before 92.5%); the scenario has no flashes, HE or molotovs |
+| `b_retake_2v3` | T 100% (100%): the CTs now go for the retake as pros do at 2v3 with time (the measured save chance is about 8%; before they saved in most rounds); 72.5% end with both CTs dead, 27.5% with the explosion |
+| `ten_hp_corner` | T 90% (97.5%); 4 defuses in 40 rounds |
 
 ![10 HP in a corner](img/sim_ten_hp.png)
 
-**"10 HP in a corner: hold, peek or fall back?"** (`ten_hp_corner`). The choice is now the measured one (`tools/decisions_report.mjs`):
+**"10 HP in a corner: hold, peek or fall back?"** (`ten_hp_corner`). The choice is now the measured one (`tools/decisions_report.mjs`, merged code):
 
-- At the start (bomb planted at A, 15 s left, two Ts heard around the corner, one teammate at CT spawn) the 10 HP CT's thoughts are hold 0.56, peek 0.43, fall back 0.01, push 0.01; nothing is masked (the model's own distribution). His team's measured save chance at this point is 0.18 (2 CTs against 2 Ts).
-- Ask-the-bot sliders (one tick, seed 2): 100 HP gives hold 0.64 / peek 0.34; 50 HP 0.59 / 0.39; 10 HP with 5 s left 0.56 / 0.43; 10 HP with 35 s left 0.71 / 0.27. Low HP and a short clock make the pros' peek (an information check around the corner) more likely, more time makes holding more likely.
-- As soon as he sees a T (0.125-0.2 s in, the image) a peek is no longer possible and the model gives hold 0.94-0.98, fall back 0.01: he fights from where he stands.
-- Before (the hand-set scores) his thoughts at 10 HP were fall back 1.00 at every clock setting (hold 0.97 at 100 HP). Over 30 seeds his picks in the first 3 s were fall back 70%, hold 21%, push 3%, defuse 6% before and hold 88%, push 7%, defuse 5% now; the rounds ended with an explosion 25 → 14 times, the elimination of both CTs 4 → 15 times and a defuse 1 → 1 time. He dies in 29 of 30 rounds in both cases.
+- At the start (bomb planted at A, 15 s left, two Ts heard around the corner, one teammate at CT spawn) the 10 HP CT's thoughts are hold 0.63, peek 0.35, fall back 0.02, push 0.01; nothing is masked (the model's own distribution). His team's measured save chance at this point is 0.14-0.18 (2 CTs against 2 Ts, depending on where the teammate stands).
+- Ask-the-bot sliders (one tick, seed 2): 100 HP gives hold 0.51 / peek 0.48; 50 HP 0.56 / 0.42; 10 HP with 5 s left 0.57 / 0.40; 10 HP with 35 s left 0.76 / 0.22. A healthier player peeks the corner more, more time makes holding more likely; with 5 s left the team's measured save chance rises (0.14 → 0.41 in the Sandbox test), not the individual fall back.
+- As soon as he sees a T (0.125-0.2 s in, the image) a peek is no longer possible and the model gives hold 0.94-0.98, fall back 0.02: he fights from where he stands.
+- Before (the hand-set scores, main `2f2513a`) his thoughts at 10 HP were fall back 1.00 at every clock setting (hold 0.97 at 100 HP). Over 30 seeds his picks in the first 3 s were fall back 93%, hold 7% before and hold 93%, push 4%, defuse 2%, fall back 2% now; the rounds ended with an explosion 27 → 9 times, the elimination of both CTs 2 → 18 times and a defuse 1 → 3 times. He dies in 27 of 30 rounds in both cases.
 
 The image also shows the CT team's enemy belief from memory, centred on where the Ts were heard.
 
@@ -1060,7 +1080,7 @@ There are 22 tests, all passing:
 
 ## Known gaps
 
-- **Outcomes** (300 rounds, this pass): the Ts still plant too often (67% against 57%) and elimination wins are still too rare (`ct_killed` 26% / `t_killed` 22% against 31 / 32%); CTs die too often before the plant (2.75 against 2.42 per round) and too rarely after it (0.60 against 0.70); time-outs are 9% against 5.5% (T teams that saved are not hunted). Trades are rare (11.8 / 9.5% of T / CT deaths against 24.2 / 20.4%). The first 20 s are too quiet (T deaths 0.16 against 0.49 per round in the previous pass). The T win rate is 50.3 ± 2.9% (pro 50.8%).
+- **Outcomes** (300 rounds, the merged code with the measured decisions): plants (50%), elimination wins (29 / 26%), explosions and defuses (19 / 9%), kills per round (6.83) and T deaths (3.00 before, 0.53 after the plant) are within a few points of pro now. CTs die too often before the plant (2.85 against 2.42 per round) and too rarely after it (0.45 against 0.70); time-outs are 16% against 5.5% (longer fights since the aim pass; T teams that saved are not hunted). Trades are at half the pro rate (12.5 / 8.4% of T / CT deaths against 24.2 / 20.4%). T win 48.3 ± 2.9% (pro 50.8%).
 - **Pistol round:** T-sided (75% against 49%); its loadout has no flashes, HE or molotovs (the pistol-round buys were not measured).
 - **Grenades:**
   - A grenade flies on a ballistic arc to its landing point, but the landing point is still chosen, not thrown: the measured lineup point (with the measured scatter) or a point in line of sight. Bounces and wall throws are not simulated, so an arc can pass through geometry. Lineups need the thrower near the measured release point.
@@ -1087,7 +1107,7 @@ There are 22 tests, all passing:
 - **Sound:** hearing is exact (no direction error, as in the brain's knowledge rules). The plant, defuse and throw sounds use the step radius (1100 u).
 - **Body:** already aimed at appearance 0.55-0.56 against 0.65: holders are aimed at 72-82% of their appearances, moving players at about 45% (they aim at the most likely visible enemy spot, not at corners about to open). Time to aim p50 188 ms against 281 ms. Rifle taps are below the pro share (21-22% against 34%). Still hand-set or calibrated in the engagement path: the spray tail after a kill (2 bullets + 1 with P 0.5), the counter-strafe skip chance, the tap / burst / spray shares by distance (`combat.json` burst table), the ADAD strafe chance between pulls. Measured replacements: the spray tail = the measured reaction delay to a kill or loss of sight × the cycle time; the counter-strafe = the measured time from the stop input to the shot (the speed at the shot then emerges from friction); the pull length = keep firing while the traced crosshair + recoil stays within the target and stop after the measured reaction to a kill / loss; the strafes = the measured strafe timing of pros between pulls (`speeds`, view and velocity reversals).
 - **Rule brain:**
-  - peeks and pushes are rarer than in the pro labels (1.9% and 2.9% against 4.4% and 4.3%, labelled with the pro rules). In contact the bots hold 87% against 72%: the measured model reads the player's own motion, and the bots stand still far more than pros, so it predicts that they keep holding (the ablation without motion inputs: 80%, but T-sided and worse on held-out pro data). The fix is in movement, not in a bonus;
+  - peeks and pushes are rarer than in the pro labels (2.4% and 3.1% against 4.4% and 4.3%, labelled with the pro rules). In contact the bots choose hold 81% against 72%. The shipped model does not read the player's own motion because the bots' calmer movement would feed back into it (87% hold with it); the price is a worse fit to held-out pros (test log-loss 0.769 against 0.671). The fix is in movement, not in a bonus;
   - the measured model chooses only in contact; outside contact the plan's intent stands. The plan's own choices are still hand-set where listed in the open issues of this pass (rotation scores and thresholds 1.6 / 2.6 / 3.5, CT info-play chances, the 28 s forced execute, the 2-5 s hold-stop releases, the peek kind by HP, the regroup rule);
   - the 2 s commitment equals the label window, and the "meaningful change" events that re-open a choice (a new enemy in sight, a hit, a finished peek, a nearby death) are the former triggers, not measured reaction times;
   - there is no jump-peek, boost, fake or mid-round call beyond rotations and the regroup.
