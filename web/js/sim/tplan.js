@@ -49,8 +49,22 @@ export function prepareTPlans(doc, ctx) {
   }
   const sw = doc.switch && doc.switch.sim ? doc.switch.sim.w : null;
   const H = doc.commit_hazard;
-  const haz = H ? { bin: H.bin_s, h0: H.log_h0.map(Math.exp), beta: H.beta_alive_diff } : null;
+  const haz = H ? { bin: H.bin_s, h0: H.log_h0.map(Math.exp), form: H.form || 'symmetric', beta: H.beta || { alive_diff: H.beta_alive_diff } } : null;
   return { lib, switchW: sw, places, haz };
+}
+
+// the commit hazard without the class term (it cancels): h0(t) exp(g(d, t)), d = own alive - enemies alive (scoreboard),
+// t = round time (build_tplans.numbers_terms: symmetric b d, or b_behind min(d, 0) + b_ahead max(d, 0) [+ b_behind_t
+// min(d, 0) t / 60])
+export function commitRate(Z, t, d) {
+  const B = Z.beta;
+  let g;
+  if (Z.form === 'symmetric') g = B.alive_diff * d;
+  else {
+    const neg = Math.min(d, 0);
+    g = B.behind * neg + B.ahead * Math.max(d, 0) + (Z.form === 'behind_ahead_t' ? B.behind_x_t_min * neg * t / 60 : 0);
+  }
+  return Z.h0[Math.min(Z.h0.length - 1, Math.max(0, Math.floor(t / Z.bin)))] * Math.exp(g);
 }
 
 // the team's buy class as the Ts know it at freeze end (build_tplans.t_class): >= 4 rifles / snipers = full
@@ -134,7 +148,7 @@ export class TPlanner {
     else if (t0 > 0) {
       // a scenario that starts later: the hazard of the time before it, with the numbers it starts with
       const d = mine.length - w.memory[this.b.team].enemiesAlive;
-      for (let tt = 0; tt < t0; tt += 1) plan.H += TP.haz.h0[Math.min(TP.haz.h0.length - 1, Math.floor(tt / TP.haz.bin))] * Math.exp(TP.haz.beta * d) * Math.min(1, t0 - tt);
+      for (let tt = 0; tt < t0; tt += 1) plan.H += commitRate(TP.haz, tt, d) * Math.min(1, t0 - tt);
       if (plan.H >= plan.E) { plan.commitAt = t0; plan.shift = t0 - plan.tc; }
     }
     mine.forEach((p, i) => {
@@ -143,7 +157,10 @@ export class TPlanner {
       // steps still ahead at the start time (a scenario that starts mid-round skips the pro's earlier steps)
       const steps = src.steps.filter((s) => s.tOut > t0).map((s) => ({ ...s, spot: { ...s.spot } }));
       m.role = `pro ${assign.idx[i] + 1}` + (src.planter ? ' (planter)' : src.carrier ? ' (bomb)' : '');
-      m.route = { steps, src: assign.idx[i], planter: src.planter || (!R.players.some((q) => q.planter) && src.carrier), death: src.death, plant: R.plant, plantT: R.plantT };
+      // the planter follows the pro who planted to his plant spot; in a library round without a plant (the Ts died, won
+      // by kills or ran out of time) nobody planted, so the bomb carrier copies his pro only until the commit and then
+      // goes onto the target site like any carrier without a planter's route
+      m.route = { steps, src: assign.idx[i], planter: src.planter, death: src.death, plant: R.plant, plantT: R.plantT };
       m.stop = 0; m.orphanGo = false;
     });
     this.R = R;
@@ -212,9 +229,12 @@ export class TPlanner {
     }
   }
 
-  // the team's commit clock (8 Hz): accumulate h0(t) exp(beta d) with d = own alive - enemies alive (scoreboard); commit
-  // once it reaches the pro team's value at its commit. A pro-like course of numbers commits at the pro's time; picks
-  // bring it forward, losses push it back (tplans.json commit_hazard)
+  // the team's commit clock (8 Hz): accumulate h0(t) exp(g(d, t)) with d = own alive - enemies alive (scoreboard); the
+  // pro team stepped onto the site when its accumulated hazard reached E, so this team plans its first entry for when
+  // its own reaches E: a pro-like course of numbers enters at the pro's time; picks bring it forward, losses push it back
+  // (tplans.json commit_hazard). P.arrive = the predicted entry with the numbers as they are now (it times the execute
+  // utility). The team leaves for the site (P.commitAt) once the predicted entry is no farther away than the way of its
+  // quickest player onto the site, so that the first T steps onto it at the predicted time
   _commitClock() {
     const w = this.w, P = this.b.plan, Z = this.TP.haz;
     if (P.commitAt != null || !Z) return;
@@ -222,18 +242,34 @@ export class TPlanner {
     P.hT = t;
     const nT = this.b.pids.filter((pid) => { const q = w.byPid.get(pid); return q && q.alive; }).length;
     const d = nT - w.memory[this.b.team].enemiesAlive;
-    const rate = (tt) => Z.h0[Math.min(Z.h0.length - 1, Math.floor(tt / Z.bin))] * Math.exp(Z.beta * d);
+    const rate = (tt) => commitRate(Z, tt, d);
     if (dt > 0) P.H += rate(t - dt / 2) * dt;
-    if (P.H >= P.E) { P.commitAt = w.t; P.shift = w.t - P.tc; P.arrive = w.t; return; }
-    // predicted commit with the numbers as they are now (times the execute utility while it is not thrown yet)
-    if (P.phase === 'default') {
-      let left = P.E - P.H, tt = t;
-      while (left > 0 && tt < 200) {
-        const r = rate(tt), end = (Math.floor(tt / Z.bin) + 1) * Z.bin;
-        if (r * (end - tt) >= left) { tt += left / r; left = 0; } else { left -= r * (end - tt); tt = end; }
-      }
-      P.arrive = tt;
+    let left = P.E - P.H, tt = t;
+    while (left > 0 && tt < 200) {
+      const r = rate(tt + 0.5);
+      if (r >= left) { tt += left / r; left = 0; } else { left -= r; tt += 1; }
     }
+    P.arrive = tt;
+    // the way onto the site (nav path at running speed): recomputed once a second, and at every update in the last second
+    // before the release
+    if (P.leadT == null || t - P.leadT >= 1 || P.arrive - P.lead <= t + 1) { P.lead = this._lead(); P.leadT = t; }
+    if (P.arrive - P.lead <= t) { P.commitAt = t; P.arrive = t + P.lead; P.shift = P.arrive - P.tc; }
+  }
+
+  // the quickest way of a living bot onto the target site: to the first step of his route on it, else to the site goal
+  _lead() {
+    const w = this.w, P = this.b.plan, S = w.ctx.spots;
+    let best = Infinity;
+    for (const pid of this.b.pids) {
+      const p = w.byPid.get(pid);
+      if (!p || !p.alive) continue;
+      const m = this.b.mind(pid), R = m.route;
+      let g = null;
+      if (R) for (let k = m.stop; k < R.steps.length; k++) if (R.steps[k].place === 'Bombsite' + P.site) { g = R.steps[k].spot; break; }
+      if (!g) g = S.siteCenter[P.site];
+      if (g) best = Math.min(best, this._pathTime(p, p, g));
+    }
+    return Number.isFinite(best) ? best : 0;
   }
 
   // sim time of a pro time tau: before his commit it is tau (cut at the bots' commit if that came first); after it,
@@ -260,7 +296,8 @@ export class TPlanner {
         // he leaves when the pro left, or earlier so as to reach the next step when the pro reached it (a bot who
         // walks where the pro ran, or holds a spot farther back, keeps the pro's arrival times)
         const nx = steps[m.stop + 1];
-        const leave = nx ? Math.min(this._simTime(st.tOut), this._simTime(nx.tIn) - this._travelTime(st.spot, nx.spot)) : this._simTime(st.tOut);
+        if (nx && st.next == null) st.next = this._pathTime(p, st.spot, nx.spot);
+        const leave = nx ? Math.min(this._simTime(st.tOut), this._simTime(nx.tIn) - st.next) : this._simTime(st.tOut);
         if (w.t >= leave) { m.stop++; continue; }
         break;
       }
@@ -281,13 +318,19 @@ export class TPlanner {
       const zone = S.plantSite(p.x, p.y, p.z);
       const plantS = w.rules.plantTime ?? 3.125;
       const endSpot = R.planter && !done ? steps[steps.length - 1].spot : m.plantSpot && m.plantSite === P.site ? m.plantSpot : null;
-      const travel = endSpot ? this._travelTime(p, endSpot) : 0;
+      // his way to it (nav path at running speed), recomputed once a second
+      if (!endSpot) m.plantWay = null;
+      else if (!m.plantWay || w.t - m.plantWay.t >= 1) m.plantWay = { t: w.t, v: this._pathTime(p, p, endSpot) };
+      const travel = endSpot ? m.plantWay.v : 0;
+      // behind his pro: the pro had planted by now (his plant time, shifted like the execute)
+      const behind = R.planter && !done && R.plantT != null && w.t >= this._simTime(R.plantT);
       // the plant needs him standing (< 30 u/s): his braking time with the game's friction, plus one decision period
       let vx = p.vx, vy = p.vy, brake = 0;
       while (Math.hypot(vx, vy) >= 30 && brake < 2) { [vx, vy] = w.ctx.mv.step(vx, vy, 0, 0, 0, 1 / 64); brake += 1 / 64; }
       const late = w.timeLeft() < plantS + travel + brake + 8 / 64;
-      const routeDone = done || !R.planter;
-      if (zone && late && !(m.plantSpot && m.plantSpot.here)) { m.plantSite = zone; m.plantSpot = { x: p.x, y: p.y, z: p.z, ai: p.ai, here: true }; }
+      const routeDone = done || !R.planter || behind;
+      // late for the clock, or behind his pro's plant time: plant where he stands
+      if (zone && (late || (behind && zone === P.site)) && !(m.plantSpot && m.plantSpot.here)) { m.plantSite = zone; m.plantSpot = { x: p.x, y: p.y, z: p.z, ai: p.ai, here: true }; }
       if (zone && ((zone === P.site && routeDone && P.commitAt != null) || late)) {
         if (!m.plantSpot || m.plantSite !== zone) {
           m.plantSite = zone;
@@ -331,8 +374,11 @@ export class TPlanner {
     return { intent: 'hold', goal: null };
   }
 
-  // planning travel time: 1.3 x the straight line at 225 u/s (rulebrain.js SPEED, a proxy for the path length and pace)
-  _travelTime(a, b) { return Math.hypot(b.x - a.x, b.y - a.y) * 1.3 / 225; }
+  // travel time of player p from a to b: the nav path's length at his running speed (the weapon's max speed, game files)
+  _pathTime(p, a, b) {
+    const path = this.w.nav.findPath({ x: a.x, y: a.y, z: a.z, ai: a.ai }, { x: b.x, y: b.y, z: b.z, ai: b.ai });
+    return (path ? path.length : Math.hypot(b.x - a.x, b.y - a.y)) / this.w.maxSpeed(p);
+  }
 
   // onto the target site: the library plant position when the plan has one there, else the site's centre (measured
   // plant-spot centroid, spots.js); held once there

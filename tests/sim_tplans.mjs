@@ -6,7 +6,7 @@ import assert from 'node:assert/strict';
 import { fileURLToPath } from 'node:url';
 import { createSim, loadContext, makeFileFetch } from '../web/js/sim/index.js';
 import * as RB from '../web/js/sim/rulebrain.js';
-import { onSite, tClass } from '../web/js/sim/tplan.js';
+import { onSite, tClass, commitRate } from '../web/js/sim/tplan.js';
 import { makeRng } from '../web/js/sim/rng.js';
 
 const root = path.join(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -127,8 +127,8 @@ await test('commit clock: with the pro numbers the team commits at the pro time;
   sim.loadScenario(await scenario('full_round_rifles'), { seed: 11 });
   sim.step(2);
   const w = sim.world, b = tBrain(w), P = b.plan, Z = b.tplan.TP.haz;
-  // replay the clock with a constant numbers difference d from 0 s: the commit time solves sum h0 exp(beta d) dt = E
-  const commitAt = (d) => { let H = 0; for (let t = 0; t < 115; t += 1 / 8) { H += Z.h0[Math.min(Z.h0.length - 1, Math.floor(t / Z.bin))] * Math.exp(Z.beta * d) / 8; if (H >= P.E) return t; } return Infinity; };
+  // replay the clock with a constant numbers difference d from 0 s: the commit time solves sum h(t, d) dt = E
+  const commitAt = (d) => { let H = 0; for (let t = 0; t < 115; t += 1 / 8) { H += commitRate(Z, t + 1 / 16, d) / 8; if (H >= P.E) return t + 1 / 8; } return Infinity; };
   const even = commitAt(0), ahead = commitAt(2), behind = commitAt(-2);
   assert.ok(ahead < even && even < behind, `commit ahead ${ahead} < even ${even} < behind ${behind}`);
   // the brain's own clock with even numbers (nobody dead) commits when H reaches E
@@ -136,7 +136,11 @@ await test('commit clock: with the pro numbers the team commits at the pro time;
     sim.step(8);
     if (w.players.some((p) => !p.alive)) break;
   }
-  if (!w.players.some((p) => !p.alive) && P.commitAt != null) assert.ok(Math.abs(P.commitAt - even) < 0.5, `commit ${P.commitAt} vs ${even}`);
+  // the team leaves when the predicted entry is its quickest player's way onto the site away: P.arrive = the planned entry
+  if (!w.players.some((p) => !p.alive) && P.commitAt != null) {
+    assert.ok(Math.abs(P.arrive - even) < 0.5, `planned entry ${P.arrive} vs ${even}`);
+    assert.ok(Math.abs(P.commitAt + P.lead - P.arrive) < 1e-6 && P.lead > 0, `left at ${P.commitAt} with a way of ${P.lead} s`);
+  }
   console.log(`     plan ${P.lib}: pro commit ${P.tc} s, E ${P.E}; constant numbers -2 / 0 / +2 -> commit ${behind.toFixed(1)} / ${even.toFixed(1)} / ${ahead.toFixed(1)} s`);
 });
 

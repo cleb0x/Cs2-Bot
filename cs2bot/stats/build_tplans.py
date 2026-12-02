@@ -608,54 +608,88 @@ def commit_samples(rows):
     return out
 
 
-def commit_design(S, nb):
+def numbers_terms(d, t, form="behind_ahead_t"):
+    """The numbers term of the commit hazard, as columns: d = T alive - CT alive (scoreboard), t = round time (s).
+    'symmetric': b d. 'behind_ahead': b_behind min(d, 0) + b_ahead max(d, 0). 'behind_ahead_t' (the one used, lowest train AIC): b_behind min(d, 0) + b_ahead max(d, 0) + b_behind_t min(d, 0) t/60
+    (being behind slows the commit more as the round goes on)."""
+    d = np.asarray(d, float); t = np.asarray(t, float)
+    if form == "symmetric":
+        return np.c_[d]
+    neg = np.minimum(d, 0)
+    if form == "behind_ahead":
+        return np.c_[neg, np.maximum(d, 0)]
+    return np.c_[neg, np.maximum(d, 0), neg * t / 60.0]
+
+
+HAZ_FORMS = {"symmetric": ["alive_diff"], "behind_ahead": ["behind", "ahead"], "behind_ahead_t": ["behind", "ahead", "behind_x_t_min"]}
+HAZ_FORM = "behind_ahead_t"
+
+
+def commit_design(S, nb, form=HAZ_FORM):
     t = np.array([q[2] for q in S]); d = np.array([q[3] for q in S], float)
     full = np.array([q[1] == "full" for q in S], float)
-    X = np.zeros((len(S), nb + 2))
+    X = np.zeros((len(S), nb))
     X[np.arange(len(S)), np.minimum((t // HAZ_BIN_S).astype(int), nb - 1)] = 1.0
-    X[:, nb] = d
-    X[:, nb + 1] = full
-    return X
+    return np.c_[X, numbers_terms(d, t, form), full]
 
 
 def commit_hazard(R):
-    """When the team commits, as a hazard: h(t) = h0(t) exp(b d(t) + c [full]), h0 piecewise constant in 10 s bins of
-    round time, d = T alive - CT alive (scoreboard), fitted on train (Poisson likelihood of 1 s intervals, rounds without a
-    commit censored). The bots use it to re-time the copied plan: they commit when their accumulated hazard reaches the
-    one the pro team had accumulated at its commit (same class, so c cancels)."""
+    """When the team commits, as a hazard: h(t) = h0(t) exp(g(d(t), t) + c [full]), h0 piecewise constant in 10 s bins of
+    round time, d = T alive - CT alive (scoreboard), g = b_behind min(d, 0) + b_ahead max(d, 0) + b_behind_t min(d, 0) t/60
+    (chosen by train AIC over the symmetric b d and a behind / ahead split; numbers_terms), fitted on train (Poisson
+    likelihood of 1 s intervals, rounds without a commit censored). The bots use it to re-time the copied plan: they
+    commit when their accumulated hazard reaches the one the pro team had accumulated at its commit (same class, so c
+    cancels)."""
     S = commit_samples(R)
     nb = int(math.ceil(120 / HAZ_BIN_S))
-    X = commit_design(S, nb)
     y = np.array([q[4] for q in S]); e = np.array([q[5] for q in S])
     spl = np.array([q[0] for q in S])
     tr = spl == "train"
-    w, se = poisson_fit(X[tr], y[tr], e[tr])
-    w0, _ = poisson_fit(X[tr][:, :nb], y[tr], e[tr])
     ho = ~tr
-    # calibration on val + test: observed vs expected commits by the numbers difference
-    mu = e * np.exp(X @ w)
-    d = X[:, nb]
+    d = np.array([q[3] for q in S], float)
+    forms = {}
+    for form, names in HAZ_FORMS.items():
+        X = commit_design(S, nb, form)
+        w, se = poisson_fit(X[tr], y[tr], e[tr])
+        ll = poisson_ll(X[tr], y[tr], e[tr], w)
+        forms[form] = dict(X=X, w=w, se=se, names=names, train_ll=ll, aic=2 * X.shape[1] - 2 * ll,
+                           heldout_ll=poisson_ll(X[ho], y[ho], e[ho], w))
+    X0 = forms[HAZ_FORM]["X"][:, :nb]
+    w0, _ = poisson_fit(X0[tr], y[tr], e[tr])
+    F = forms[HAZ_FORM]
+    X, w, se, k = F["X"], F["w"], F["se"], len(F["names"])
+    # calibration on val + test: observed vs expected commits by the numbers difference, for each form
     cal = {}
-    for lo, hi, nm in ((-5, -1, "behind"), (0, 0, "level"), (1, 5, "ahead")):
-        m = ho & (d >= lo) & (d <= hi)
-        cal[nm] = dict(observed=int(y[m].sum()), expected=r1(mu[m].sum()), exposure_s=r1(e[m].sum()))
-    return dict(definition=commit_hazard.__doc__.strip(), bin_s=HAZ_BIN_S,
-                log_h0=[r3(v) for v in w[:nb]], beta_alive_diff=r3(w[nb]), se_alive_diff=r3(se[nb]),
-                class_full=r3(w[nb + 1]), se_class_full=r3(se[nb + 1]),
+    for form, G in forms.items():
+        mu = e * np.exp(G["X"] @ G["w"])
+        cal[form] = {}
+        for lo, hi, nm in ((-5, -2, "behind_2plus"), (-1, -1, "behind_1"), (0, 0, "level"), (1, 1, "ahead_1"), (2, 5, "ahead_2plus")):
+            m = ho & (d >= lo) & (d <= hi)
+            cal[form][nm] = dict(observed=int(y[m].sum()), expected=r1(mu[m].sum()), exposure_s=r1(e[m].sum()))
+    return dict(definition=commit_hazard.__doc__.strip(), bin_s=HAZ_BIN_S, form=HAZ_FORM,
+                log_h0=[r3(v) for v in w[:nb]],
+                beta={nm: r3(v) for nm, v in zip(F["names"], w[nb:nb + k])}, se={nm: r3(v) for nm, v in zip(F["names"], se[nb:nb + k])},
+                class_full=r3(w[nb + k]), se_class_full=r3(se[nb + k]),
                 events={sp: int(y[spl == sp].sum()) for sp in ("train", "val", "test")},
-                heldout_loglik=dict(model=r3(poisson_ll(X[ho], y[ho], e[ho], w)), time_only=r3(poisson_ll(X[ho][:, :nb], y[ho], e[ho], w0))),
-                calibration_val_test=cal, _w=w)
+                heldout_loglik=dict(model=r3(F["heldout_ll"]), time_only=r3(poisson_ll(X0[ho], y[ho], e[ho], w0))),
+                forms={f: dict(beta={nm: r3(v) for nm, v in zip(G["names"], G["w"][nb:nb + len(G["names"])])},
+                               se={nm: r3(v) for nm, v in zip(G["names"], G["se"][nb:nb + len(G["names"])])},
+                               train_loglik=r3(G["train_ll"]), train_aic=r1(G["aic"]), heldout_loglik=r3(G["heldout_ll"]))
+                       for f, G in forms.items()},
+                calibration_val_test=cal, _w=w, _k=k)
 
 
 def accumulated_hazard(r, H):
     """The pro team's accumulated commit hazard at its commit (without the class term, which cancels)."""
     nb = len(H["log_h0"])
+    w, k = H["_w"], H["_k"]
     acc, t = 0.0, 0.0
     end = r["commit"]["t"]
     while t < end - 1e-9:
         dt = min(1.0, end - t)
         d = alive_at(r, "T", t) - alive_at(r, "CT", t)
-        acc += math.exp(H["_w"][min(int(t // HAZ_BIN_S), nb - 1)] + H["_w"][nb] * d) * dt
+        g = float(numbers_terms([d], [t], H["form"])[0] @ w[nb:nb + k])
+        acc += math.exp(w[min(int(t // HAZ_BIN_S), nb - 1)] + g) * dt
         t += dt
     return acc
 
