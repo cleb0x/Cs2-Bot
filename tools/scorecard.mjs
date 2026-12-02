@@ -253,6 +253,18 @@ function buildRun(file, S, proHeat, combat) {
       rows.value('Utility', `${side} fire damage to enemies per round`, get(U, `fire_enemy_damage_per_round.${side}`), get(RU, `fire_enemy_damage_per_round.${side}`), 'health damage', 'HP');
     }
   }
+  // CT plan layer (docs/SIM.md "CT plan layer and throw choices, measured"; pro: data/stats/ctplans.json, same definitions)
+  const CP = S.ct_plans, RCP = R.ct_plans;
+  if (CP && RCP) {
+    const GC = 'Team play';
+    rows.value(GC, 'CT rotations per round', CP.rotations_per_round, RCP.rotations_per_round, 'a CT leaves a held area before the plant and reaches the other site within 25 s (or dies on the way)', 'per round');
+    rows.share(GC, 'Rounds with a CT rotation', CP.rounds_with_rotation, RCP.rounds_with_rotation, 'same definition');
+    rows.quantiles(GC, 'CT rotation start (s into the round)', CP.rotation_start_s, RCP.rotation_start_s, 'live time of the rotation start', 's');
+    rows.quantiles(GC, 'CT rotation start after the first information on that side', CP.rotation_after_first_info_s, RCP.rotation_after_first_info_s, 'from the rotator\'s first information (own or called) about a T on the target side', 's');
+    for (const side of ['T', 'CT']) {
+      for (const g of ['flash', 'he', 'molotov']) rows.value(GC, `${side} reactive ${g === 'he' ? 'HE grenades' : g === 'flash' ? 'flashes' : 'molotovs / incendiaries'} per round`, get(CP, `reactive_throws_per_round.${side}.${g}`), get(RCP, `reactive_throws_per_round.${side}.${g}`), 'landing within the kind\'s reactive radius of an enemy the thrower located (<= 5 s)', 'per round');
+    }
+  }
   // movement, view and grenade reactions at 64 Hz (docs/SIM.md "Movement and view"; pro: data/stats/behaviour.json)
   const B = S.behaviour, RB = R.behaviour;
   if (B && RB && B.motion && RB.motion) {
