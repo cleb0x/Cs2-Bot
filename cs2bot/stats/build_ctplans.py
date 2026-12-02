@@ -754,15 +754,16 @@ def throws_block(R, utility, RR):
                                fit=dict(n_train=int(tr.sum()), events_train=int(y[tr].sum()), loglik_val_test=ll, by_split=by,
                                         calibration_val_test=calib(X[ev], y[ev], w)))
     # pro reactive throws per round (validation targets), by side and kind
-    per = defaultdict(float)
-    nr = Counter()
-    for r in R:
-        for sd in ("T", "CT"):
-            nr[sd] += 1
-        for q in r["throws"]:
-            if q["reactive"]:
-                per[(q["side"], q["kind"])] += 1
-    out["per_round"] = {sd: {k: r3(per[(sd, k)] / max(1, nr[sd])) for k in REACT_KINDS} for sd in ("T", "CT")}
+    def per_round(rr):
+        per = defaultdict(float)
+        for r in rr:
+            for q in r["throws"]:
+                if q["reactive"]:
+                    per[(q["side"], q["kind"])] += 1
+        return {sd: {k: r3(per[(sd, k)] / max(1, len(rr))) for k in REACT_KINDS} for sd in ("T", "CT")}
+    out["per_round"] = per_round(R)
+    # rounds where both teams bought fully (the economy class rule): the reference of full_round_rifles
+    out["per_round_full_buy"] = per_round([r for r in R if r["cls"]["T"] == "full" and r["cls"]["CT"] == "full"])
     out["lineups"] = lineup_block(R, lineups)
     return out
 
@@ -1008,7 +1009,8 @@ def first_info_on(r, j, side_site):
 def validation_block(R):
     """Pro numbers with the definitions the sim recorder uses (web/js/sim/ctmetrics.js), all 40 matches and by split."""
     out = {}
-    for nm, sel in (("all", lambda r: True), ("train", lambda r: r["split"] == "train"), ("val_test", lambda r: r["split"] != "train")):
+    for nm, sel in (("all", lambda r: True), ("train", lambda r: r["split"] == "train"), ("val_test", lambda r: r["split"] != "train"),
+                    ("full_buy", lambda r: r["cls"]["T"] == "full" and r["cls"]["CT"] == "full")):
         rr = [r for r in R if sel(r)]
         nrot, starts, after, per_round_any = 0, [], [], 0
         for r in rr:

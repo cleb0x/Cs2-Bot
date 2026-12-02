@@ -129,11 +129,11 @@ def main(argv=None):
         blp = REF["enemies_blinded_per_flash"][side]
         ax.text(0.02, 0.97, f"HE damage / round: pro {hep:.1f}, before {heb:.1f}, after {hea:.1f}\n"
                             f"enemies blinded / flash: pro {blp:.2f}, before {blb:.2f}, after {bla:.2f}",
-                transform=ax.transAxes, va="top", fontsize=7.5)
-        ax.set_xticks(x, kinds); ax.set_ylim(0, max(max(pv), max(av), max(bv)) * 1.35)
+                transform=ax.transAxes, va="top", fontsize=7)
+        ax.set_xticks(x, kinds); ax.set_ylim(0, max(max(pv), max(av), max(bv)) * 1.6)
         ax.set_title(f"{side} grenades per round", fontsize=9)
         if side == "CT":
-            ax.legend(fontsize=7, loc="upper right")
+            ax.legend(fontsize=7, loc="upper right", bbox_to_anchor=(1.0, 0.86))
     fig.suptitle("CT plan layer and throw choices measured from pro rounds: copied set-ups, leave / rotation / reactive-throw hazards", fontsize=11)
     fig.savefig(a.out, dpi=110, bbox_inches="tight")
     print("wrote", a.out)

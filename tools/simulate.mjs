@@ -70,7 +70,9 @@ if (moveRecs.length) { summary.movement = movementSummary(moveRecs, sim.ctx.nav)
 if (ctRecs.length) {
   summary.ct_plans = ctPlanSummary(ctRecs, ctThrows);
   const V = sim.ctx.ctplans.doc;
-  summary.reference.ct_plans = { ...V.validation.all, reactive_throws_per_round: V.throws.per_round, source: 'web/data/stats/ctplans.json (40 matches)' };
+  const full = (summary.reference.group === 'full_buy' && V.validation.full_buy);
+  summary.reference.ct_plans = { ...(full ? V.validation.full_buy : V.validation.all), reactive_throws_per_round: full ? V.throws.per_round_full_buy : V.throws.per_round,
+    source: `web/data/stats/ctplans.json (40 matches, ${full ? 'rounds where both teams bought fully' : 'all rounds'})` };
 }
 if (out) {
   const p = resolve(root, out);
