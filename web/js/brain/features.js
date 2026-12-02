@@ -1,5 +1,6 @@
 // Feature computation for one team's perspective (mirrors cs2bot/brain/features.py exactly).
-// Reads only the team's own players from `world` and the team memory snapshot for the enemies.
+// Reads only the team's own players from `world` and the team memory snapshot for the enemies: the enemy tokens are
+// the team's called knowledge; each own player's nearest known enemy comes from HIS view (own perception + calls).
 //
 //   computeFeatures(world, memorySnapshot, side, weapons, bounds)
 //     -> { own: Float32Array(5*F_OWN), enemy: Float32Array(5*F_EN), glob: Float32Array(F_G),
@@ -7,8 +8,10 @@
 // `weapons` is model.json's weapon table ({ id: { cat, damage, max_speed, cycle_time } }); `bounds` is
 // model.json constants.bounds (map.json bounds).
 
+import { snapshotView } from './knowledge.js';
+
 export const FC = Object.freeze({
-  feature_version: 'brain-features-v1',
+  feature_version: 'brain-features-v2',
   max_players: 5,
   round_seconds: 115,
   c4_seconds: 40,
@@ -24,8 +27,8 @@ export const FC = Object.freeze({
 });
 
 const NF = 4 * FC.fourier_freqs.length;
-export const F_OWN = 12 + FC.weapon_categories.length + 16 + NF;   // 58
-export const F_EN = 10 + NF;                                         // 30
+export const F_OWN = 12 + FC.weapon_categories.length + 17 + NF;   // 59
+export const F_EN = 11 + NF;                                         // 31
 export const F_G = 2 + FC.bomb_states.length + 13;                   // 21
 const PRIMARY = new Set(['smg', 'rifle', 'sniper', 'shotgun', 'mg'].map((c) => FC.weapon_categories.indexOf(c)));
 const OTHER = FC.weapon_categories.indexOf('other');
@@ -81,7 +84,7 @@ export function computeFeatures(world, memory, side, weapons, bounds) {
   // enemy memory rows
   const eRows = ens.map((q) => ({
     x: Number(q.x), y: Number(q.y), z: Number(q.z), tInfo: Number(q.t), src: FC.sources.indexOf(q.source),
-    dead: !!q.dead, seenNow: (q.seen_by || []).length > 0, seenBy: q.seen_by || [],
+    dead: !!q.dead, seenNow: (q.seen_by || []).length > 0, seenBy: q.seen_by || [], hp: Math.max(1, 100 - num(q.dmg)),
   }));
 
   const ownF = new Float32Array(M * F_OWN);
@@ -96,13 +99,15 @@ export function computeFeatures(world, memory, side, weapons, bounds) {
     const [xn, yn, zn] = normXYZ(bounds, x, y, z);
     const yaw = num(p.yaw) * DEG;
     const [cat, dmg, spd, cyc] = weaponInfo(weapons, num(p.weapon_id));
-    // nearest known-alive enemy (memory)
-    let best = Infinity, bdx = 0, bdy = 0;
-    for (const e of eRows) {
+    // nearest known-alive enemy in HIS view (own perception + the team's calls)
+    const view = snapshotView(memory, p.pid);
+    let best = Infinity, bdx = 0, bdy = 0, bhp = 1;
+    for (const q of ens) {
+      const e = view.get(q.pid);
       if (e.dead) continue;
-      const dx = e.x - x, dy = e.y - y;
+      const dx = Number(e.x) - x, dy = Number(e.y) - y;
       const d = Math.hypot(dx, dy);
-      if (d < best) { best = d; bdx = dx; bdy = dy; }
+      if (d < best) { best = d; bdx = dx; bdy = dy; bhp = e.hp; }
     }
     const hasNear = Number.isFinite(best);
     const ang = Math.atan2(bdy, bdx) - yaw;
@@ -118,9 +123,9 @@ export function computeFeatures(world, memory, side, weapons, bounds) {
       num(p.has_bomb), num(p.has_defuser), Math.min(Math.max(num(p.flash), 0.0), FC.flash_cap) / FC.flash_cap,
       num(p.ducking), num(p.walking), num(p.scoped), num(p.alive), nSeen / 5.0,
       hasNear ? Math.min(best / FC.dist_scale, 1.0) : 1.0, hasNear ? Math.sin(ang) : 0.0, hasNear ? Math.cos(ang) : 0.0,
-      bknown ? Math.min(bdist / FC.dist_scale, 1.0) : 1.0, bknown ? 1 : 0];
+      bknown ? Math.min(bdist / FC.dist_scale, 1.0) : 1.0, bknown ? 1 : 0, hasNear ? bhp / 100.0 : 1.0];
     for (let k = 0; k < r.length; k++) ownF[o + 22 + k] = r[k];
-    writeFourier(ownF, o + 38, xn, yn);
+    writeFourier(ownF, o + 22 + r.length, xn, yn);
     if (alive) {
       aliveCount++; hpSum += num(p.hp);
       if (PRIMARY.has(cat)) primary++;
@@ -142,7 +147,8 @@ export function computeFeatures(world, memory, side, weapons, bounds) {
     enF[o + 5 + e.src] = 1;
     enF[o + 8] = e.dead ? 1 : 0;
     enF[o + 9] = e.seenNow ? 1 : 0;
-    writeFourier(enF, o + 10, xn, yn);
+    enF[o + 10] = e.hp / 100.0;
+    writeFourier(enF, o + 11, xn, yn);
     if (!e.dead) {
       if (e.seenNow) seenCount++;
       if (dt < 5.0 && e.src > 0) recentCount++;

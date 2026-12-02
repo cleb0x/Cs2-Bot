@@ -2,7 +2,7 @@
 
 The brain is a small situation-aware model. For every living player of one team it outputs an intent, a movement, a look direction and a survival estimate. For the team it outputs a round-win estimate and a heatmap of where the enemies probably are. It uses only what that team could know, and it is trained by imitating what pros did in similar situations.
 
-> **Status.** The whole pipeline is built and tested here (knowledge, labels, features, dataset, model, training, evaluation, export, browser runtime, parity tests). The model in `web/data/brain/model.json` is a **smoke test**: 4.2 minutes of CPU training on 6 train matches (early-stopped; the exported checkpoint is from about one epoch), `"smoke": true`. It proves that the pipeline learns. It is not a usable bot brain. The real training run is for a stronger machine; see [Train it on your machine](#train-it-on-your-machine).
+> **Status.** The whole pipeline is built and tested here (knowledge, labels, features, dataset, model, training, evaluation, export, browser runtime, parity tests). The model in `web/data/brain/model.json` is a **smoke test**: 6.5 minutes of CPU training on 6 train matches (early-stopped; the exported checkpoint is from about one epoch; retrained on `brain-features-v2` in the callouts pass), `"smoke": true`. It proves that the pipeline learns. It is not a usable bot brain. The real training run is for a stronger machine; see [Train it on your machine](#train-it-on-your-machine).
 
 Code: `cs2bot/brain/` (Python), `web/js/brain/` (browser/Node), tests in `tests/test_brain.py`, `tests/brain_parity.mjs` and `tests/brain_api.mjs`.
 
@@ -19,7 +19,7 @@ Code: `cs2bot/brain/` (Python), `web/js/brain/` (browser/Node), tests in `tests/
           |                                                    |
           v                                                    v
  features.py  ---- identical, parity-tested --> features.js
-   5 own tokens (58), 5 enemy-memory tokens (30), 1 global token (21)
+   5 own tokens (59), 5 enemy-memory tokens (31), 1 global token (21)
           |                                                    |
           v                                                    v
  model.py (PyTorch) ---- export.py -> model.json -> model.js (pure JS)
@@ -82,24 +82,34 @@ The rule was tuned on 2 val matches (first 8 rounds of 2762714ec0 and 41bcd2c602
 
 A heard sound reveals the source's exact position at that moment. Jumps and landings are not modelled. The 3000 u shot radius is a choice: CS2 gunshots carry across most of Dust2. It is documented here and in `constants.py`.
 
-**TeamMemory.** The memory is shared by the team, because pros call everything out. It holds, per enemy:
+**TeamMemory: what each player knows, and what his team has called.** A player knows what he sees or hears himself at once; what a teammate perceives reaches him only when it is called out. The memory therefore has two layers (`knowledge.py` / `knowledge.js`, identical rules):
 
-- last known position;
-- time of that information (features use the time since then);
-- source (`seen` > `heard` > `none`);
-- known dead (the kill feed shows deaths);
-- `seen_by`: the own players who see him now.
+- **direct**, per own player: the last position of each enemy *he* saw or heard (time, source `seen` / `heard`), known to him at once. Hearing is per listener: a sound is his only if he is within its radius.
+- **called**, per team (`enemies` in the snapshot): an observation of any teammate reaches the team `CALL_DELAY_S` = **0.8125 s** later, with the time it was made. The team's observation of an enemy at a step is the old rule (seen by any teammate, else heard, a later sound overwriting an earlier one).
+- **damage**: the health damage a player deals is known to him at once and to his team after the same delay (the shooter sees the hit; "lit for 80" is a call). Known HP = 100 minus the known damage (at least 1).
+- instant for everyone: the kill feed (`dead`), the scoreboard (enemies alive), teammates' own state (HUD), and `seen_by` (the own players who see the enemy now; each of them knows it directly).
+- **view(pid)**: per enemy, the newer of his direct entry and the called entry (direct on a tie), plus his known HP of that enemy. This is what a player decides with.
 
-It also holds the enemy alive count (scoreboard). An enemy with no information yet is placed at his team's spawn centroid (`map.json` spawns), with the time of the first update.
+The delay is **measured** (`python -m cs2bot.stats.build_comms`, `web/data/stats/comms.json`, method in docs/SIM.md "Callouts"): when a player first sees an enemy his team did not know about (nobody saw or heard him in the previous 5 s), teammates who cannot perceive that enemy themselves turn toward his position more often than they turn toward an enemy nobody knows about (the control). On the train split (2,322 teammate responses) the excess response reaches 26% by 4 s, and its onset (the start of the turn) has quantiles p10 / p25 / p50 / p75 / p90 = 0.19 / 0.44 / **0.91** / 1.81 / 2.53 s (val + test: median 1.00 s, n 699). The knowledge delay is that median minus the brain's mean wait for its next 8 Hz decision (1/16 s), on the 1/16 s knowledge grid: 0.8125 s. One delay for every call keeps the knowledge deterministic and the Python / JS parity exact; the spread of the measured distribution is not modelled (docs/SIM.md "Known gaps").
 
-The update rule, per call:
+What else was measured:
+
+- **Dead players' information still spreads.** When every observer died within 1 s of the sighting the excess response is 23% (train, n 351; median onset 1.28 s) against 27% when the observer lived; after a teammate's death (the "he's at X" call about the killer, n 442) it is 26% with a median onset of 0.75 s. So a call is delivered even if its observer dies before the delay is over.
+- **Heard-only information is called less** (excess 9% by 4 s for an enemy one player only heard, median onset 1.34 s). The knowledge model still calls it with the same delay; this is listed as a gap.
+- **Damage changes what teammates do.** For a player whose nearest enemy known to the team is 500-900 u away, the share of pushes is 8.2% when that enemy is undamaged, 10.9% after 1-49 known damage and 13.2% after 50 or more (peeks 7.9% / 12.5% / 11.9%; n 391 k / 68 k / 30 k decisions, train). A low-HP player (<= 30) peeks more against a damaged enemy (16% vs 11%) but does not push more; a healthy one pushes more (13% vs 9%). On val + test the low-HP player falls back more instead (12.5% vs 9.8%) and peeks less (8.7% vs 11.1%), so how a low-HP player uses a damage call is not stable across matches; the healthy player's extra pushes are (13.8% vs 10.9%). The push share is highest in the first 0.5 s after the damage (20%) and decays (11% after more than 4 s), so the timing of damage calls could not be separated from the fight itself; damage uses the same delay as positions.
+
+The update rule, per call (`update(world, seenPairs, sounds, hurts)`):
 
 1. Mark the dead and clear `seen_by`.
-2. Apply seen pairs from living own observers to living enemies.
-3. Apply sounds in list order from living enemies not seen in this update, if a living own player is in range. A later sound overwrites an earlier one.
-4. Count the living enemies.
+2. Seen pairs from living own observers to living enemies: the observer's direct entry, `seen_by`, and the team observation.
+3. Sounds in list order from living enemies: every living own listener within the radius who does not see that enemy gets a direct `heard` entry; if nobody on the team sees him, the team observation becomes `heard` (a later sound overwrites).
+4. Queue the team observations and the damage (`hurts` = `[{ attacker, victim, dmg }]`, own attackers, enemy victims) with the current time.
+5. Deliver every queued call whose time is at most `t - CALL_DELAY_S` (in time order) to the called layer.
+6. Count the living enemies.
 
-The dataset evaluates knowledge at 16 Hz and forward-fills it with vectorised numpy. A test checks that this gives exactly the snapshots of the sequential `TeamMemory`, and the parity test replays 128 steps of a real round in JS with identical snapshots.
+With `TeamMemory(side, 0)` the called layer equals the former instant team memory (tested).
+
+The dataset evaluates knowledge at 16 Hz and forward-fills it with vectorised numpy (`round_memory`: the called layer is the forward-filled team layer 13 knowledge steps earlier; the direct layer per own player; damage as cumulative sums). A test checks that this gives exactly the snapshots of the sequential `TeamMemory` (both layers and the damage, with the measured delay and with 0), and the parity test replays 128 steps of a real round in JS (with damage) with identical snapshots.
 
 ## Labels (what the pro did next)
 
@@ -161,7 +171,7 @@ Movement over all 40 matches: stop 28.7%, run 44.9%, walk 22.7%, crouch 3.8%. Su
 
 Rounds used for training data (30 / 5 / 5 matches): train 626 rounds, 862,896 samples; val 90 rounds, 114,992 samples; test 87 rounds, 106,042 samples (all 5 test matches). Before the fix it was train 590 / 813,600, val 89 / 114,012, test 73 / 87,946 (4 of 5 test matches). The only rounds still skipped are train 226d3b421f round 19 (1,210 null rows of real players in the live window) and nothing in val/test. Test match 42c82cacb8 gives 14 rounds, 0312516b8d gives 19.
 
-## Features (`brain-features-v1`)
+## Features (`brain-features-v2`)
 
 `features.build()` is the single vectorised implementation. The dataset builder feeds it arrays from the recorded rounds, and `features.from_world(world, memory, side)` feeds it one CONTRACTS `world` and a memory snapshot. Both give identical values (tested; max difference 0.0 on the fixture samples). `features.js` mirrors it (max difference 5e-8 on 50 recorded decisions).
 
@@ -173,8 +183,8 @@ Inputs:
 
 | Token | Features |
 |---|---|
-| own (5 x 58), sorted by pid | x, y, z normalised to map bounds ([-1, 1]); velocity / 250; sin, cos yaw; pitch / 90; hp / 100; armor / 100; helmet; weapon category one-hot (10); weapon damage / 100, max speed / 250, cycle time / 2; has_bomb; has_defuser; flash (remaining s / 5); ducking; walking; scoped; alive; number of enemies he sees now / 5; distance / 3000 and relative bearing (sin, cos) to the nearest known-alive enemy (memory); distance to the bomb if known; bomb known; Fourier position code (sin/cos of pi f x and pi f y, f = 1, 2, 4, 8, 16; 20 values) |
-| enemy (5 x 30), from memory, sorted by pid | last known x, y, z; time since info / 60 and log1p / log 61 (capped at 60 s); source one-hot (none / seen / heard); known dead; seen now; Fourier code of the last known position |
+| own (5 x 59), sorted by pid | x, y, z normalised to map bounds ([-1, 1]); velocity / 250; sin, cos yaw; pitch / 90; hp / 100; armor / 100; helmet; weapon category one-hot (10); weapon damage / 100, max speed / 250, cycle time / 2; has_bomb; has_defuser; flash (remaining s / 5); ducking; walking; scoped; alive; number of enemies he sees now / 5; distance / 3000 and relative bearing (sin, cos) to the nearest known-alive enemy **in his own view** (his perception + the team's calls); distance to the bomb if known; bomb known; that enemy's known HP / 100 (1 if none); Fourier position code (sin/cos of pi f x and pi f y, f = 1, 2, 4, 8, 16; 20 values) |
+| enemy (5 x 31), from the team's called knowledge, sorted by pid | last known x, y, z; time since info / 60 and log1p / log 61 (capped at 60 s); source one-hot (none / seen / heard); known dead; seen now (by a teammate); known HP / 100 (100 minus the called damage); Fourier code of the last known position |
 | global (21) | round time / 115; side is T; team-visible bomb state one-hot (none, carried, dropped, planted, defused, exploded); site A / B (planted); time since plant / 40; bomb x, y (if known); bomb known; own alive / 5; enemies alive / 5 (scoreboard); own total HP / 500; own players with a primary weapon out / 5; enemies seen now / 5; enemies with info < 5 s old / 5; time left (bomb timer once planted, else round timer) |
 
 The model standardises every feature with training-set mean and std (std floored at 0.1). The statistics are stored in the checkpoint and in `model.json` (`norm`).
@@ -210,66 +220,67 @@ python -m cs2bot.brain.evaluate --ckpt $CS2BOT_DATA/processed/brain/runs/smoke/c
 python -m cs2bot.brain.export --ckpt .../checkpoint_best.pt --eval .../eval_val.json .../eval_test.json
 ```
 
-- **Data.** Measured with the loader before the phantom-player fix (see "Data loading"); the shipped smoke model was not retrained, so these numbers are what it was trained and tested on. Train: 6 train matches, 147,088 samples. Only 3 rounds of 0312516b8d were loaded (the loader then rejected the other 16 because of a phantom 11th player entity; they are loadable now, 19 rounds in total). Val: 2 val matches, a 20,000-sample subset for early stopping, all 48,986 samples for metrics. Test: 2 test matches (16d22dd71d, b2303576eb; 42c82cacb8 was dropped by the old loader and gives 14 rounds now), 42,246 samples, never seen in training or model selection.
-- **Training.** 1800 steps of batch 256 (about 3 epochs) in 4.2 min of training (CPU, 2 threads, 116 ms per batch, 2,199 samples/s); 254 s wall clock including data loading and the 10 evaluations.
-- **Loss.** Val loss went from 12.49 at initialisation to **5.86** at step 600 (about one epoch), and the training-batch loss from 8.3 at step 50 to 4.3 at step 650 and 3.3 at step 1800. After step 600 the model overfits the roughly 100 training rounds: val intent, win, survive and grid losses rise while move and look still improve. Early stopping ended the run at step 1800. The exported checkpoint is step 600.
+- **Data.** Retrained in the callouts pass on `brain-features-v2` (two-layer knowledge with the measured call delay, known enemy HP) with the fixed loader. Train: 6 train matches, 170,108 samples (0312516b8d now gives all 19 rounds instead of 3). Val: 2 val matches, a 20,000-sample subset for early stopping, all 48,986 samples for metrics. Test: 2 test matches (16d22dd71d, b2303576eb), 42,246 samples, never seen in training or model selection. (The v1 smoke model it replaces was trained on 147,088 samples with the old loader; its metrics were within 0.02 of these on every head.)
+- **Training.** 1800 steps of batch 256 (about 2.7 epochs) in 6.5 min of training (CPU, 2 threads, 135 ms per batch median on a machine shared with two other jobs, 1,900 samples/s); 392 s wall clock including data loading and the 10 evaluations.
+- **Loss.** Val loss went from 12.17 at initialisation to **5.96** at step 600 (about one epoch), and the training-batch loss from 8.4 at step 50 to 4.4 at step 650 and 3.6 at step 1800. After step 600 the model overfits the roughly 120 training rounds: val intent, win, survive and grid losses rise while move and look still improve. Early stopping ended the run at step 1800. The exported checkpoint is step 600.
 
 Held-out metrics (`evaluate.py`). Baselines are fitted on the same 6 train matches. Intent probabilities are calibrated (class weighting undone).
 
 | Head | Metric | Smoke model, test | Baseline, test | Smoke model, val |
 |---|---|---|---|---|
-| movement | top-1 | 0.634 | repeat current 0.541; prior 0.279 | 0.620 |
-| movement | top-3 | 0.884 | transition table 0.745; prior 0.379 | 0.880 |
-| movement | NLL | 1.171 | transition 1.769; prior 3.123 | 1.212 |
-| look | top-1 (11.25-deg bin) | 0.454 | keep current yaw 0.585 | 0.449 |
-| look | within 1 bin | 0.778 | keep current yaw 0.799 | 0.768 |
-| look | NLL | 1.702 | transition 1.677; prior 3.419 | 1.735 |
-| intent | accuracy | 0.791 | majority (hold) 0.658 | 0.782 |
-| intent | macro-F1 | 0.612 | majority 0.113 | 0.620 |
-| intent | NLL | 0.614 | prior 1.038 | 0.633 |
-| survive 5 s | AUC / Brier | 0.855 / 0.0503 | 0.5 / 0.0604 (base rate) | 0.852 / 0.0496 |
-| win | AUC / Brier | 0.757 / 0.2533 | 0.5 / 0.2500 (base rate) | 0.740 / 0.2675 |
-| enemy grid | NLL (nats, 1024 cells) | 4.718 | position prior 5.651; uniform 6.931 | 4.478 |
+| movement | top-1 | 0.641 | repeat current 0.541; prior 0.279 | 0.629 |
+| movement | top-3 | 0.886 | transition table 0.746; prior 0.379 | 0.883 |
+| movement | NLL | 1.149 | transition 1.769; prior 3.124 | 1.192 |
+| look | top-1 (11.25-deg bin) | 0.453 | keep current yaw 0.585 | 0.449 |
+| look | within 1 bin | 0.770 | keep current yaw 0.799 | 0.765 |
+| look | NLL | 1.721 | transition 1.677; prior 3.419 | 1.733 |
+| intent | accuracy | 0.793 | majority (hold) 0.658 | 0.782 |
+| intent | macro-F1 | 0.595 | majority 0.113 | 0.581 |
+| intent | NLL | 0.597 | prior 1.039 | 0.618 |
+| survive 5 s | AUC / Brier | 0.852 / 0.0502 | 0.5 / 0.0604 (base rate) | 0.845 / 0.0484 |
+| win | AUC / Brier | 0.728 / 0.2625 | 0.5 / 0.2500 (base rate) | 0.711 / 0.2772 |
+| enemy grid | NLL (nats, 1024 cells) | 4.760 | position prior 5.624; uniform 6.931 | 4.652 |
 
-Per-intent F1 (test): hold 0.87, peek 0.28, push 0.27, fall_back 0.32, rotate 0.78, plant 0.92, defuse 0.86.
+Per-intent F1 (test): hold 0.87, peek 0.27, push 0.23, fall_back 0.27, rotate 0.78, plant 0.93, defuse 0.83.
 
 **Reading.**
 
-- The smoke model clearly beats the trivial baselines on movement (top-1 0.63 vs 0.54 for "repeat current movement"; NLL 1.17 vs 1.77), intent (macro-F1 0.61 vs 0.11), survival (AUC 0.86) and the enemy grid (4.72 vs 5.65 nats).
-- It does **not** beat "keep the current yaw" on look (top-1 0.45 vs 0.58; NLL 1.70 vs 1.68).
-- The win head ranks rounds (AUC 0.76) but is overconfident (Brier 0.253 vs 0.250 for a constant). That is expected after about 100 training rounds.
+- The smoke model clearly beats the trivial baselines on movement (top-1 0.64 vs 0.54 for "repeat current movement"; NLL 1.15 vs 1.77), intent (macro-F1 0.60 vs 0.11), survival (AUC 0.85) and the enemy grid (4.76 vs 5.62 nats).
+- It does **not** beat "keep the current yaw" on look (top-1 0.45 vs 0.58; NLL 1.72 vs 1.68).
+- The win head ranks rounds (AUC 0.73) but is overconfident (Brier 0.263 vs 0.250 for a constant). That is expected after about 120 training rounds.
 - These are smoke numbers, not the model's capability.
 
-**Scenario probe: "10 HP in a corner".** The player stands at the A-site Goose corner and the bomb is planted at A. Two enemies were heard 2 s ago around the corner on A ramp (about 330 u away), and one teammate is alive at CT spawn or long. Each row changes one thing (`python -m cs2bot.brain.evaluate --probes-only`). Smoke model:
+**Scenario probe: "10 HP in a corner".** The player stands at the A-site Goose corner and the bomb is planted at A. Two enemies were heard 2 s ago around the corner on A ramp (about 330 u away), and one teammate is alive at CT spawn or long. Each row changes one thing (`python -m cs2bot.brain.evaluate --probes-only`). Smoke model (v2 features):
 
 | side | HP | bomb | enemy info | mates | hold | peek | push | fall_back | rotate | plant | defuse | survive 5 s | win |
 |---|---|---|---|---|---|---|---|---|---|---|---|---|---|
-| CT | 10 | planted, 20 s left | heard 2 s ago | 1 | 0.11 | 0.83 | 0.05 | 0.00 | 0.01 | 0.00 | 0.00 | 0.15 | 0.00 |
-| CT | 50 | planted, 20 s left | heard 2 s ago | 1 | 0.10 | 0.84 | 0.05 | 0.00 | 0.00 | 0.00 | 0.00 | 0.16 | 0.00 |
-| CT | 100 | planted, 20 s left | heard 2 s ago | 1 | 0.10 | 0.85 | 0.05 | 0.00 | 0.00 | 0.00 | 0.00 | 0.17 | 0.00 |
-| CT | 10 | planted, 35 s left | heard 2 s ago | 1 | 0.19 | 0.70 | 0.10 | 0.00 | 0.01 | 0.00 | 0.00 | 0.28 | 0.03 |
-| CT | 10 | planted, 10 s left | heard 2 s ago | 1 | 0.09 | 0.85 | 0.05 | 0.00 | 0.01 | 0.00 | 0.00 | 0.13 | 0.00 |
-| CT | 10 | planted, 4 s left | heard 2 s ago | 1 | 0.09 | 0.85 | 0.05 | 0.00 | 0.01 | 0.00 | 0.00 | 0.13 | 0.00 |
-| CT | 10 | not planted | heard 2 s ago | 1 | 0.17 | 0.80 | 0.02 | 0.00 | 0.00 | 0.00 | 0.00 | 0.29 | 0.22 |
-| CT | 10 | planted, 20 s left | seen 0 s ago | 1 | 0.98 | 0.00 | 0.01 | 0.00 | 0.00 | 0.00 | 0.00 | 0.04 | 0.00 |
-| CT | 10 | planted, 20 s left | none | 1 | 0.98 | 0.00 | 0.01 | 0.00 | 0.01 | 0.00 | 0.00 | 0.99 | 1.00 |
-| CT | 10 | planted, 20 s left | heard 2 s ago | 0 | 0.11 | 0.82 | 0.06 | 0.00 | 0.01 | 0.00 | 0.00 | 0.17 | 0.00 |
-| T | 10 | planted, 20 s left | heard 2 s ago | 1 | 0.04 | 0.94 | 0.01 | 0.00 | 0.00 | 0.00 | 0.00 | 0.06 | 0.01 |
-| T | 50 | planted, 20 s left | heard 2 s ago | 1 | 0.04 | 0.95 | 0.01 | 0.00 | 0.00 | 0.00 | 0.00 | 0.07 | 0.01 |
-| T | 100 | planted, 20 s left | heard 2 s ago | 1 | 0.04 | 0.95 | 0.01 | 0.00 | 0.00 | 0.00 | 0.00 | 0.08 | 0.02 |
-| T | 10 | planted, 35 s left | heard 2 s ago | 1 | 0.09 | 0.88 | 0.03 | 0.00 | 0.00 | 0.00 | 0.00 | 0.13 | 0.01 |
-| T | 10 | planted, 10 s left | heard 2 s ago | 1 | 0.04 | 0.94 | 0.02 | 0.00 | 0.00 | 0.00 | 0.00 | 0.06 | 0.02 |
-| T | 10 | planted, 4 s left | heard 2 s ago | 1 | 0.05 | 0.93 | 0.02 | 0.00 | 0.00 | 0.00 | 0.00 | 0.07 | 0.02 |
-| T | 10 | not planted | heard 2 s ago | 1 | 0.16 | 0.78 | 0.05 | 0.00 | 0.01 | 0.00 | 0.00 | 0.12 | 0.01 |
-| T | 10 | planted, 20 s left | seen 0 s ago | 1 | 0.99 | 0.00 | 0.01 | 0.00 | 0.00 | 0.00 | 0.00 | 0.02 | 0.00 |
-| T | 10 | planted, 20 s left | none | 1 | 0.93 | 0.03 | 0.00 | 0.00 | 0.04 | 0.00 | 0.00 | 0.86 | 1.00 |
-| T | 10 | planted, 20 s left | heard 2 s ago | 0 | 0.05 | 0.94 | 0.02 | 0.00 | 0.00 | 0.00 | 0.00 | 0.07 | 0.00 |
+| CT | 10 | planted, 20 s left | heard 2 s ago | 1 | 0.11 | 0.88 | 0.00 | 0.00 | 0.00 | 0.00 | 0.00 | 0.12 | 0.74 |
+| CT | 50 | planted, 20 s left | heard 2 s ago | 1 | 0.11 | 0.88 | 0.00 | 0.00 | 0.00 | 0.00 | 0.00 | 0.13 | 0.82 |
+| CT | 100 | planted, 20 s left | heard 2 s ago | 1 | 0.11 | 0.88 | 0.00 | 0.00 | 0.00 | 0.00 | 0.00 | 0.14 | 0.89 |
+| CT | 10 | planted, 35 s left | heard 2 s ago | 1 | 0.14 | 0.85 | 0.00 | 0.01 | 0.00 | 0.00 | 0.00 | 0.16 | 0.28 |
+| CT | 10 | planted, 10 s left | heard 2 s ago | 1 | 0.10 | 0.88 | 0.00 | 0.00 | 0.00 | 0.00 | 0.00 | 0.10 | 0.92 |
+| CT | 10 | planted, 4 s left | heard 2 s ago | 1 | 0.10 | 0.88 | 0.00 | 0.00 | 0.00 | 0.00 | 0.00 | 0.10 | 0.94 |
+| CT | 10 | not planted | heard 2 s ago | 1 | 0.23 | 0.76 | 0.00 | 0.01 | 0.00 | 0.00 | 0.00 | 0.29 | 0.50 |
+| CT | 10 | planted, 20 s left | seen 0 s ago | 1 | 0.95 | 0.00 | 0.02 | 0.01 | 0.00 | 0.00 | 0.00 | 0.16 | 0.89 |
+| CT | 10 | planted, 20 s left | none | 1 | 0.96 | 0.02 | 0.00 | 0.00 | 0.02 | 0.00 | 0.00 | 0.95 | 0.32 |
+| CT | 10 | planted, 20 s left | heard 2 s ago | 0 | 0.11 | 0.88 | 0.00 | 0.00 | 0.00 | 0.00 | 0.00 | 0.07 | 0.12 |
+| T | 10 | planted, 20 s left | heard 2 s ago | 1 | 0.10 | 0.89 | 0.00 | 0.00 | 0.00 | 0.00 | 0.00 | 0.15 | 0.99 |
+| T | 50 | planted, 20 s left | heard 2 s ago | 1 | 0.10 | 0.89 | 0.00 | 0.00 | 0.00 | 0.00 | 0.00 | 0.16 | 0.99 |
+| T | 100 | planted, 20 s left | heard 2 s ago | 1 | 0.11 | 0.89 | 0.00 | 0.00 | 0.00 | 0.00 | 0.00 | 0.19 | 1.00 |
+| T | 10 | planted, 35 s left | heard 2 s ago | 1 | 0.14 | 0.85 | 0.00 | 0.00 | 0.00 | 0.00 | 0.00 | 0.18 | 0.82 |
+| T | 10 | planted, 10 s left | heard 2 s ago | 1 | 0.09 | 0.90 | 0.00 | 0.00 | 0.00 | 0.00 | 0.00 | 0.13 | 1.00 |
+| T | 10 | planted, 4 s left | heard 2 s ago | 1 | 0.09 | 0.90 | 0.00 | 0.00 | 0.00 | 0.00 | 0.00 | 0.12 | 1.00 |
+| T | 10 | not planted | heard 2 s ago | 1 | 0.14 | 0.84 | 0.00 | 0.00 | 0.00 | 0.00 | 0.00 | 0.23 | 0.93 |
+| T | 10 | planted, 20 s left | seen 0 s ago | 1 | 0.97 | 0.00 | 0.02 | 0.01 | 0.00 | 0.00 | 0.00 | 0.20 | 0.98 |
+| T | 10 | planted, 20 s left | none | 1 | 0.59 | 0.40 | 0.01 | 0.00 | 0.00 | 0.00 | 0.00 | 0.57 | 0.98 |
+| T | 10 | planted, 20 s left | heard 2 s ago | 0 | 0.09 | 0.90 | 0.00 | 0.00 | 0.00 | 0.00 | 0.00 | 0.08 | 0.49 |
 
 The probe machinery works; the smoke model's answers are not meaningful:
 
-- HP barely moves the distribution.
+- HP barely moves the intent distribution (it moves the win estimate).
 - Heard enemies around the corner mostly give "peek", and a visible enemy gives "hold".
-- The out-of-distribution "no information for 80 s" rows get a confident win probability of 1.00.
+- The win head is not consistent: a T with the bomb planted gets 0.98-1.00 almost everywhere, a lone CT 0.12 and the same CT with a teammate 0.74.
+- For the measured choice of exactly these situations, the rule brain uses the small decision model of docs/SIM.md ("Rule brain: measured decisions"), which sees the combinations and is fitted on all 30 train matches.
 
 Re-run the probes after the full training.
 
@@ -340,6 +351,15 @@ Notes for the simulator:
   - model shapes and masking, intent calibration, grid target and AUC, export round trip.
 
 ## Train it on your machine
+
+**What changed for the full (GPU) run in the callouts pass** (`brain-features-v2`). The full training has to be run on the new features; nothing in the commands below changed.
+
+- **Knowledge:** the team memory is now two layers (own perception at once, teammates' calls after the measured 0.8125 s, damage dealt known to the shooter at once and to the team after the delay). The enemy tokens are the team's *called* knowledge, so they lag 0.8 s behind the old instant memory; `seen now` stays instant.
+- **Features:** own token + `near_enemy_hp`, and its nearest enemy now comes from that player's own view (59 features, was 58); enemy token + `hp` (known HP from the called damage; 31, was 30). Global token unchanged (21).
+- **Data:** `rounddata` now also reads `player_hurt` (opposite-team health damage, capped at the victim's HP). Every `.npz` built with v1 is rejected by `samples.load` (feature-version check); rebuild with step 1 below (`--force` is not needed: the manifest version changed).
+- **Labels, model and losses are unchanged.** The shipped smoke model was retrained with the same smoke command on v2 features (see "Smoke run").
+- To compare the full model's intent head with the measured decision model on the same held-out decisions: `python -m cs2bot.brain.decisions brainprobs --tag full` (reads `web/data/brain/model.json`, builds its features with the measured call delay), then `python -m cs2bot.brain.decisions eval` (`brain_full` in `results.json`).
+- The rule brain no longer needs this model for its decisions: it uses the small measured decision model of docs/SIM.md ("Rule brain: measured decisions", `web/data/brain/decisions.json`), which is trained on CPU in minutes from all 30 train matches.
 
 Everything below runs from the repository root with the project venv. Paths default to `$CS2BOT_DATA/...` (default `~/cs2-data`; see `cs2bot/paths.py`); set `CS2_HF_DIR` (raw data) and `CS2_BRAIN_DIR` (brain outputs) or pass `--data-dir`/`--out` if your layout differs.
 

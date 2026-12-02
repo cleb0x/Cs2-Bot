@@ -49,9 +49,11 @@ def side_samples(rd, kn: dict, lb: dict, side: str) -> dict:
              weapon_id=take("active_weapon_id"), alive=take("player_alive"), has_bomb=take("has_bomb"),
              has_defuser=take("has_defuser"), flash=take("flash"), ducking=take("ducking"), walking=take("walk"),
              scoped=take("is_scoped"), n_seen=mem["seen_by"][kd].sum(-1))
+    vpos, _, _, vhp = K.memory_view_arrays(mem)
+    o.update(ev_x=vpos[kd][..., 0], ev_y=vpos[kd][..., 1], ev_hp=vhp[kd])
     e = dict(present=np.ones((D, 5)), x=mem["pos"][kd, :, 0], y=mem["pos"][kd, :, 1], z=mem["pos"][kd, :, 2],
              t_info=mem["t"][kd], source=mem["source"][kd], dead=mem["dead"][kd],
-             seen_now=mem["seen_by"][kd].any(1))
+             seen_now=mem["seen_by"][kd].any(1), hp=np.maximum(1.0, 100.0 - mem["dmg"][kd]))
     st = rd.bomb_state[di]
     planted_like = np.isin(st, [C.BOMB_STATES.index(s) for s in ("planted", "defused", "exploded")])
     site = 0 if rd.plant is None else {"A": 1, "B": 2}.get(rd.plant["site"], 0)

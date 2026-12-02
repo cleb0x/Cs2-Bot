@@ -101,9 +101,16 @@ try {
     const b100 = await bars(page);
     check('HP slider changes the intent bars', Math.abs(b10.hold - b100.hold) > 0.03 || Math.abs(b10.fall_back - b100.fall_back) > 0.03, `hold ${b10.hold}->${b100.hold}, fall_back ${b10.fall_back}->${b100.fall_back}`);
     await setRange(page, '#sandbox .ask-hp', 10);
+    // [team-decisions] the choices are measured (docs/SIM.md): more time makes the pros' hold more likely, and little time
+    // left raises the team's measured save chance (retake.json), shown in the team plan
+    const pSave = () => page.evaluate(() => { const r = cs2Sandbox.sim.state().debug.teams.CT.plan.retake; return r ? r.p_save : null; });
+    const p15 = await pSave();
+    await setRange(page, '#sandbox .ask-left', 35); await waitFrames(page, 4);
+    const b35 = await bars(page);
+    check('bomb-time slider changes the bars (more time: hold more)', b35.hold > b10.hold + 0.05, `hold ${b10.hold} -> ${b35.hold}`);
     await setRange(page, '#sandbox .ask-left', 5); await waitFrames(page, 4);
-    const bT = await bars(page);
-    check('bomb-time slider changes the bars (little time left: fall back / save)', bT.fall_back > 0.5 && bT.fall_back > b10.fall_back + 0.3, `fall_back ${b10.fall_back} -> ${bT.fall_back}`);
+    const p5 = await pSave();
+    check('little time left raises the team\'s measured save chance', p5 != null && p15 != null && p5 > p15 + 0.2, `p_save ${p15} -> ${p5}`);
     const paused = await page.evaluate(() => ({ playing: cs2Sandbox.S.playing, tick: cs2Sandbox.sim.world.tick }));
     check('asking does not run the round', !paused.playing && paused.tick <= 2, `tick ${paused.tick}`);
     if (shotsDir) {

@@ -123,7 +123,7 @@ function template() {
             <div class="ask-foot muted"><span class="ask-note"></span> <button type="button" class="btn small ask-clear">Clear</button></div>
           </div>
           <div class="th-info"></div>
-          <h4>What the team knows about the enemy</h4>
+          <h4>What he knows about the enemy (own perception + calls)</h4>
           <div class="th-know"></div>
         </div>
       </div>
@@ -432,7 +432,7 @@ export function init(app, root) {
       `<dt>Sees now</dt><dd>${list(d.sees)}</dd><dt>Hears</dt><dd>${list(d.heard)}</dd>` +
       `<dt>Team plan</dt><dd>${esc(teamPlan(sel.team, tdbg)) || '-'}</dd>` +
       `<dt>Brain</dt><dd>${esc(BRAIN_LABEL[sel.brain] || sel.brain)}${smoke ? ' <span class="badge warn">smoke test</span>' : ''}</dd></dl>`);
-    setHTML('know', el.thKnow, knowledgeRows(tdbg.memory, st.t, placeOf, sel.team));
+    setHTML('know', el.thKnow, knowledgeRows(tdbg.memory, st.t, placeOf, sel.team, sel.pid));
   }
 
   // ------------------------------------------------------------ selection
