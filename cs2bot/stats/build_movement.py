@@ -307,10 +307,11 @@ SPEED_BINS = [0, 0.05, 0.2, 0.4, 0.6, 0.8, 0.95, 10]      # fractions of the act
 V_APPROACH = (0, 50, 100, 150, 200, 250)                   # candidate enemy approach speeds (u/s) for d_eff
 R_CAND = (750, 1000, 1100, 1250, 1500, 1750, 2000, 2500)   # candidate audible-threat radii (u)
 DE_BINS = [0, 250, 500, 750, 1000, 1250, 1500, 2000, 2500, 3000, 1e9]
-GAIT_FEATURES = ["bias", "d_eff_km", "d_eff_over_R_km", "team_contact_age_10s", "own_contact", "late_20s", "sniper", "advantage_2"]
-CONTACT_HURT_S = 3.0      # own contact: sees an enemy now or took damage within this many seconds
-LATE_S = 20.0             # time pressure feature: max(0, LATE_S - time left) / LATE_S
-TCA_CAP = 20.0            # team contact age cap (s)
+GAIT_FEATURES = ["bias", "d_eff_km", "d_eff_over_R_km", "team_contact_age_10s", "own_contact", "time_pressure", "sniper", "advantage_2"]
+CONTACT_HURT_S = 3.0      # calm (hold, crouch, walk-curve definitions): no enemy seen now and no damage within this many s
+# the walk model's feature windows, chosen by the train likelihood over this grid (fit_gait): own contact = an enemy
+# seen now or damage within `hurt` s; time pressure = max(0, late - time left) / late; team contact age capped at `cap` s
+GAIT_WINDOW_GRID = dict(hurt=(2.0, 3.0, 5.0), late=(20.0, 30.0, 45.0), cap=(5.0, 10.0, 20.0))
 
 
 def r3(v):
@@ -341,13 +342,15 @@ def speed_hist(D, mask):
     return [r3(v) for v in h / max(1, h.sum())]
 
 
-def gait_X(D, m, v, R):
-    """Features of the walk mechanism (GAIT_FEATURES) for samples m. Mirrored by web/js/sim/gait.js."""
+def gait_X(D, m, v, R, win):
+    """Features of the walk mechanism (GAIT_FEATURES) for samples m; win = (hurt, late, cap) windows in s. Mirrored by
+    web/js/sim/gait.js."""
+    hurt, late, cap = win
     de = np.clip(audible_distance(D["ed"][m], D["ea"][m], D["edead"][m], v), 0, 3000) / 1000.0
-    own = (D["seesE"][m] | (D["hurtAge"][m] < CONTACT_HURT_S)).astype(float)
+    own = (D["seesE"][m] | (D["hurtAge"][m] < hurt)).astype(float)
     return np.stack([np.ones(m.sum()), de, np.maximum(0.0, de - R / 1000.0),
-                     np.minimum(D["tca"][m], TCA_CAP) / 10.0, own,
-                     np.maximum(0.0, LATE_S - D["tleft"][m]) / LATE_S,
+                     np.minimum(D["tca"][m], cap) / 10.0, own,
+                     np.maximum(0.0, late - D["tleft"][m]) / late,
                      (D["cat"][m] == CATS.index("sniper")).astype(float),
                      np.clip(D["nmate"][m].astype(int) - D["nen"][m], -2, 2) / 2.0], 1)
 
@@ -389,7 +392,16 @@ def fit_gait(D):
             grid.append((float(ll), v, R, float(p1), float(p0), float(near.mean())))
     grid.sort(reverse=True)
     _, v, R, p1, p0, share = grid[0]
-    Xtr, Xev = gait_X(D, tr, v, R), gait_X(D, ev, v, R)
+    # the feature windows: the combination of the grid with the best train likelihood of the full model
+    wgrid = []
+    for hurt in GAIT_WINDOW_GRID["hurt"]:
+        for late in GAIT_WINDOW_GRID["late"]:
+            for cap in GAIT_WINDOW_GRID["cap"]:
+                X = gait_X(D, tr, v, R, (hurt, late, cap))
+                wgrid.append((loglik(X, y[tr], logit_fit(X, y[tr])), hurt, late, cap))
+    wgrid.sort(reverse=True)
+    win = wgrid[0][1:]
+    Xtr, Xev = gait_X(D, tr, v, R, win), gait_X(D, ev, v, R, win)
     w = logit_fit(Xtr, y[tr])
     w_de = logit_fit(Xtr[:, :3], y[tr])
     pc = y[tr].mean()
@@ -408,7 +420,9 @@ def fit_gait(D):
     habit = habit_persistence(D, tr, Xtr, w, y)
     return dict(
         v_approach=v, hear_radius=R, features=GAIT_FEATURES, weights=[round(float(a), 4) for a in w], habit=habit,
-        contact_hurt_s=CONTACT_HURT_S, late_s=LATE_S, team_contact_cap_s=TCA_CAP,
+        contact_hurt_s=win[0], late_s=win[1], team_contact_cap_s=win[2],
+        window_grid=dict(candidates=GAIT_WINDOW_GRID, n=len(wgrid), note="train log-likelihood per sample of the full model; [ll, hurt, late, cap]",
+                         top=[[round(g[0], 5), *g[1:]] for g in wgrid[:5]], worst=[round(wgrid[-1][0], 5), *wgrid[-1][1:]]),
         step_model=dict(p_walk_inside=r3(p1), p_walk_outside=r3(p0), share_inside=r3(share),
                         grid_top=[[round(g[0], 4), g[1], g[2]] for g in grid[:5]]),
         fit=dict(n_train=int(tr.sum()), n_val_test=int(ev.sum()), loglik_val_test=dict(
