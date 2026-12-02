@@ -33,19 +33,20 @@ from . import features as F
 from . import samples as S
 from .model import BrainNet, n_params
 
+BRAIN_DIR = os.environ.get("CS2_BRAIN_DIR", "/home/user/cs2-data/processed/brain")
 DEFAULT = dict(
-    data_dir="/home/user/cs2-data/processed/brain", train_splits=["train"], val_split="val",
+    data_dir=BRAIN_DIR, train_splits=["train"], val_split="val",
     train_matches=None, val_matches=None, max_train_samples=None, max_val_samples=60000,
     model=dict(d=128, layers=4, heads=4, mlp_ratio=4, dropout=0.1),
     batch_size=512, lr=6e-4, weight_decay=0.05, warmup_steps=500, epochs=30, max_minutes=None, grad_clip=1.0,
     eval_every=1000, patience=8, intent_weight_power=0.5,
     loss_weights=dict(intent=1.0, move=1.0, look=0.5, survive=0.5, win=0.5, grid=0.5),
-    seed=1234, amp=True, out="/home/user/cs2-data/processed/brain/runs/full", smoke=False,
+    seed=1234, amp=True, out=os.path.join(BRAIN_DIR, "runs", "full"), smoke=False,
 )
 SMOKE = dict(
     max_train_samples=None, max_val_samples=20000, batch_size=256, lr=1e-3, warmup_steps=100, epochs=50,
     max_minutes=7.0, eval_every=200, patience=6, model=dict(d=128, layers=4, heads=4, mlp_ratio=4, dropout=0.0),
-    out="/home/user/cs2-data/processed/brain/runs/smoke", smoke=True,
+    out=os.path.join(BRAIN_DIR, "runs", "smoke"), smoke=True,
 )
 
 

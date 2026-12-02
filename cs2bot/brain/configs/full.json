@@ -1,7 +1,9 @@
 {
  "_comment": "Full run for a machine with a GPU (or a patient CPU): all 30 train matches, val = 5 val matches.",
  "smoke": false,
- "train_splits": ["train"],
+ "train_splits": [
+  "train"
+ ],
  "val_split": "val",
  "max_val_samples": null,
  "batch_size": 1024,
@@ -12,7 +14,12 @@
  "max_minutes": null,
  "eval_every": 1000,
  "patience": 10,
- "model": {"d": 128, "layers": 4, "heads": 4, "mlp_ratio": 4, "dropout": 0.1},
- "amp": true,
- "out": "/home/user/cs2-data/processed/brain/runs/full"
+ "model": {
+  "d": 128,
+  "layers": 4,
+  "heads": 4,
+  "mlp_ratio": 4,
+  "dropout": 0.1
+ },
+ "amp": true
 }
