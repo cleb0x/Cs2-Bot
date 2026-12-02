@@ -93,8 +93,8 @@ def plan_proxy_ll(y: np.ndarray, prev: np.ndarray, eps: float, prior: np.ndarray
 
 # the grid of gate thresholds (the former gate's triggers; the hit and teammate-death windows end at the features'
 # 10 s window (decisions.RECENT window_s), the teammate-death radius at its 1,000 u)
-GRID = dict(age_s=(1, 2, 3, 4, 5, 6, 8), dist=(800, 1000, 1200, 1400, 1600, 2000, 3000), hurt_s=(0, 1, 2, 3, 4, 6, 8, 9.9),
-            mate_death_s=(0, 1, 2.5, 4, 5, 6, 8, 9.9), mate_death_dist=(500, 750, 1000), seen=(True, False))
+GRID = dict(age_s=(1, 2, 3, 4, 5, 6, 8), dist=(800, 1000, 1200, 1400, 1600, 2000, 3000), hurt_s=(0, 1, 2, 3, 4, 6, 8, 10),
+            mate_death_s=(0, 1, 2.5, 4, 5, 6, 8, 10), mate_death_dist=(500, 750, 1000), seen=(True, False))
 
 
 def gate_study(splits: dict, P_all: dict, prior: np.ndarray, former: dict, P_gate: dict | None = None, proxy: str = "route") -> dict:
@@ -130,7 +130,7 @@ def gate_study(splits: dict, P_all: dict, prior: np.ndarray, former: dict, P_gat
     out = dict(proxy=proxy, eps=eps, plan_proxy_train_ll=proxy_train, former=former, splits={})
     for k in ("val", "test"):
         out["splits"][k] = dict(n=int(len(y[k])), no_gate=float(lm[k].mean()), plan_only=float(lp[k].mean()),
-                                former_gate=score(former, k), former_gate_gated_model=score(former, k, lg) if lg else None)
+                                former_gate=score(former, k), former_gate_scored_with_gate_run=score(former, k, lg) if lg else None)
     rows, best = [], None
     for vals in itertools.product(*GRID.values()):
         g = dict(zip(GRID.keys(), vals))
@@ -144,8 +144,8 @@ def gate_study(splits: dict, P_all: dict, prior: np.ndarray, former: dict, P_gat
     out["grid"] = dict(columns=[*GRID.keys(), "val_ll", "val_share"], rows=rows)
     tv, ts = score(g, "test")
     out["best"] = dict(gate=g, val_ll=best[0], val_share=score(g, "val")[1], test_ll=tv, test_share=ts)
-    # the chosen gate: the best setting unless the model everywhere scores at least as well on val
-    out["choice"] = "no_gate" if out["splits"]["val"]["no_gate"] >= best[0] else "gate"
+    # held out, is the model everywhere better still? (it is: docs/SIM.md explains why the simulator keeps a gate)
+    out["no_gate_better_on_val"] = bool(out["splits"]["val"]["no_gate"] >= best[0])
     return out
 
 
