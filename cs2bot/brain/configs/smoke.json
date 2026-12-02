@@ -1,0 +1,16 @@
+{
+ "_comment": "Smoke test only (proves the pipeline learns): 6 train matches, <= 7 min of CPU training. Use with --smoke.",
+ "smoke": true,
+ "train_matches": ["0312516b8d", "21e79c0028", "226d3b421f", "22cf775ba9", "273d7f8c27", "2b2b1b87de"],
+ "val_matches": ["2762714ec0", "41bcd2c602"],
+ "max_val_samples": 20000,
+ "batch_size": 256,
+ "lr": 0.001,
+ "warmup_steps": 100,
+ "epochs": 50,
+ "max_minutes": 7.0,
+ "eval_every": 200,
+ "patience": 6,
+ "model": {"d": 128, "layers": 4, "heads": 4, "mlp_ratio": 4, "dropout": 0.0},
+ "out": "/home/user/cs2-data/processed/brain/runs/smoke"
+}
