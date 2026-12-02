@@ -73,6 +73,32 @@ await test('set-up: every CT copies a pro of one library round (the AWPer the pr
   assert.equal(sig[0], sig[2]);
 });
 
+await test('the bot walks the copied pro\'s path to his station: its points in order, then the station', async () => {
+  const sim = await createSim({ ctx });
+  await sim.loadScenarioByName('full_round_rifles', { seed: 3 });
+  sim.step(2);
+  const w = sim.world, b = w.brainList.find((x) => x.team === 'CT');
+  let withVia = 0;
+  const seen = new Map();
+  for (let k = 0; k < 64 * 20; k++) {
+    sim.step(1);
+    for (const pid of b.pids) {
+      const m = b.mind(pid), C = m.ct;
+      if (!C || C.k !== 0 || m.rotate || C.arrived) continue;
+      const V = C.st[0].via;
+      if (!V.length) continue;
+      const i = V.indexOf(m.setup.spot);
+      assert.ok(i >= 0 || m.setup.spot === C.st[0], `CT ${pid}: the goal is a path point or the station`);
+      if (i >= 0) { assert.ok(i >= (seen.get(pid) ?? 0), `CT ${pid}: path points in order`); seen.set(pid, i); }
+    }
+  }
+  for (const pid of b.pids) {
+    const C = b.mind(pid).ct;
+    if (C.st[0].via.length) { withVia++; assert.ok(C.arrived != null || C.k > 0 || b.mind(pid).rotate || !w.byPid.get(pid).alive, `CT ${pid} reached his station`); }
+  }
+  assert.ok(withVia >= 3, `${withVia} CTs with a path`);
+});
+
 await test('fixed zones of a scenario: the copied pro holds that zone at the scenario time', async () => {
   const sim = await createSim({ ctx });
   await sim.loadScenarioByName('long_a_duel', { seed: 3 });

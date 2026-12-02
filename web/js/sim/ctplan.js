@@ -22,6 +22,7 @@ import { teamClass } from './throws.js';
 
 const STEP_S = 0.25;            // the hazards are per 0.25 s (4 Hz samples)
 const AT_STATION = 150;         // the movement.json hold radius: a player within this of his station holds it
+const VIA_R = 150;              // a point of the copied pro's path counts as passed within the hold radius
 
 // ------------------------------------------------------------------ model (once per context)
 export function makeCtPlans(doc, nav) {
@@ -142,9 +143,19 @@ export class CTPlan {
     this.copy = { round: E, byPro: new Map(order.filter(([, pro]) => pro.i != null && E.p[pro.i] === pro.q).map(([p, pro]) => [pro.i, p.pid])) };
     for (const [p, pro] of order) {
       const m = this.b.mind(p.pid);
-      const st = pro.q.st.slice(from(pro.q)).map((s) => this._snap(s)).filter(Boolean);
-      if (!st.length) st.push({ x: p.x, y: p.y, z: p.z, ai: p.ai, yaw: null, place: w.nav.areas[p.ai].place });
-      m.ct = { st, k: 0, arrived: null, next: st.length > 1 ? 1 : null, contact: false, lastSight: -1e9, lastHurt: -1e9, prevK: null };
+      const k0 = from(pro.q);
+      const st = [];
+      pro.q.st.slice(k0).forEach((s, i) => {
+        const q = this._snap(s);
+        if (!q) return;
+        // the pro's path to this station (ctplans.json setups.library v): the bot walks the same way
+        const v = (pro.q.v && pro.q.v[k0 + i]) || [];
+        q.via = [];
+        for (let k = 0; k + 2 < v.length; k += 3) { const a = this._snap([v[k], v[k + 1], v[k + 2], null, null]); if (a) q.via.push(a); }
+        st.push(q);
+      });
+      if (!st.length) st.push({ x: p.x, y: p.y, z: p.z, ai: p.ai, yaw: null, place: w.nav.areas[p.ai].place, via: [] });
+      m.ct = { st, k: 0, arrived: null, next: st.length > 1 ? 1 : null, contact: false, lastSight: -1e9, lastHurt: -1e9, prevK: null, vi: null };
       m.role = zoneOf(M, st[st.length - 1].place) + ' (' + st[st.length - 1].place + ')';
       m.setup = { zone: zoneOf(M, st[0].place), spot: st[0] };
     }
@@ -157,12 +168,21 @@ export class CTPlan {
     return { x: q.x, y: q.y, z: q.z, ai: q.ai, yaw: s[3], place: s[4] || w.nav.areas[q.ai].place };
   }
 
-  // per player, from the brain's decision: arrival at the current station (the go / hold itself is rulebrain.js)
+  // per player, from the brain's decision: arrival at the current station, and on the way to it the next point of the
+  // copied pro's path (the go / hold itself is rulebrain.js)
   plan(p, m) {
     const C = m.ct;
     if (!C || m.rotate) return;
     const st = C.st[C.k];
     if (!C.arrived && Math.hypot(p.x - st.x, p.y - st.y) < AT_STATION) C.arrived = this.w.t;
+    const V = st.via;
+    if (C.arrived || !V || !V.length || !m.setup) return;
+    const d = (q) => Math.hypot(p.x - q.x, p.y - q.y);
+    // join the path at its point nearest to him (spawns differ from the pro's), then follow it in order
+    if (C.vi == null) { let b = 0; for (let i = 1; i < V.length; i++) if (d(V[i]) < d(V[b])) b = i; C.vi = b; }
+    while (C.vi < V.length && d(V[C.vi]) < VIA_R) C.vi++;
+    const goal = C.vi < V.length ? V[C.vi] : st;
+    if (m.setup.spot !== goal) { m.setup = { zone: m.setup.zone, spot: goal }; m.dirty = true; }
   }
 
   // team layer, 8 Hz before the plant: contact, leaving stations, rotations
@@ -210,7 +230,7 @@ export class CTPlan {
         const hl = sig(dot(this.M.leaveW, xl));
         if (this.rng() < stepP(hl, dt)) {
           const k = C.next;
-          C.prevK = C.k; C.k = k; C.arrived = null;
+          C.prevK = C.k; C.k = k; C.arrived = null; C.vi = null;
           C.next = C.contact ? null : (k + 1 < C.st.length ? k + 1 : null);
           m.setup = { zone: zoneOf(this.M, C.st[k].place), spot: C.st[k] };
           m.holdAim = null; m.dirty = true;
