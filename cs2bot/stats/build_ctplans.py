@@ -488,11 +488,21 @@ def setups_block(R, N):
                 sts.append([round(float(c[0])), round(float(c[1])), round(float(c[2])), round(float(r["yaw"][s_end, j])), N.place[a],
                             round(s_end / E.HZ, 2), round(s_end / E.HZ, 2), 1])
             players.append(dict(awp=bool(r["awp"][min(8, r["S"] - 1), j]), st=sts))
+        # the CT team's planned throws of the round (not reactive, released before the plant), by pro index in p:
+        # [pro, kind, release s, landing x, y, z, release x, y, z, lineup id or null]
+        th = []
+        for q in r["throws"]:
+            if q["side"] != "CT" or q["reactive"] or q["t_rel"] is None or q["rx"] is None or q["t_rel"] * E.HZ >= r["plant_s"]:
+                continue
+            if q["j"] not in cts:
+                continue
+            th.append([cts.index(q["j"]), q["kind"], round(q["t_rel"], 2), round(q["x"]), round(q["y"]), round(q["z"]),
+                       round(q["rx"]), round(q["ry"]), round(q["rz"]), q["lineup"]])
         sig = signature(r, cts)
         key = (r["cls"]["CT"], r["ct_awp"])
         sigs[r["split"]].append((sig, key, r["prev_winner"] == "CT", r["score"][1] - r["score"][0] if r["score"] else 0))
         if r["split"] == "train":
-            lib.append(dict(m=r["match"][:6], r=r["round_idx"], cls=r["cls"]["CT"], awp=int(r["ct_awp"]), sig=list(sig), p=players))
+            lib.append(dict(m=r["match"][:6], r=r["round_idx"], cls=r["cls"]["CT"], awp=int(r["ct_awp"]), sig=list(sig), p=players, th=th))
     # val / test: likelihood of the zone signature at 20 s under the train frequencies, the conditional train frequencies
     # (buy class x AWP, back-off to the pooled ones below 20 rounds) and the old hand-set CT_SETUPS table
     tr = sigs["train"]
@@ -535,7 +545,8 @@ def setups_block(R, N):
         check_val_test=check,
         note="each entry is one pro round (train): per CT his stations (x, y, z, yaw, place, arrive s, leave s, ended) from the "
              "round start until his first own contact (plus the station he went to after it), his first rotation, the plant "
-             "or his death; ended = the last station was left by a rotation / the plant / death / round end (censored)",
+             "or his death; ended = the last station was left by a rotation / the plant / death / round end (censored); th = the "
+             "round's planned CT throws before the plant (not reactive): [pro index, kind, release s, landing x y z, release x y z, lineup]",
     )
 
 
@@ -693,10 +704,8 @@ def throw_features(r, j, s, last_team_nades):
             float(min(tn, 3)), 0.0], i
 
 
-def throws_block(R, utility):
-    RR = reactive_radius(R)
+def throws_block(R, utility, RR):
     lineups = [L_ for L_ in utility["lineups"] if L_["kind"] in ("smoke", "flash", "he", "molotov")]
-    classify_throws(R, lineups, RR)
     data = {k: ([], [], []) for k in REACT_KINDS}
     for r in R:
         rel = defaultdict(list)
@@ -1052,13 +1061,16 @@ def build(data, only=None):
         own_events(r)
         r["tracks"] = tracks(r)
     classes = buy_classes(R)
+    utility = json.loads((SC.OUT_DIR / "utility.json").read_text())
+    RR = reactive_radius(R)
+    classify_throws(R, [L_ for L_ in utility["lineups"] if L_["kind"] in ("smoke", "flash", "he", "molotov")], RR)
     print(f"prepared {len(R)} rounds in {time.time() - t0:.0f} s")
     out = dict(version=1, kind="cs2bot-ctplans", source="cs2bot/stats/build_ctplans.py",
                sites={k: [round(float(x), 1) for x in v] for k, v in sites.items()}, sites_n_plants_train=nplant,
                call_delay_s=data[0]["delay"], hz=E.HZ, classes=classes)
     blocks = [("setups", lambda: setups_block(R, N)), ("leave", lambda: leave_block(R, N)),
               ("rotation", lambda: rotation_block(R, N, sites)),
-              ("throws", lambda: throws_block(R, json.loads((SC.OUT_DIR / "utility.json").read_text()))),
+              ("throws", lambda: throws_block(R, utility, RR)),
               ("postplant", lambda: postplant_block(R, N)), ("display", lambda: display_block(R)),
               ("validation", lambda: validation_block(R))]
     for name, fn in blocks:
