@@ -15,8 +15,15 @@ import { attachRecorder, Aggregator, proReference } from '../web/js/sim/recorder
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 
-async function playMatches(seeds, onMatch) {
+// the same context as tools/simulate.mjs: measured movement / view / grenade-reaction parameters (behaviour.json)
+async function makeSim() {
   const sim = await createSim({ base: root + '/web/', fetch: makeFileFetch((p) => fs.readFile(p)) });
+  if (!sim.ctx.behaviour) { try { sim.ctx.behaviour = JSON.parse(await fs.readFile(resolve(root, 'web/data/stats/behaviour.json'), 'utf8')); } catch { sim.ctx.behaviour = null; } }
+  return sim;
+}
+
+async function playMatches(seeds, onMatch) {
+  const sim = await makeSim();
   for (const seed of seeds) {
     const m = new Match(sim, { seed });
     const recs = [];
@@ -64,7 +71,7 @@ results.sort((a, b) => a.seed - b.seed);
 const wall = (performance.now() - wall0) / 1000;
 
 // ------------------------------------------------------------------ economy summary (same definitions as build_economy.py)
-const sim = await createSim({ base: root + '/web/', fetch: makeFileFetch((p) => fs.readFile(p)) });
+const sim = await makeSim();
 const econ = sim.ctx.economy;
 const Q = (a, nd = 0) => {
   const s = a.filter((v) => Number.isFinite(v)).sort((x, y) => x - y);
@@ -97,6 +104,14 @@ for (const side of ['T', 'CT']) {
     const ts = teamRounds.filter((t) => t.side === side && f(t.n));
     const c = Object.fromEntries(CLS.map((k) => [k, ts.filter((t) => t.cls === k).length]));
     mix[side][b] = { n: ts.length, ...Object.fromEntries(CLS.map((k) => [k, ts.length ? r3(c[k] / ts.length) : null])) };
+  }
+}
+const byRound = {};
+for (const side of ['T', 'CT']) {
+  byRound[side] = [];
+  for (let k = 0; k < 12; k++) {
+    const ts = teamRounds.filter((t) => t.side === side && t.n < 24 && t.n % 12 === k);
+    byRound[side].push({ round: k + 1, n: ts.length, ...Object.fromEntries(CLS.map((c) => [c, ts.length ? r3(ts.filter((t) => t.cls === c).length / ts.length) : null])) });
   }
 }
 const mu = {};
@@ -132,7 +147,7 @@ const saves = results.reduce((s, r) => s + r.history.reduce((a, h) => a + h.save
 const pickups = results.reduce((s, r) => s + r.history.reduce((a, h) => a + h.pickups.length, 0), 0);
 const intentAgree = teamRounds.filter((t) => t.cls !== 'pistol');
 const economy = {
-  rounds: allRounds, team_rounds: teamRounds.length, class_mix: mix, matchup,
+  rounds: allRounds, team_rounds: teamRounds.length, class_mix: mix, class_mix_by_round_of_half: byRound, matchup,
   pistol_conversion: { share: r3(conv[0] / Math.max(1, conv[1])), n: conv[1] }, pistol_t_win: { share: r3(pistT[0] / Math.max(1, pistT[1])), n: pistT[1] },
   eco_vs_full_win: matchup.eco_vs_full ? matchup.eco_vs_full.win : null, force_vs_full_win: matchup.force_vs_full ? matchup.force_vs_full.win : null,
   money_start: Q(nonPistol.map((p) => p.money_start)), money_freeze_end: Q(nonPistol.map((p) => p.money_freeze_end)),
