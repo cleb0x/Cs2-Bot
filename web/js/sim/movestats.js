@@ -41,6 +41,24 @@ export function pathWindows(S) {
   return out;
 }
 
+// holding an area (build_movement.hold_local): every position of the same life within +-2 s (every 4th 16 Hz sample)
+// lies within 150 u of the current one
+export const HOLD = { win: 32, step: 4, radius: 150 };
+export function holdLocal(S) {
+  const n = S.length, out = new Array(n).fill(false);
+  for (let i = 0; i < n; i++) {
+    let mx = 0;
+    for (let lag = -HOLD.win; lag <= HOLD.win; lag += HOLD.step) {
+      const j = i + lag;
+      if (lag === 0 || j < 0 || j >= n) continue;
+      const d = Math.hypot(S[j].x - S[i].x, S[j].y - S[i].y);
+      if (d > mx) mx = d;
+    }
+    out[i] = mx < HOLD.radius;
+  }
+  return out;
+}
+
 function segDist(px, py, ax, ay, bx, by) {
   const ex = bx - ax, ey = by - ay, L2 = ex * ex + ey * ey;
   let t = L2 > 1e-9 ? ((px - ax) * ex + (py - ay) * ey) / L2 : 0;
@@ -178,7 +196,8 @@ function analyseLives(lives, kills, firstContact, M) {
   const R = M && M.gait ? M.gait.hear_radius : 1250;
   const rec = { modes: { T: [0, 0, 0, 0], CT: [0, 0, 0, 0] }, n: { T: 0, CT: 0 }, speed: new Array(SPEED_BINS.length - 1).fill(0),
     walkDe: DE_BINS.slice(0, -1).map(() => [0, 0]), walkEp: [], runEp: [], holdEp: [], calm: [0, 0], onset: [], exposures: [],
-    windows: [], postKill: kills.filter((k) => k.disp != null).map((k) => k.disp), firstContact };
+    windows: [], postKill: kills.filter((k) => k.disp != null).map((k) => k.disp), firstContact,
+    hold: { n: 0, modes: [0, 0, 0, 0], still: [], alive: 0 } };
   for (const L of lives) {
     const S = L.S;
     for (const s of S) {
@@ -190,6 +209,16 @@ function analyseLives(lives, kills, firstContact, M) {
       if (s.s > MOVING && !s.duck && !(s.sees || s.hurt) && Number.isFinite(s.de)) {
         for (let i = 0; i + 1 < DE_BINS.length; i++) if (s.de >= DE_BINS[i] && s.de < DE_BINS[i + 1]) { rec.walkDe[i][0] += s.walk ? 1 : 0; rec.walkDe[i][1]++; break; }
       }
+    }
+    // holding an area, calm (no enemy seen, not hurt in 3 s, not firing): mode shares and still stretches
+    const loc = holdLocal(S);
+    rec.hold.alive += S.length;
+    let sn = 0;
+    for (let i = 0; i <= S.length; i++) {
+      const h = i < S.length && loc[i] && !S[i].sees && !S[i].hurt && !S[i].fire;
+      if (h) { rec.hold.n++; const m = modeOf(S[i]); if (m >= 0) rec.hold.modes[m]++; }
+      if (h && S[i].s < STILL) sn++;
+      else { if (sn >= 1) rec.hold.still.push(sn / HZ); sn = 0; }
     }
     rec.walkEp.push(...runLengths(S, (s) => modeOf(s) === 1));
     rec.runEp.push(...runLengths(S, (s) => modeOf(s) === 2));
@@ -258,6 +287,13 @@ export function movementSummary(recs, nav) {
     post_kill: { n: recs.reduce((a, r) => a + r.postKill.length, 0), disp_3s: quant(recs.flatMap((r) => r.postKill)),
       share_over_150: r3(recs.flatMap((r) => r.postKill).filter((d) => d > 150).length / Math.max(1, recs.reduce((a, r) => a + r.postKill.length, 0))) },
   };
+  // holding an area (calm): mode shares, still stretches, share of alive time
+  {
+    const c = [0, 0, 0, 0]; let n = 0, alive = 0;
+    for (const r of recs) { if (!r.hold) continue; for (let i = 0; i < 4; i++) c[i] += r.hold.modes[i]; n += r.hold.n; alive += r.hold.alive; }
+    out.hold = { share_of_alive_time: r3(n / Math.max(1, alive)), modes: { still: r3(c[0] / Math.max(1, n)), walk: r3(c[1] / Math.max(1, n)), run: r3(c[2] / Math.max(1, n)), crouch: r3(c[3] / Math.max(1, n)), n },
+      still_s: quant(recs.flatMap((r) => (r.hold ? r.hold.still : []))) };
+  }
   // moving samples that walk (all moving, like the pro walk_share_moving)
   let wN = 0, wW = 0;
   for (const r of recs) { wW += r.modes.T[1] + r.modes.CT[1]; wN += r.modes.T[1] + r.modes.CT[1] + r.modes.T[2] + r.modes.CT[2]; }
@@ -299,5 +335,7 @@ export function movementReference(M) {
     post_kill: M.post_kill && M.post_kill['3s'] && { disp_3s: M.post_kill['3s'].disp, share_over_150: M.post_kill['3s'].share_over_150 },
     path: M.path && { ratio: M.path.ratio, corners: { all: M.path.corners.all, danger: M.path.corners.danger, safe: M.path.corners.safe } },
     first_contact: M.first_contact,
+    hold: M.hold && M.hold.all && { share_of_alive_time: M.hold.share_of_alive_time, modes: M.hold.all.modes, still_s: M.hold.all.still_s,
+      press_share: M.hold.all.press_share, radius_u: M.hold.radius_u },
   };
 }

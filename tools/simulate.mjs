@@ -24,8 +24,10 @@ const sim = await createSim({ base: root + '/web/', fetch: makeFileFetch((p) => 
 // measured movement / view / grenade-reaction parameters (cs2bot/stats/build_behaviour.py): the bodies read their
 // grenade reactions from it (body.js falls back to the same numbers) and the summary's reference block shows it
 if (!sim.ctx.behaviour) { try { sim.ctx.behaviour = JSON.parse(await fs.readFile(resolve(root, 'web/data/stats/behaviour.json'), 'utf8')); } catch { sim.ctx.behaviour = null; } }
-// ablation of the measured gait: --gait-off walk,crouch,corners,peek,afterKill (docs/SIM.md "Movement")
+// ablation of the measured gait: --gait-off walk,crouch,corners,peek,afterKill; --no-gait runs the bodies as without
+// movement.json (the code before the gait), still recorded with the movement statistics (docs/SIM.md "Movement")
 for (const k of (arg('gait-off', '') || '').split(',').filter(Boolean)) if (sim.ctx.gait) sim.ctx.gait.on[k] = false;
+if (flag('no-gait')) sim.ctx.gait = null;
 await sim.setBrain('T', brainT);
 await sim.setBrain('CT', brainCT);
 const agg = new Aggregator(sim.ctx);

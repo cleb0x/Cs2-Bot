@@ -69,7 +69,7 @@ export function makeReactionModel(B) {
 // reach of a molotov / HE for the step away: the fire radius + 40 u, the HE damage radius x 0.7 (as the measurement)
 const DODGE_REACH = { he: 250, molotov: { T: 246, CT: 210 } };
 
-export const CORNER_REACH = 8;    // u: a path corner counts as reached this close (22 without the gait; docs/SIM.md "Movement")
+export const CORNER_REACH = 8;    // u: a corner of a gait-shaped path counts as reached this close (else 22; docs/SIM.md "Movement")
 export const RT_MECH_S = 0.04;   // s, mean simulated mechanical delay (calibration: the realized reaction given aimed / flick matches combat.json)
 
 // Human timing model from combat.json (reaction_ms, time_to_aim_ms). Quantile knots are linear between the
@@ -395,6 +395,7 @@ export class Body {
     this.progT = w.t; this.progD = Infinity;
     if (!path) { this.path = null; this.pathAreas = null; this.arrived = false; return; }
     this.path = path.pts; this.pathIdx = 1; this.arrived = false; this.pathLen = path.length;
+    this.pathShaped = !!path.shaped;       // corners placed by the gait (its measured line, no extra corner blend)
     this.pathAreas = new Set(path.areas);
   }
 
@@ -430,8 +431,8 @@ export class Body {
       // a corner is passed within CORNER_REACH, or once the player is beyond the line through it across the incoming
       // leg (so a corner the gait pushed out is really swung round, docs/SIM.md "Movement")
       const pr = this.path[this.pathIdx - 1];
-      const passed = pr && dq < 60 && (p.x - q[0]) * (q[0] - pr[0]) + (p.y - q[1]) * (q[1] - pr[1]) > 0;
-      if (dq < (w.ctx.gait ? CORNER_REACH : 22) || passed) this.pathIdx++;
+      const passed = this.pathShaped && pr && dq < 60 && (p.x - q[0]) * (q[0] - pr[0]) + (p.y - q[1]) * (q[1] - pr[1]) > 0;
+      if (dq < (this.pathShaped ? CORNER_REACH : 22) || passed) this.pathIdx++;
       else break;
     }
     const q = this.path[this.pathIdx];
@@ -447,7 +448,7 @@ export class Body {
     if (d < this.progD - 4) { this.progD = d; this.progT = w.t; }
     else if (w.t - this.progT > 1.5 && this.pathGoal) { this._plan(this.pathGoal); return null; }
     let wx = dx / d, wy = dy / d;
-    if (!last && d < 70) {
+    if (!last && d < 70 && !this.pathShaped) {
       const n = this.path[this.pathIdx + 1];
       const nx = n[0] - q[0], ny = n[1] - q[1], nl = Math.hypot(nx, ny) || 1;
       const k = (1 - d / 70) * 0.6;

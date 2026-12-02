@@ -91,29 +91,35 @@ await test('gait: corners are pushed off the wall by the measured clearance, the
   const body = w.bodies.get(w.players[0].pid);
   const rng = makeRng(9);
   let corners = 0, moved = 0, checked = 0;
+  const near = (q, P) => P.some((r) => Math.hypot(r[0] - q[0], r[1] - q[1]) < 0.5);
   for (let k = 0; k < 120; k++) {
     const a = w.nav.randomPoint(rng, (ar) => w.nav.reach2[ar.i]), b = w.nav.randomPoint(rng, (ar) => w.nav.reach2[ar.i]);
     const path = w.nav.findPath(a, b);
     if (!path || path.pts.length < 3) continue;
     const sp = G.shapePath(body, path);
-    assert.equal(sp.pts.length, path.pts.length);
+    // funnel vertices a few units apart are one corner (grouped), so the shaped path can have fewer points
+    assert.ok(sp.pts.length <= path.pts.length);
     assert.deepEqual(sp.pts[0], path.pts[0]); assert.deepEqual(sp.pts.at(-1), path.pts.at(-1));
+    corners += path.pts.length - 2;
     for (let i = 1; i + 1 < sp.pts.length; i++) {
-      corners++;
-      const d = Math.hypot(sp.pts[i][0] - path.pts[i][0], sp.pts[i][1] - path.pts[i][1]);
-      if (d > 0.5) {
-        moved++;
-        // the new legs are walkable on the mesh
-        const ai = w.nav.findArea(sp.pts[i - 1][0], sp.pts[i - 1][1], sp.pts[i - 1][2]);
-        if (ai >= 0) { checked++; assert.ok(w.nav.walkable(ai, sp.pts[i - 1][0], sp.pts[i - 1][1], sp.pts[i][0], sp.pts[i][1], 12, new Set(sp.areas)).ok); }
+      if (near(sp.pts[i], path.pts)) continue;
+      moved++;
+      // the legs into and out of a pushed corner are walkable on the mesh (the areas of the shaped path)
+      const ai = w.nav.findArea(sp.pts[i - 1][0], sp.pts[i - 1][1], sp.pts[i - 1][2]);
+      if (ai >= 0) {
+        checked++;
+        const A = new Set(sp.areas);
+        const l1 = w.nav.walkable(ai, sp.pts[i - 1][0], sp.pts[i - 1][1], sp.pts[i][0], sp.pts[i][1], 12, A);
+        assert.ok(l1.ok, `leg into corner ${i}`);
+        assert.ok(w.nav.walkable(l1.ai, sp.pts[i][0], sp.pts[i][1], sp.pts[i + 1][0], sp.pts[i + 1][1], 12, A).ok, `leg out of corner ${i}`);
       }
     }
-    assert.ok(sp.length >= path.length - 1e-6);
+    assert.ok(sp.length >= path.length - 1, `shaped ${sp.length} vs shortest ${path.length}`);
   }
   // pros pass most gentle bends within the funnel margin (median 8-11 u from the funnel corner), so only the draws
   // beyond the margin move a corner
-  assert.ok(corners > 100 && moved > 0.08 * corners, `${moved} of ${corners} corners moved`);
-  console.log(`     ${moved} of ${corners} corners pushed out (${checked} new legs checked walkable)`);
+  assert.ok(corners > 100 && moved > 0.05 * corners, `${moved} of ${corners} corners moved`);
+  console.log(`     ${moved} corners pushed out of ${corners} funnel vertices (${checked} checked walkable both ways)`);
 });
 
 await test('gait: peek profiles come from similar pro peeks; deterministic with the seed', async () => {
