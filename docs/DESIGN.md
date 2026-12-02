@@ -3,6 +3,15 @@
 The goal is a bot that plays CS2 like a professional: realistic decisions, realistic movement and aim. It is learned from pro match data.
 Scope for now: one map (**de_dust2**) in a top-down simulator. Integration with the real game comes later.
 
+## Principles
+
+- **Measure the mechanism, not the outcome.** Bots go through what a real player goes through: what they can perceive and when, how long they take to react, how fast they turn and move, and where their shots actually go. The parameters of that mechanism are measured from pro data, and outcomes emerge from perception, timing and geometry.
+  - A flash that pops 0.2 s after it comes into view gets no reaction. A flash a player watches in the air for a second does.
+  - Do not use hand-set or tabulated outcome probabilities such as "chance to look away from a flash" or "chance to hit at this distance".
+  - Randomness is allowed only where it is genuinely unmeasurable per event. A reaction-delay distribution is an example. Even then it must be a distribution fitted to data, not a guess.
+- **Only what the player could know.** No information reaches a bot or a training example that the player could not have had at that moment.
+- **Every number has a source.** Use game files, measured pro data, or a proxy that is listed as a proxy in the docs.
+
 ## Overview
 
 | Part | Role |
