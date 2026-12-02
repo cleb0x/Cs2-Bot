@@ -67,7 +67,7 @@ WEAPONS = Weapons()
 def valid_rounds(match_id: str) -> pd.DataFrame:
     """Rounds usable for stats: no missing player rows, live window non-empty (docs/DATA.md quirks)."""
     rd = L.rounds(match_id)
-    rd = rd[(rd.n_missing_rows == 0) & (rd.end_tick > rd.start_tick)]
+    rd = rd[(rd.n_missing_live == 0) & (rd.end_tick > rd.start_tick)]
     return rd.reset_index(drop=True)
 
 

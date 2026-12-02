@@ -112,3 +112,30 @@ def test_exported_index_if_present():
         d = json.load(open(os.path.join(root, e["file"])))
         assert all(len(t[k]) == d["n"] for t in d["tracks"] for k in ("x", "hp", "flags", "place"))
         assert e["id"] == f"{d['match_id']}_r{d['round_idx']:02d}"
+
+
+# ----------------------------------------------------------------------------- loader fixes (QA BRAIN-DATA-1/2)
+def test_round_end_skips_spurious_winnerless_event():
+    # 226d3b421f r22 has a first round_end (winner NA) at round_start, and the real one at 200932
+    rr = L.rounds("226d3b421f")
+    x = rr[rr.round_idx == 22].iloc[0]
+    assert x.winner == "T" and x.reason == "ct_killed" and x.end_tick == 200932 and x.end_tick > x.start_tick
+    assert all(isinstance(w, str) and w in ("T", "CT") for w in rr.winner)
+    # every other round that had such a spurious event gets a real end too
+    for mid, ri in [("58a6280183", 18), ("6e05dd75e3", 0), ("b3355e2464", 12), ("da2c329484", 0)]:
+        d = L.rounds(mid)
+        y = d[d.round_idx == ri].iloc[0]
+        assert y.winner in ("T", "CT") and y.end_tick > y.start_tick
+
+
+def test_phantom_player_does_not_count_as_missing():
+    # 42c82cacb8: phantom player_id 10 has null rows in every round; 0312516b8d: phantom id 10 with non-null zeros
+    d = L.rounds("42c82cacb8")
+    assert len(d) == 14 and (d.n_missing_rows == 0).all() and (d.n_missing_live == 0).all()
+    assert all(len(t) == 10 and 10 not in t for t in d.teams)
+
+
+def test_freeze_time_nulls_do_not_count_as_live_missing():
+    d = L.rounds("97c7693669")
+    x = d[d.round_idx == 15].iloc[0]
+    assert x.n_missing_rows > 0 and x.n_missing_live == 0
