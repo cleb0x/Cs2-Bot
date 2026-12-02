@@ -26,7 +26,10 @@ from __future__ import annotations
 import argparse
 import json
 import math
+import os
+import re
 import time
+from pathlib import Path
 from collections import Counter, defaultdict
 
 import numpy as np
@@ -130,6 +133,31 @@ def is_half_start(n):
 
 def side_of_half(n):
     return 0 if n < 12 else 1 if n < 24 else 2 + (n - 24) // 3
+
+
+GT_DIR = Path(os.environ.get("CS2_GT_DIR", "/home/user/cs2-data/gt"))   # SteamDatabase GameTracking-CS2 files
+
+
+def buy_sides():
+    """Weapon id -> the sides that can buy it: `used_by_classes` of the weapon's prefab in items_game.txt."""
+    s = (GT_DIR / "items_game.txt").read_text(encoding="utf-8", errors="ignore")
+    out = {}
+    for k, v in W.items():
+        if v["category"] in ("knife", "c4", "other"):
+            continue
+        m = re.search(r'"weapon_%s_prefab"\s*\{' % re.escape(v["name"]), s)
+        if not m:
+            continue
+        i, depth = m.end(), 1
+        j = i
+        while depth and j < len(s):
+            depth += {"{": 1, "}": -1}.get(s[j], 0)
+            j += 1
+        u = re.search(r'"used_by_classes"\s*\{([^}]*)\}', s[i:j])
+        if u:
+            cl = re.findall(r'"([\w-]+)"\s*"1"', u.group(1))
+            out[str(k)] = sorted({"T" if c == "terrorists" else "CT" for c in cl if c in ("terrorists", "counter-terrorists")})
+    return out
 
 
 # ---------------------------------------------------------------- samples
@@ -329,18 +357,8 @@ def team_features(side, players_buy, pub_own, pub_en, n, own_score, en_score):
         float(own_score), float(en_score), 1.0 if n >= 24 else 0.0]
 
 
-def main():
-    ap = argparse.ArgumentParser()
-    ap.add_argument("--no-cache", action="store_true")
-    args = ap.parse_args()
-    t0 = time.time()
-    data = load_samples(args.no_cache)
-    print(f"samples: {len(data)} matches, {sum(len(d['rounds']) for d in data)} rounds ({time.time() - t0:.1f} s)")
-
-    # ------------------------------------------------ rules check
-    rules = check_rules(data)
-
-    # ------------------------------------------------ team rounds
+def tables(data):
+    """Team-round and player-buy tables of all matches, with the buy class borders (KDE minima of the train values)."""
     teamrows, prows = [], []
     for d in data:
         rounds = walk_match(d)
@@ -404,6 +422,31 @@ def main():
                "hltv_convention": {"eco": [0, 5000], "semi_eco": [5000, 10000], "semi_buy": [10000, 20000], "full": [20000, None]},
                "note": "team equipment value at freeze end = sum of weapons.json prices of every item held (default pistols "
                        "included, knife and C4 0) + armor (650 kevlar, 1000 with helmet) + kit 400; first round of each half = pistol"}
+
+    return teamrows, prows, classes
+
+
+def pro_reference(no_cache=False):
+    """The economy reference over all rounds of the 40 matches (tools/sim_pro_reference.py)."""
+    data = load_samples(no_cache)
+    teamrows, prows, classes = tables(data)
+    ref = pro_reference_from(teamrows, prows, data)
+    ref["class_borders"] = classes["borders"]
+    return ref
+
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--no-cache", action="store_true")
+    args = ap.parse_args()
+    t0 = time.time()
+    data = load_samples(args.no_cache)
+    print(f"samples: {len(data)} matches, {sum(len(d['rounds']) for d in data)} rounds ({time.time() - t0:.1f} s)")
+
+    # ------------------------------------------------ rules check
+    rules = check_rules(data)
+
+    teamrows, prows, classes = tables(data)
 
     team_model = fit_team_model(teamrows)
     baskets = fit_baskets(prows)
@@ -522,6 +565,8 @@ def check_rules(data):
             "mp_death_drop_gun": 1, "mp_death_drop_grenade": 3, "mp_death_drop_defuser": 1, "mp_buytime": 20,
             "ammo_grenade_limit_total": 4, "ammo_grenade_limit_flashbang": 2,
         },
+        "buy_sides": buy_sides(),
+        "buy_sides_source": "used_by_classes of each weapon prefab in items_game.txt (GameTracking-CS2)",
         "round_end_money": share(inc_ok, inc_n),
         "kill_awards": kills_tbl,
         "bomb_awards": {f"{k[0]}_{'ok' if k[1] else 'other'}": v for k, v in sorted(bomb_ok.items())},
@@ -577,7 +622,7 @@ def basket_row(p):
             int(p["a0"]), int(p["h0"]), int(p["k0"]), int(p["prim0"] or p["received"])]
 
 
-def basket_cost(row, money, armor, helmet, kit, prim, sec, nades):
+def basket_cost(row, money, armor, helmet, kit, prim, sec, nades, side="T"):
     """Cost of a pro basket for a player with the given holdings (None if a part is not possible)."""
     c = 0
     if row[4] and row[4] != prim:
@@ -592,7 +637,7 @@ def basket_cost(row, money, armor, helmet, kit, prim, sec, nades):
         lim = 2 if k == "flash" else 1
         add = max(0, min(cnt, lim - nades.get(k, 0), 4 - total))
         total += add
-        c += add * price({"smoke": 45, "flash": 43, "he": 44, "molotov": 46, "decoy": 47}[k])
+        c += add * price({"smoke": 45, "flash": 43, "he": 44, "molotov": 46 if side == "T" else 48, "decoy": 47}[k])
     return c
 
 
@@ -617,14 +662,20 @@ def sample_dist(lib, key, money, holdings, h, min_n=30):
     armor, helmet, kit, prim, sec, nades = holdings
     out = []
     for r in cand:
-        cost = basket_cost(r, money, armor, helmet, kit, prim, sec, nades)
+        if (r[4] and r[4] != prim and side not in BUY_SIDES.get(str(r[4]), [side])) or (r[5] and r[5] != sec and side not in BUY_SIDES.get(str(r[5]), [side])):
+            continue
+        cost = basket_cost(r, money, armor, helmet, kit, prim, sec, nades, side)
         if cost > money:
             continue
         out.append((r, math.exp(-0.5 * ((r[1] - money) / h) ** 2)))
     return out
 
 
+BUY_SIDES = {}
+
+
 def fit_baskets(prows):
+    BUY_SIDES.update(buy_sides())
     lib = {s: [basket_row(p) for p in prows if p["split"] == "train" and p["side"] == s] for s in SIDES}
     evalset = {s: [p for p in prows if p["split"] == s] for s in ("val", "test")}
     K = 15
@@ -647,12 +698,12 @@ def fit_baskets(prows):
                 continue
             for r, w in ws:
                 q[basket_outcome(r)] += w / sw
-                exp_cost += w / sw * basket_cost(r, p["m0"], *holdings(p))
+                exp_cost += w / sw * basket_cost(r, p["m0"], *holdings(p), p["side"])
             q /= q.sum()
             o = basket_outcome(row)
             tot += -math.log(q[o])
             acc += int(q.argmax() == o)
-            spend_err.append(abs(exp_cost - basket_cost(row, p["m0"], *holdings(p))))
+            spend_err.append(abs(exp_cost - basket_cost(row, p["m0"], *holdings(p), p["side"])))
             n += 1
         return tot / max(1, n), acc / max(1, n), float(np.median(spend_err)) if spend_err else None, n
 
@@ -785,9 +836,12 @@ def fit_saves(data, teamrows):
                  "auc": r3(auc(P[:, 1], y[s]))}
     wlog = Wm[1] - Wm[0]
     by = Counter((r[3], r[4], r[2]) for r in rows if r[0] == "train")
+    full = np.array([r[1] for r in rows if r[0] == "train" and r[1][11] == 0 and r[1][12] == 0])
+    defaults = {"money": float(np.median(full[:, 8]) * 1000), "team_money": float(np.median(full[:, 9]) * 5000),
+                "own_level": float(np.median(full[:, 10])), "n": int(len(full))}
     return {"features": SAVE_FEATURES, "mean": [r3(v) for v in mu], "std": [r3(v) for v in sd],
             "logit_weights": [round(float(v), 4) for v in wlog[:-1]], "logit_bias": round(float(wlog[-1]), 4), "l2": lam,
-            "n_train": int(len(Xtr)), "train_events": {f"{k[0]}_{'post' if k[1] else 'pre'}": by[(k[0], k[1], 1)] for k in by if k[2] == 1},
+            "defaults": defaults, "n_train": int(len(Xtr)), "train_events": {f"{k[0]}_{'post' if k[1] else 'pre'}": by[(k[0], k[1], 1)] for k in by if k[2] == 1},
             "eval": ev,
             "note": "discrete-time hazard: at every kill and at the plant each living player who is not saving yet starts to save "
                     "with P = sigmoid(logit_weights . z + logit_bias). A pro 'saved from' the first such point after which his team "

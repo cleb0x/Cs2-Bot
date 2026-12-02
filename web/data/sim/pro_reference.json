@@ -113,5 +113,207 @@
    },
    "share_over_120s": 0.051
   }
+ },
+ "economy": {
+  "rounds": 799,
+  "team_rounds": 1598,
+  "class_mix": {
+   "T": {
+    "pistol": {
+     "n": 70,
+     "pistol": 1.0,
+     "eco": 0.0,
+     "force": 0.0,
+     "full": 0.0
+    },
+    "second": {
+     "n": 80,
+     "pistol": 0.0,
+     "eco": 0.287,
+     "force": 0.175,
+     "full": 0.537
+    },
+    "third": {
+     "n": 78,
+     "pistol": 0.0,
+     "eco": 0.064,
+     "force": 0.179,
+     "full": 0.756
+    },
+    "later": {
+     "n": 561,
+     "pistol": 0.0,
+     "eco": 0.096,
+     "force": 0.071,
+     "full": 0.832
+    },
+    "overtime": {
+     "n": 10,
+     "pistol": 0.0,
+     "eco": 0.0,
+     "force": 0.0,
+     "full": 1.0
+    }
+   },
+   "CT": {
+    "pistol": {
+     "n": 70,
+     "pistol": 1.0,
+     "eco": 0.0,
+     "force": 0.0,
+     "full": 0.0
+    },
+    "second": {
+     "n": 80,
+     "pistol": 0.0,
+     "eco": 0.263,
+     "force": 0.225,
+     "full": 0.512
+    },
+    "third": {
+     "n": 78,
+     "pistol": 0.0,
+     "eco": 0.115,
+     "force": 0.141,
+     "full": 0.744
+    },
+    "later": {
+     "n": 561,
+     "pistol": 0.0,
+     "eco": 0.071,
+     "force": 0.071,
+     "full": 0.857
+    },
+    "overtime": {
+     "n": 10,
+     "pistol": 0.0,
+     "eco": 0.0,
+     "force": 0.0,
+     "full": 1.0
+    }
+   }
+  },
+  "matchup": {
+   "eco_vs_full": {
+    "win": 0.125,
+    "n": 152
+   },
+   "force_vs_full": {
+    "win": 0.299,
+    "n": 137
+   },
+   "full_vs_eco": {
+    "win": 0.875,
+    "n": 152
+   },
+   "full_vs_force": {
+    "win": 0.701,
+    "n": 137
+   },
+   "full_vs_full": {
+    "win": 0.5,
+    "n": 880
+   }
+  },
+  "pistol_conversion": {
+   "share": 0.771,
+   "n": 70
+  },
+  "pistol_t_win": {
+   "share": 0.471,
+   "n": 70
+  },
+  "eco_vs_full_win": 0.125,
+  "force_vs_full_win": 0.299,
+  "money_start": {
+   "p10": 2350.0,
+   "p25": 3450.0,
+   "p50": 4200.0,
+   "p75": 5550.0,
+   "p90": 7650.0
+  },
+  "money_freeze_end": {
+   "p10": 50.0,
+   "p25": 100.0,
+   "p50": 1200.0,
+   "p75": 2650.0,
+   "p90": 4900.0
+  },
+  "save": {
+   "survivors_per_lost_round": 0.35,
+   "share_of_players": 0.07,
+   "by_side": {
+    "T": 0.098,
+    "CT": 0.603
+   },
+   "n": 799
+  },
+  "drops_per_team_round": 0.531,
+  "rounds_per_match": {
+   "p10": 17.0,
+   "p25": 18.0,
+   "p50": 20.0,
+   "p75": 22.0,
+   "p90": 23.0,
+   "mean": 20.424,
+   "n": 33
+  },
+  "t_win_by_half": {
+   "first": {
+    "t_win": 0.496,
+    "n": 470
+   },
+   "second": {
+    "t_win": 0.508,
+    "n": 319
+   },
+   "overtime": {
+    "t_win": 0.5,
+    "n": 10
+   }
+  },
+  "kill_awards_per_team_round": {
+   "p10": 300.0,
+   "p25": 600.0,
+   "p50": 1000.0,
+   "p75": 1500.0,
+   "p90": 1500.0,
+   "mean": 965.77
+  },
+  "equipment_value": {
+   "pistol": {
+    "p10": 4000.0,
+    "p25": 4200.0,
+    "p50": 4200.0,
+    "p75": 4350.0,
+    "p90": 4350.0
+   },
+   "eco": {
+    "p10": 1055.0,
+    "p25": 1600.0,
+    "p50": 3050.0,
+    "p75": 4962.0,
+    "p90": 6200.0
+   },
+   "force": {
+    "p10": 8110.0,
+    "p25": 9150.0,
+    "p50": 10950.0,
+    "p75": 12600.0,
+    "p90": 13670.0
+   },
+   "full": {
+    "p10": 19850.0,
+    "p25": 22900.0,
+    "p50": 26350.0,
+    "p75": 28100.0,
+    "p90": 30250.0
+   }
+  },
+  "definition": "all rounds of the 40 annotated matches with a winner and a live window; class per team from the equipment value at freeze end (classes.borders); matchup = own class vs the enemy's (pistol rounds excluded); pistol conversion = the pistol-round winner also wins the next round; saves = players of the losing team alive at the round end; drops = primaries a player received from a teammate in force/full rounds; rounds per match over matches with a 13-round winner in the data (missing rounds lower it).",
+  "class_borders": [
+   7250,
+   14450
+  ]
  }
 }
