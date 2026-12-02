@@ -54,7 +54,8 @@ export function makeFileFetch(readFile) {
 // Load every shared asset once. Returns the context shared by all worlds of a Sim.
 export async function loadContext(opts = {}) {
   const base = opts.base ?? '';
-  const f = opts.fetch || globalThis.fetch;
+  // wrap the global fetch: calling it as a method of another object throws 'Illegal invocation' in browsers
+  const f = opts.fetch || ((...a) => globalThis.fetch(...a));
   const getJSON = async (k) => {
     if (opts[k]) return opts[k];
     const r = await f(base + FILES[k]);

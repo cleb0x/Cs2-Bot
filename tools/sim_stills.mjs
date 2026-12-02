@@ -1,6 +1,8 @@
 // Render still images of a simulated round on the radar (docs/img/sim_*.png).
 //   NODE_PATH=/opt/node22/lib/node_modules node tools/sim_stills.mjs --scenario full_round_rifles --seed 3 \
 //       --times 12,40,70 --out docs/img/sim_round.png [--trail 14] [--brainT rules --brainCT rules] [--auto]
+//       [--belief CT] (enemy-belief heatmap of that team) [--thoughts 5] (intent probabilities of pid 5)
+//       [--zoom x,y,zoom] [--title text]
 // The round is simulated in Node (web/js/sim); each panel is drawn by web/js/render.js in headless Chromium
 // (served from web/ with python3 -m http.server). Panels show: players with view cones and HP rings, trails of
 // the last --trail seconds, the planned paths, kills so far (x), smokes, the bomb, intent labels.
@@ -53,7 +55,19 @@ const snapshot = () => {
   st.overlays.paths = [...tr, ...st.overlays.paths.map((q) => ({ ...q, alpha: 0.45, width: 1.2 }))];
   st.kills = kills.filter((k) => k.t <= w.t).map((k) => ({ x: k.x, y: k.y, team: w.byPid.get(k.pid).team, age: w.t - k.t }));
   st.labels = w.players.filter((p) => p.alive).map((p) => ({ x: p.x, y: p.y, team: p.team, txt: `${st.debug.players[p.pid].intent || ''}` }));
-  st.header = `t = ${w.t.toFixed(1)} s   T ${w.alive('T').length} v ${w.alive('CT').length} CT   bomb ${w.bomb.state}${w.bomb.site ? ' ' + w.bomb.site : ''}`;
+  st.header = `t = ${w.t.toFixed(1)} s   T ${w.alive('T').length} v ${w.alive('CT').length} CT   bomb ${w.bomb.state}${w.bomb.site ? ' ' + w.bomb.site : ''}` +
+    (w.bomb.state === 'planted' ? ` (${w.timeLeft().toFixed(1)} s left)` : '');
+  if (args.belief && args.belief !== true) {
+    const b = sim.state({ belief: true }).debug.teams[args.belief].enemy_belief;
+    st.overlays.heatmap = { values: Array.from(b), nx: 64, ny: 64, cell_px: 16, alpha: 0.6, colormap: 'inferno', normalize: true };
+  }
+  if (args.thoughts && args.thoughts !== true) {
+    const d = st.debug.players[+args.thoughts];
+    if (d && d.intent_probs) {
+      const top = Object.entries(d.intent_probs).filter(([, v]) => v != null).sort((a, b) => b[1] - a[1]).slice(0, 4);
+      st.header2 = `P${args.thoughts} (${w.byPid.get(+args.thoughts).hp} HP) ${top.map(([k, v]) => `${k} ${v.toFixed(2)}`).join('  ')}  | picked ${d.intent_pick}, survive ${d.survive != null ? d.survive.toFixed(2) : '-'}`;
+    } else st.header2 = `P${args.thoughts} dead`;
+  }
   delete st.debug;
   return st;
 };
@@ -90,12 +104,13 @@ const base = `http://127.0.0.1:${port}/`;
 const browser = await chromium.launch();
 try {
   for (let i = 0; i < 50; i++) { try { if ((await fetch(base)).ok) break; } catch { /* retry */ } await new Promise((r) => setTimeout(r, 100)); }
-  const page = await (await browser.newContext({ viewport: { width: 560 * snaps.length, height: 620 }, deviceScaleFactor: 2 })).newPage();
+  const page = await (await browser.newContext({ viewport: { width: 560 * snaps.length, height: 640 }, deviceScaleFactor: 2 })).newPage();
   page.on('pageerror', (e) => { console.error('page error', e); process.exitCode = 1; });
   page.on('console', (m) => { if (m.type() === 'error') { console.error('console', m.text()); process.exitCode = 1; } });
   const html = `<!doctype html><html><head><meta charset="utf-8"><style>
     body{margin:0;background:#0b0e13;font:600 13px system-ui,sans-serif;color:#e8ecf4}
     #row{display:flex;gap:6px;padding:6px} .panel{width:550px} .hdr{height:22px;padding:2px 4px;white-space:nowrap}
+    .hdr2{height:18px;padding:0 4px;white-space:nowrap;color:#f0c040;font-weight:600;font-size:12px}
     canvas{width:550px;height:550px;display:block;border-radius:6px} .ttl{padding:2px 6px 0;color:#9aa6b8;font-weight:500}
   </style></head><body><div class="ttl" id="ttl"></div><div id="row"></div>
   <script type="module">
@@ -106,9 +121,10 @@ try {
       document.getElementById('ttl').textContent = title || '';
       for (const st of snaps) {
         const d = document.createElement('div'); d.className = 'panel';
-        d.innerHTML = '<div class="hdr"></div><canvas></canvas>';
+        d.innerHTML = '<div class="hdr"></div>' + (st.header2 ? '<div class="hdr2"></div>' : '') + '<canvas></canvas>';
         document.getElementById('row').appendChild(d);
         d.querySelector('.hdr').textContent = st.header;
+        if (st.header2) d.querySelector('.hdr2').textContent = st.header2;
         const cv = d.querySelector('canvas');
         const view = createMapView(cv, map, img, {});
         if (st.zoom) view.centerOn(st.zoom[0], st.zoom[1], st.zoom[2]);

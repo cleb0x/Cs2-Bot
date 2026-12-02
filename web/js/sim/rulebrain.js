@@ -258,14 +258,15 @@ export class RuleBrain {
     const w = this.w, P = this.plan;
     const c = this.S.siteCenter[P.site];
     if (!c) { P.smokes = 2; return; }
-    const spots = this.S.spotsOf('T_util_smoke').filter((s) => Math.hypot(s.x - c.x, s.y - c.y) < 1400 && s.w > 0.25)
+    // measured T smoke spots within 1000 u of the site (A: cross / under A, B: B doors, window)
+    const spots = this.S.spotsOf('T_util_smoke').filter((s) => Math.hypot(s.x - c.x, s.y - c.y) < 1000 && s.w > 0.15)
       .sort((a, b) => b.w - a.w);
     const used = P.smokeSpots || (P.smokeSpots = []);
     for (const pid of this.pids) {
       if (P.smokes >= 2) break;
       const p = w.byPid.get(pid);
       if (!p || !p.alive || !(p.utility.smoke > 0)) continue;
-      const target = spots.find((s) => !used.some((u) => Math.hypot(u.x - s.x, u.y - s.y) < 400) && Math.hypot(s.x - p.x, s.y - p.y) < 1800);
+      const target = spots.find((s) => !used.some((u) => Math.hypot(u.x - s.x, u.y - s.y) < 300) && Math.hypot(s.x - p.x, s.y - p.y) < 1800);
       if (!target) continue;
       if (w.throwSmoke(p, target.x, target.y, target.z)) { used.push(target); P.smokes++; }
     }
