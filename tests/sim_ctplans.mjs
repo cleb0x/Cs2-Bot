@@ -30,6 +30,11 @@ await test('fits: every hazard beats the constant on val / test, the rotation ha
   assert.ok(S.model > S.constant);
   // the set-up library predicts held-out set-ups better than the old hand-set table
   for (const nm of ['val', 'test']) assert.ok(D.setups.check_val_test[nm].pooled > D.setups.check_val_test[nm].old_table);
+  // the library is drawn by the CTs' buy class: it predicts held-out set-ups and planned throws better than the pooled one
+  for (const nm of ['val', 'test']) {
+    const c = D.setups.check_val_test[nm];
+    assert.ok(c.by_class > c.pooled && c.throw_plan_by_class > c.throw_plan_pooled, `${nm}: ${JSON.stringify(c)}`);
+  }
   console.log(`     rotation val/test log-lik ${D.rotation.fit.loglik_val_test.model} (old rule ${D.rotation.fit.loglik_val_test.old_score_rule}, constant ${D.rotation.fit.loglik_val_test.constant})`);
 });
 
@@ -54,6 +59,7 @@ await test('set-up: every CT copies a pro of one library round (the AWPer the pr
     const E = b.ct.copy.round;
     const lib = ctx.ctplans.lib.find((q) => q === E);
     assert.ok(lib, 'the round is a library entry');
+    assert.equal(E.cls, 'full', 'a full-buy CT team copies a full-buy pro round');
     for (const pid of b.pids) {
       const m = b.mind(pid);
       const s0 = m.ct.st[0];
@@ -124,6 +130,34 @@ await test('planned CT throws are the copied pro round\'s, by the bot who copies
   const planned = b.util.planned.filter((q) => q.why === 'default');
   assert.equal(planned.length, th.length);
   for (const q of planned) assert.ok(th.some((t) => t[1] === q.kind && t[2] === q.t && b.ct.copy.byPro.get(t[0]) === q.pid));
+});
+
+await test('retake staging: each CT copies the nearest pro retaker; a CT whose pro went straight in pushes the bomb at once', async () => {
+  const sim = await createSim({ ctx });
+  await sim.loadScenarioByName('b_retake_2v3', { seed: 1 });
+  const w = sim.world, b = w.brainList.find((x) => x.team === 'CT');
+  // the positions at the tick the retake starts (the staging is chosen then)
+  let at = null;
+  for (let k = 0; k < 64 && !(b.plan && b.plan.retake); k++) { at = new Map(w.players.map((p) => [p.pid, { x: p.x, y: p.y, z: p.z }])); sim.step(1); }
+  const R = b.plan.retake;
+  const alive = b.pids.filter((pid) => w.byPid.get(pid).alive);
+  assert.ok(R && R.staging.size === alive.length && alive.length === 2);
+  const L = D.postplant.staging[R.site];
+  for (const pid of alive) {
+    const p = w.byPid.get(pid), st = R.staging.get(pid), q = at.get(pid);
+    // the nearest pro retaker of the bomb's site by the position at the plant
+    let best = null, bd = Infinity;
+    for (const r of L) { const d = Math.hypot(r[0] - q.x, r[1] - q.y) + Math.abs(r[2] - q.z) * 2; if (d < bd) { bd = d; best = r; } }
+    if (best.length < 7) {
+      assert.equal(st, null, `CT ${pid}: straight in`);
+      R.save = false; R.go = false; b.mind(pid).save = null;   // before the go, retaking
+      const plan = b._planCT(p, b.mind(pid), b._situation(p));
+      assert.equal(plan.intent, 'push');
+      assert.ok(Math.hypot(plan.goal.x - R.x, plan.goal.y - R.y) < 1);
+    } else {
+      assert.ok(st && Math.hypot(st.x - best[3], st.y - best[4]) < 300, `CT ${pid}: staging of the pro`);
+    }
+  }
 });
 
 await test('display: win estimate rises with the alive count, both teams sum to 1', async () => {
