@@ -55,6 +55,7 @@ Every generated file in git must be reproducible by a script in `cs2bot/`. Hand-
          "clip": 30, "reserve": 90, "penetration": 2.0 }, ... }
 ```
 `category` is one of `pistol, smg, rifle, sniper, shotgun, mg, knife, grenade, c4, other`.
+Guns also carry the accuracy fields of CS2 `weapons.vdata` (GameTracking-CS2) used by `web/js/sim/ballistics.js`: `spread, inaccuracy_stand, inaccuracy_crouch, inaccuracy_move, inaccuracy_fire, inaccuracy_jump, inaccuracy_land, inaccuracy_ladder` (first mode) with `*_alt` for the second mode (scoped / silencer on / burst), `inaccuracy_jump_initial, inaccuracy_jump_apex, recovery_time_stand, recovery_time_crouch, recovery_time_stand_final, recovery_time_crouch_final, recovery_transition_start_bullet, recovery_transition_end_bullet, recoil_angle, recoil_angle_variance, recoil_magnitude, recoil_magnitude_variance` (and `_alt`), `recoil_seed, zoom_levels, zoom_fov1, zoom_fov2` (built by `cs2bot/assets/weapons.py` `accuracy_fields`).
 
 ## Replays: `web/data/replays/index.json` and `web/data/replays/<id>.json`
 `index.json` is a list: `[{ "id": "b622e9b30d_r03", "match_id": "b622e9b30d", "round_idx": 3, "winner": "T", "reason": "...", "duration": 87.4, "file": "b622e9b30d_r03.json", "split": "test" }]`
@@ -161,6 +162,31 @@ sim.state({ belief, sightLines, paths }); sim.summary(); sim.events(); sim.on('e
   - The C4 blast is a `hurt`/`kill` with `attacker: null`, `weapon: 49`.
   - Grenades: `pid` is the thrower; `x, y, z` the detonation (`molotov` = fire start, `molotov_end` = fire end). Extra fields: `flash.blinded: [{ pid, dur }]` (blind seconds per player, teammates included) and `molotov_end.extinguished` (put out by a smoke). Grenade damage is a `hurt`/`kill` with `weapon` 44 (HE), 46 (molotov) or 48 (incendiary) and `hitgroup: 'generic'`.
 
+**Ballistics** (`web/js/sim/ballistics.js`, the canonical shot model; method and sources in docs/SIM.md "Ballistics"). Pure functions, no DOM; randomness only through the `rng` passed in (`makeRng` of `rng.js`, called as `rng()` for U[0,1)). Units: world units, degrees; yaw 0 = +x counter-clockwise, pitch positive = looking down (as the replays).
+```js
+import { hitboxes, traceShot, traceRay, rayPlayers, GunState, weaponMode, inaccuracy, baseInaccuracy, spreadOf,
+         sampleSpread, shotDirection, eyeHeight, HEAD_Z, CROUCH_DROP, GROUP_MULT } from './ballistics.js';
+hitboxes({ x, y, z, yaw, duck | ducking }, out?)    // -> 19 capsules [{ bone, group, ax, ay, az, bx, by, bz, r }] (feet at z)
+traceShot(env, {
+  origin: { x, y, z },                               // the eye: feet z + eyeHeight(duck)
+  yaw, pitch,                                        // eye angles (deg), or dir: [dx, dy, dz] (unit; then no spread is drawn)
+  weaponId, weapon?,                                 // weapons.json id (entry looked up in env.ctx.weapons unless given)
+  motion?: { speed, walking, grounded, ducking, scoped },   // CS inaccuracy inputs (u/s for speed)
+  gun?: GunState,                                    // accuracy penalty + aim punch of the shooter (else a rested weapon)
+  punch?: { pitch, yaw }, inaccuracy?,               // overrides (deg / tangent units)
+  rng, shooter,                                      // seeded rng; the shooter's pid (never hit)
+  players?, los?, maxDist?,                          // players [{ pid, x, y, z, yaw, duck|ducking, alive }] and los.js (else env.players / env.ctx.los)
+})  // -> { pid, hitgroup: 'head'|'neck'|'chest'|'stomach'|'arm'|'leg', bone, dist, point: {x,y,z}, dir, inaccuracy } | null (a wall or nothing)
+traceRay(env, origin, dir, { shooter, maxDist, players, los })   // -> { pid|null, hitgroup|null, bone, dist, point, wall } (first player or wall)
+const g = new GunState(); g.step(dt, weapon, weaponId, mode, ducking) every tick; g.fire(weapon, weaponId, mode, ducking) after each bullet;
+g.bulletPunch() -> { pitch, yaw } (deg added to the eye angles); weaponMode(weapon, id, scoped) -> 0 | 1 (scoped / silencer on)
+```
+- `env` is a `World` (`players`, `ctx.los`, `ctx.weapons`) or any `{ players, los, ctx: { weapons } }`; recorded pro states work directly (`duck` = `duck_amount`, alive players only).
+- Smokes do not stop bullets; walls stop every bullet (no penetration).
+- Replaying a recorded shot: eye = feet + `eyeHeight(duck_amount)`, the recorded yaw / pitch, a `GunState` stepped through the shooter's previous shots of the same weapon (`tools/aim_ballistics.mjs` `gunAt`), victims as recorded (the replay of docs/SIM.md also moves them 4 ticks back for lag compensation).
+
+**Aim controller** (`web/js/sim/aim.js`): `makeAimModel(aimJson)` once, `new AimController(model, rng)` per player; `engage(t, h, v, dist)` plans the flick or the pre-aimed adjustment from the crosshair's offset to the aim point (deg) and returns the flick's end time; `update(t, dt, targetAngularSpeed, dist)` returns the crosshair offset `{ h, v }` (deg) each tick; `busy(t)`, `shift(t, dh, dv)`.
+
 **Scenarios** (`web/data/scenarios/index.json` = `{ version, scenarios: [{ name, file, label }] }`, one JSON per scenario):
 ```json
 { "version": 1, "name": "...", "description": "...", "reference": "full_buy|other|all", "t": 0, "round_time": 115,
@@ -179,7 +205,8 @@ sim.state({ belief, sightLines, paths }); sim.summary(); sim.events(); sim.on('e
 - `utility` counts grenades per kind (`molotov` is the molotov for T and the incendiary for CT; `incendiary` is accepted as an alias); counts are clamped to 4 in total, 2 flashes and 1 of each other kind.
 
 **Runner summaries** (`web/data/sim/*.json`, written by `tools/simulate.mjs`, each < 3 MB):
-- `{ version: 1, kind: 'cs2bot-sim-summary', scenario, brains, seed, rounds, perf, outcomes, deaths_per_round, rounds_list, heatmaps, kills, kills_columns, engagement_dist, reaction_ms, time_to_aim_ms, hit_prob, counter_strafe, shots_per_kill, hs_rate, burst, duels, times, intents, stuck, utility, reference }`.
+- `{ version: 1, kind: 'cs2bot-sim-summary', scenario, brains, seed, rounds, perf, outcomes, deaths_per_round, rounds_list, heatmaps, kills, kills_columns, engagement_dist, reaction_ms, time_to_aim_ms, hit_prob, aim, counter_strafe, shots_per_kill, hs_rate, burst, duels, times, intents, stuck, utility, reference }`.
+- `aim` (crosshair error at the shots, aim height, hitgroups of bullet hurts, rifle hit rate by bullet of the pull, time to kill) uses the definitions of `web/data/stats/aim.json`; `reference.aim` holds the pro numbers in the same layout.
 - `utility` (grenades per round by side and kind, blinds per flash, grenade damage to enemies per round) uses the definitions of `web/data/stats/utility.json`; `reference.utility` holds the pro numbers in the same layout.
 - `heatmaps` uses the grid, keys (`{T,CT}_pos_{0_20,20_45,45_75,75_plus,post}`, `{T,CT}_{deaths,kills}`), smoothing and normalisation of `heatmaps.json`.
 - `reaction_ms`, `time_to_aim_ms`, `hit_prob`, `burst`, `counter_strafe`, `duels` and `times` follow the definitions and layouts of `combat.json`.
@@ -187,6 +214,8 @@ sim.state({ belief, sightLines, paths }); sim.summary(); sim.events(); sim.on('e
 - The field-by-field list is in docs/SIM.md "Runner output".
 
 **Pro utility** (`web/data/stats/utility.json`, written by `python -m cs2bot.stats.build_utility`): grenade usage per side and phase, loadouts, lineups (landing point, release place, timing, frequency), flash / HE / molotov rules measured from the 40 annotated matches. Schema and method: docs/SIM.md "Pro utility". The simulator loads it if present (grenade rules fall back to the same constants; without it the rule brain throws no flashes, HE or molotovs).
+
+**Pro aim** (`web/data/stats/aim.json`, written by `python -m cs2bot.stats.build_aim`, which runs `node tools/aim_ballistics.mjs`): the pros' aim mechanism measured from the 64 Hz view angles of the 40 annotated matches and the ballistic validation. Top-level keys: `version, kind: 'cs2bot-aim', matches, rounds, geometry` (eye / head / chest heights shared with `ballistics.js`), `appearances, reaction_delay_s, flick` (amplitudes, duration laws, `endpoint_table`, `joint_timing.samples` [onset, post-flick delay], `appearance_cases`), `aimed_adjust, corrections` (trigger curve, gap, gain), `tracking_ou` (sd by distance, tau), `tracking` (lag law), `shots` (crosshair error at shots, by distance, aim heights), `aim_point` (offsets from the head centre), `spray_pulldown_rifle, ttk_s, shots_per_kill, ballistics` (`calibration` tables, `recoil_compensation`, `examples` for tests, `replay` settings, `model`), `notes` (definitions). Method: docs/SIM.md "Aim" and "Ballistics validation". `aim.js` reads it; without it the simulator does not load.
 
 **Pro outcome reference** (`web/data/sim/pro_reference.json`, written by `tools/sim_pro_reference.py`):
 - `{ version, source, definition, groups: { all | full_buy | other: { rounds, t_win, reasons, plant_rate, site_split, duration, plant_t, share_over_120s } } }`.

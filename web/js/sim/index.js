@@ -19,6 +19,7 @@ import { makeCombat } from './combat.js';
 import { buildSpots } from './spots.js';
 import { World, DT, TICK_HZ } from './world.js';
 import { Body, makeHumanModel } from './body.js';
+import { makeAimModel } from './aim.js';
 import { RuleBrain } from './rulebrain.js';
 import { LearnedBrain } from './learnedbrain.js';
 import { makeDuel, arrivalSampler } from './tactics.js';
@@ -33,7 +34,7 @@ const FILES = {
   weapons: 'assets/weapons.json', constants: 'assets/constants.json',
   combat: 'data/stats/combat.json', heatmaps: 'data/stats/heatmaps.json',
   model: 'data/brain/model.json', scenarios: 'data/scenarios/', proRef: 'data/sim/pro_reference.json',
-  utility: 'data/stats/utility.json',
+  utility: 'data/stats/utility.json', aim: 'data/stats/aim.json',
 };
 
 // Build a fetch-like function from an injected file reader (Node): readFile(path) -> Promise<Buffer|Uint8Array>.
@@ -63,8 +64,8 @@ export async function loadContext(opts = {}) {
     if (!r.ok) throw new Error(`sim: cannot load ${base + FILES[k]} (${r.status})`);
     return r.json();
   };
-  const [map, navJson, weapons, constants, combat, heatmaps] = await Promise.all(
-    ['map', 'nav', 'weapons', 'constants', 'combat', 'heatmaps'].map(getJSON));
+  const [map, navJson, weapons, constants, combat, heatmaps, aim] = await Promise.all(
+    ['map', 'nav', 'weapons', 'constants', 'combat', 'heatmaps', 'aim'].map(getJSON));
   // optional: pro round outcomes (tools/sim_pro_reference.py); the T plan times its execute with the plant times
   let proRef = opts.proRef ?? null;
   if (!proRef) { try { const r = await f(base + FILES.proRef); if (r.ok) proRef = await r.json(); } catch { proRef = null; } }
@@ -84,6 +85,7 @@ export async function loadContext(opts = {}) {
     base, fetch: f, map, nav, los, weapons, constants, combat, heatmaps,
     cb: makeCombat(weapons, combat), mv: makeMovement(constants, combat),
     duel: makeDuel(combat), arrival: arrivalSampler(combat.times), human: makeHumanModel(combat),
+    aim, aimModel: makeAimModel(aim),
     knowledge: KNOWLEDGE, brainModel: opts.brainModel || null, proRef, utility,
   };
   ctx.spots = buildSpots({ nav, map, heatmaps });
