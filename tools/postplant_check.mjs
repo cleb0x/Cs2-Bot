@@ -32,6 +32,23 @@ const agg = REC ? new REC.Aggregator(sim.ctx) : null;
 const moveRecs = [];
 
 const PPM = await import(pathToFileURL(resolve(here, 'web/js/sim/ppmetrics.js')).href);
+let CTM = null;
+try { CTM = summaryOut ? await import(pathToFileURL(resolve(root, 'web/js/sim/ctmetrics.js')).href) : null; } catch { CTM = null; }
+const ctRecs = [], ctThrows = [];
+// the commit (tplans.json definition): the first T on a site (nav place BombsiteX inside the map.json outline)
+function polyContains(poly, x, y) {
+  let inside = false;
+  for (let i = 0, j = poly.length - 1; i < poly.length; j = i++) {
+    const [xi, yi] = poly[i], [xj, yj] = poly[j];
+    if ((yi > y) !== (yj > y) && x < (xj - xi) * (y - yi) / (yj - yi) + xi) inside = !inside;
+  }
+  return inside;
+}
+const onSite = (w, p) => {
+  const pl = w.nav.areas[p.ai] ? w.nav.areas[p.ai].place : '';
+  for (const s of ['A', 'B']) if (pl === 'Bombsite' + s && polyContains(w.ctx.map.bombsites[s].poly, p.x, p.y)) return s;
+  return null;
+};
 const res = [];
 for (let i = 0; i < rounds; i++) {
   await sim.loadScenarioByName(scenario, { seed: seed0 + i });
@@ -39,7 +56,19 @@ for (let i = 0; i < rounds; i++) {
   const rec = REC ? REC.attachRecorder(w, { labels: false }) : null;
   const mrec = MOV ? MOV.attachMoveRecorder(w, sim.ctx.movement) : null;
   const pp = PPM.attachPostplantMetrics(w);   // the same definitions as the pro measurement (ppmetrics.js)
-  while (!w.over && w.t < 200) sim.step(1);
+  const crec = CTM ? CTM.attachCtMetrics(w) : null;
+  let commit = null;
+  while (!w.over && w.t < 200) {
+    sim.step(1);
+    if (commit || w.tick % 4 || w.bomb.state === 'planted') continue;
+    for (const p of w.players) if (p.team === 'T' && p.alive) { const s = onSite(w, p); if (s) { commit = { site: s, t: w.t - (w.t0 || 0) }; break; } }
+  }
+  if (crec) {
+    ctRecs.push(crec.finish());
+    const th = {};
+    for (const b of w.brainList) if (b.util && b.util.stats) th[b.team] = b.util.stats.reactive_def;
+    ctThrows.push(th);
+  }
   if (rec) agg.add(rec.finish());
   if (mrec) moveRecs.push(mrec.finish());
   const r = pp.finish();
@@ -48,7 +77,7 @@ for (let i = 0; i < rounds; i++) {
   const RT = CB && CB.plan && CB.plan.retake;
   r.diag = RT ? { save: !!RT.save, p_save: RT.pSave != null ? Math.round(RT.pSave * 1000) / 1000 : null, going: RT.going ? RT.going.size : null,
     approach: CB.pp ? CB.pp.stats.approach.length : null } : null;
-  r.seed = seed0 + i; r.winner = w.winner;
+  r.seed = seed0 + i; r.winner = w.winner; r.commit = commit;
   res.push(r);
   if (!argv.includes('--quiet')) console.log(`round ${i + 1}/${rounds} seed ${seed0 + i}: ${w.winner} ${w.reason} plant ${r.plant ? r.plant.t.toFixed(1) : '-'} start ${r.start != null ? r.start.toFixed(1) : r.start} defuse ${r.att.map((a) => a.kind).join(',')}`);
 }
@@ -61,8 +90,9 @@ const summary = {
   reasons: Object.fromEntries([...new Set(res.map((r) => r.reason))].map((k) => [k, r3(res.filter((r) => r.reason === k).length / res.length)])),
   plant_rate: r3(P.length / res.length), plant_t: PPM.quants(P.map((r) => r.plant.t)),
   ...PPM.postplantSummary(res),
+  commit_share: r3(res.filter((r) => r.commit).length / res.length),
   team_save_share: (() => { const d = withCT.filter((r) => r.diag); return d.length ? r3(d.filter((r) => r.diag.save).length / d.length) : null; })(),
-  rounds_list: res.map((r) => ({ seed: r.seed, winner: r.winner, reason: r.reason, plant: r.plant, start: r.start, diag: r.diag, post: r.post,
+  rounds_list: res.map((r) => ({ seed: r.seed, winner: r.winner, reason: r.reason, plant: r.plant, start: r.start, diag: r.diag, post: r.post, commit: r.commit,
     att: r.att.map((a) => ({ kind: a.kind, left: r3(a.left), kit: a.kit, dur: r3(a.dur) })) })),
 };
 const F = pro.full_buy;
@@ -82,6 +112,8 @@ if (agg) {
   const S = agg.summary({ created: new Date().toISOString().slice(0, 10), scenario, brains: { T: 'rules', CT: 'rules' }, seed: seed0, smoke_model: null, perf: null });
   S.reference = REC.proReference(sim.ctx.combat, sim.ctx.proRef, sim.scenario.reference || 'all', sim.ctx.utility, sim.ctx.behaviour, sim.ctx.aim);
   if (moveRecs.length) { S.movement = MOV.movementSummary(moveRecs, sim.ctx.nav); S.reference.movement = MOV.movementReference(sim.ctx.movement); }
+  if (ctRecs.length) S.ct_plans = CTM.ctPlanSummary(ctRecs, ctThrows);
+  S.postplant = PPM.postplantSummary(res);
   await fs.writeFile(resolve(summaryOut), JSON.stringify(S));
   console.log(`wrote ${summaryOut}`);
 }
