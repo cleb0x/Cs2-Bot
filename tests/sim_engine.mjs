@@ -467,7 +467,9 @@ const launch = (w, kind, from, to, by, team) => {
 };
 const HIDE = { team: 'T', x: -700, y: -800, z: 120, yaw: 0 };   // the thrower's player: far away in T spawn, out of sight
 // fixed reaction parameters (deterministic): delay 0.2 s, turn 0.5 s before the pop, end 120 deg off, back 0.15 s after
-const FIXED = (o = {}) => ({ flash: { rt: () => o.rt ?? 0.2, tol: () => o.tol ?? 0.5, lead: () => 0.5, theta: () => 120, back: () => 0.15 }, dodge: { rt: () => o.drt ?? 0.3 } });
+// (the thrower: lead 0.6 s, tolerance 0.5 s)
+const FIXED = (o = {}) => ({ flash: { rt: () => o.rt ?? 0.2, tol: () => o.tol ?? 0.5, lead: () => 0.5, theta: () => 120, back: () => 0.15, selfLead: () => 0.6, selfTol: () => o.selfTol ?? 0.5 },
+  dodge: { rt: () => o.drt ?? 0.3 } });
 
 await test('grenade reactions: the defaults equal behaviour.json and the arc ends at the detonation point', async () => {
   const B = JSON.parse(await fs.readFile(path.join(root, 'web/data/stats/behaviour.json'), 'utf8'));
@@ -478,6 +480,8 @@ await test('grenade reactions: the defaults equal behaviour.json and the arc end
   assert.deepEqual(DEFAULT_REACTIONS.flash.lead_before_pop_s, kn(M.lead_before_pop_s));
   assert.deepEqual(DEFAULT_REACTIONS.flash.theta_after_turn_deg, kn(B.flash.theta_after_turn_deg));
   assert.deepEqual(DEFAULT_REACTIONS.flash.turn_back_after_pop_s, kn(B.flash.turn_back_after_pop_s));
+  assert.deepEqual(DEFAULT_REACTIONS.flash.thrower.tolerance_blind_s, { a: B.flash.thrower.tolerance_blind_s.a, s: B.flash.thrower.tolerance_blind_s.s });
+  assert.deepEqual(DEFAULT_REACTIONS.flash.thrower.lead_before_pop_s, kn(B.flash.thrower.lead_before_pop_s));
   assert.deepEqual(DEFAULT_REACTIONS.dodge.reaction_s, { median: B.dodge.mechanism.reaction_s.median, sigma: B.dodge.mechanism.reaction_s.sigma });
   // the model built from the file draws the documented distributions (medians within sampling error)
   const R = makeReactionModel(B), rng = makeRng(5);
@@ -540,6 +544,47 @@ await test('grenade reactions: seen in flight -> turn away before the pop, turn 
   const pop2 = s2.w.events.find((e) => e.type === 'flash');
   assert.ok(Math.max(...s2.yaws.filter((y) => y.t <= pop2.t).map(th)) < 1, 'no time to react: no turn');
   assert.ok(pop2.blinded.find((b) => b.pid === 0).dur > 4, 'flashed');
+});
+
+await test('grenade reactions: the thrower turns away from his own flash the measured lead before the pop, only if it would blind him', () => {
+  // the thrower (pid 0, CT) on Long A faces the pop point 500 u ahead: his own flash would blind him -> he turns at
+  // the pop - 0.6 s (no perception delay), keeps the view away through the pop, turns back after it
+  const F = { x: LA.x, y: LA.y + 500, z: LA.z + 64 };
+  const th = (y) => Math.abs(wrap180(y.yaw[0] - 90));
+  const { w, run, yaws } = bodied([{ team: 'CT', x: LA.x, y: LA.y, z: LA.z, yaw: 90 }, HIDE], FIXED({ rt: 5 }));
+  launch(w, 'flash', { x: LA.x, y: LA.y, z: LA.z + 64 }, F, 0, 'CT');
+  run(2.2);
+  const pop = w.events.find((e) => e.type === 'flash');
+  assert.ok(Math.max(...yaws.filter((y) => y.t < pop.t - 0.6 - 0.02).map(th)) < 1, 'keeps the view until the lead time');
+  const atPop = yaws.find((y) => y.t >= pop.t - 1e-9);
+  assert.ok(th(atPop) > 100, `turned away by the pop: ${th(atPop).toFixed(0)} deg (a 5 s reaction delay did not apply to his own flash)`);
+  const self = pop.blinded.find((b) => b.pid === 0);
+  assert.ok(!self || self.dur < 1.9, `short self-flash: ${self && self.dur}`);
+  // the same throw with a high tolerance (the blind would be below it): he keeps watching and is flashed
+  const s2 = bodied([{ team: 'CT', x: LA.x, y: LA.y, z: LA.z, yaw: 90 }, HIDE], FIXED({ selfTol: 9 }));
+  launch(s2.w, 'flash', { x: LA.x, y: LA.y, z: LA.z + 64 }, F, 0, 'CT');
+  s2.run(2.2);
+  assert.ok(Math.max(...s2.yaws.map(th)) < 1, 'kept the view');
+  // a flash he cannot be blinded by (pop point behind a wall): no turn, even with a tolerance below zero
+  const s3 = bodied([{ team: 'CT', x: LA.x, y: LA.y, z: LA.z, yaw: 90 }, HIDE], FIXED({ selfTol: -5, tol: -5 }));
+  const hidden = { x: 700, y: LA.y + 700, z: 60 };
+  launch(s3.w, 'flash', { x: LA.x, y: LA.y, z: LA.z + 64 }, hidden, 0, 'CT');
+  s3.run(2.2);
+  assert.ok(Math.max(...s3.yaws.map(th)) < 1, 'no turn for a pop that cannot blind him');
+  // facing away when the turn is due, then the brain's look target swings into the flash 0.3 s before the pop: he
+  // keeps his view away from it instead of turning into it (and is not flashed)
+  const s4 = bodied([{ team: 'CT', x: LA.x, y: LA.y, z: LA.z, yaw: -90 }, HIDE], FIXED());
+  launch(s4.w, 'flash', { x: LA.x, y: LA.y, z: LA.z + 64 }, F, 0, 'CT');
+  const pop4 = s4.w.nades.pending[0].t_det;
+  s4.run(pop4 - 0.3 - s4.w.t);
+  s4.w.bodies.get(0).cmd.look = { yaw: 90, pitch: 0 };
+  s4.run(0.25);
+  assert.ok(Math.min(...s4.yaws.map(th)) > 100, `did not turn into the known flash (closest ${Math.min(...s4.yaws.map(th)).toFixed(0)} deg)`);
+  s4.run(1.2);
+  const pop4e = s4.w.events.find((e) => e.type === 'flash');
+  assert.ok(!pop4e.blinded.some((b) => b.pid === 0 && b.dur > 1.2), 'not flashed');
+  assert.ok(th(s4.yaws[s4.yaws.length - 1]) < 20, 'looks where the brain wants after the pop');
+  console.log(`     own flash: ${th(atPop).toFixed(0)} deg off at the pop, self-blind ${self ? self.dur : 0} s; high tolerance or no LOS: no turn; look target into the known flash: held away`);
 });
 
 await test('grenade reactions: a step away from a molotov only when it is perceived landing within reach', () => {
