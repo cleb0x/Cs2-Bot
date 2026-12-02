@@ -124,7 +124,9 @@ def extract(mid, split, prim):
     rd = M.rounds
     fb, loadouts = full_buy_rounds(mid, rd, prim)
     info = {int(r.round_idx): r for r in rd.itertuples()}
-    out = {"match": mid, "split": split, "rounds": [], "throws": [], "blinds": [], "he": [], "burn": [], "loadouts": loadouts}
+    out = {"match": mid, "split": split, "rounds": [], "throws": [], "blinds": [], "he": [], "burn": [], "loadouts": loadouts,
+           # player_blind is logged in only 6 of the 40 matches: per-flash rates must use those matches only
+           "has_blind_events": bool(len(M.ev("player_blind")))}
     for r in rd.itertuples():
         plant = None if pd.isna(r.plant_tick) else int(r.plant_tick)
         out["rounds"].append({"round_idx": int(r.round_idx), "full_buy": fb.get(int(r.round_idx), False), "start": int(r.start_tick),
@@ -454,8 +456,20 @@ def summarize(data, places):
         "fit": fit_he([(h["dist_center"], h["dmg"] + h["dmg_armor"] if h["armor_before"] > 0 else h["dmg"]) for h in he]),
     }
     # ---- flashes: blind duration vs view angle and distance
-    bl = [b for d in data for b in d["blinds"]]
-    nfl = {s: sum(1 for q in throws if q["kind"] == "flash" and q["side"] == s) for s in SIDES}
+    # player_blind exists in only some matches (6 of the 40): every per-flash rate divides blinds by the flashes of
+    # those same matches. Older caches have no has_blind_events flag; a non-empty blind list marks the same matches.
+    bm = sorted(d["match"] for d in data if d.get("has_blind_events", bool(d["blinds"])))
+    bl = [dict(b, match=d["match"]) for d in data for b in d["blinds"]]
+    fl = [q for q in throws if q["kind"] == "flash" and q["match"] in bm]
+    nfl = {s: sum(1 for q in fl if q["side"] == s) for s in SIDES}
+
+    def per_flash(grp):
+        sel_b = bl if grp == "all" else [b for b in bl if (b["match"], b["round_idx"]) in fb_keys]
+        n = {s: sum(1 for q in fl if q["side"] == s and (grp == "all" or (q["match"], q["round_idx"]) in fb_keys)) for s in SIDES}
+        return {"flashes": n,
+                "enemies_blinded_per_flash": {s: round(sum(1 for b in sel_b if b["tside"] == s and not b["team"]) / max(1, n[s]), 3) for s in SIDES},
+                "teammates_blinded_per_flash": {s: round(sum(1 for b in sel_b if b["tside"] == s and b["team"] and not b["self"]) / max(1, n[s]), 3) for s in SIDES},
+                "enemy_blind_over_1s_per_flash": {s: round(sum(1 for b in sel_b if b["tside"] == s and not b["team"] and b["dur"] > 1) / max(1, n[s]), 3) for s in SIDES}}
     dot_bins = [-1.0, -0.5, 0.0, 0.3, 0.6, 0.8, 1.01]
     dist_bins = [0, 300, 600, 900, 1200, 1600, 2500]
     grid = []
@@ -467,9 +481,10 @@ def summarize(data, places):
                         "p90": round(float(np.percentile(sel, 90)), 2) if len(sel) >= 10 else None})
         grid.append(row)
     out["flash"] = {
-        "blinds": len(bl), "flashes": nfl,
+        "blinds": len(bl), "flashes": nfl, "blind_matches": bm,
         "enemies_blinded_per_flash": {s: round(sum(1 for b in bl if b["tside"] == s and not b["team"]) / max(1, nfl[s]), 3) for s in SIDES},
         "teammates_blinded_per_flash": {s: round(sum(1 for b in bl if b["tside"] == s and b["team"] and not b["self"]) / max(1, nfl[s]), 3) for s in SIDES},
+        "per_flash": {"all": per_flash("all"), "full_buy": per_flash("full_buy")},
         "enemy_blind_s": {s: qd([b["dur"] for b in bl if b["tside"] == s and not b["team"]]) for s in SIDES},
         "enemy_blind_over_1s_per_flash": {s: round(sum(1 for b in bl if b["tside"] == s and not b["team"] and b["dur"] > 1) / max(1, nfl[s]), 3) for s in SIDES},
         "team_blind_s": qd([b["dur"] for b in bl if b["team"] and not b["self"]]),
@@ -515,7 +530,7 @@ def summarize(data, places):
         "usage": "detonations per round (all valid rounds or full-buy rounds) by thrower side; phase = s since freeze end before the plant, 'post' after the bomb_planted tick",
         "loadouts": "grenades in inventory_ids 1 s after freeze end (two flashes appear twice in the list); full buy as in tools/sim_pro_reference.py",
         "flight_s": "detonation tick minus the last tick the thrower held that grenade type (within 8 s); includes the throw animation after the last held tick only partly",
-        "flash": "player_blind joined with the flashbang_detonate of the same entity; dist = victim eye to the flash, dot = cos of the angle between the victim's view and the flash direction; dur = blind_duration (s)",
+        "flash": "player_blind is logged in only the matches listed in flash.blind_matches; every per-flash rate (enemies/teammates blinded per flash) divides by the flashes of those matches only (per_flash.all / per_flash.full_buy). player_blind joined with the flashbang_detonate of the same entity; dist = victim eye to the flash, dot = cos of the angle between the victim's view and the flash direction; dur = blind_duration (s)",
         "he": "player_hurt weapon 44 joined with the HE detonation of the attacker within 2 ticks; raw = health + armor damage when armored (CS2 splits HE damage 60/40)",
         "molotov": "burn hurts = player_hurt without weapon id with a known attacker, during an inferno of that attacker; T throw molotovs (7 s), CT incendiaries (5.5 s)",
         "lineups": "greedy density clusters of detonation points (radius smoke 160, flash 260, HE 220, molotov 180 u), >= 8 detonations; place = nav area under the point; 'from' = median release position",

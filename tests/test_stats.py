@@ -148,3 +148,19 @@ def test_find_runs_quantiles_and_grid():
     t = np.array([1.0, 30.0, 50.0, 80.0, 90.0])
     pm = phase_masks(t, np.array([False, False, False, False, True]))
     assert [int(pm[k].sum()) for k in ("0_20", "20_45", "45_75", "75_plus", "post")] == [1, 1, 1, 1, 1]
+
+
+def test_flash_rates_use_matching_denominator():
+    """player_blind is logged in only some matches: blinded-per-flash must divide by those matches' flashes only."""
+    u = json.loads((ROOT / "web/data/stats/utility.json").read_text())
+    fl = u["flash"]
+    assert fl["blind_matches"], "no match logs player_blind"
+    assert len(fl["blind_matches"]) < u["meta"]["matches"]
+    for grp in ("all", "full_buy"):
+        pf = fl["per_flash"][grp]
+        for s in ("T", "CT"):
+            assert pf["flashes"][s] > 50
+            # pros blind on average more than half an enemy per flash; the old bug gave ~0.17
+            assert 0.4 < pf["enemies_blinded_per_flash"][s] < 2.0
+            assert 0.2 < pf["teammates_blinded_per_flash"][s] < 2.0
+    assert fl["enemies_blinded_per_flash"] == fl["per_flash"]["all"]["enemies_blinded_per_flash"]
