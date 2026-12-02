@@ -15,14 +15,16 @@ If you change a format, update this file in the same PR.
 
 ## Local paths (not in git)
 
+One place resolves them: `cs2bot/paths.py`. `CS2BOT_DATA` is the root (default `~/cs2-data`); `CS2_HF_DIR`, `CS2_PROCESSED`, `CS2_BRAIN_DIR` and `AWPY_DATA_DIR` override single parts. The pinned dataset commit is in `docs/DATA.md`.
+
 | Path | Contents |
 |---|---|
-| `/home/user/cs2-venv` | Python 3.13 venv with `requirements.txt` installed (torch is the CPU build). |
-| `/home/user/cs2-data/awpy-data/2000951/` | awpy map data: `radars/`, `navs/`, `geometry/`, `map_data.json`. Use `AWPY_DATA_DIR=/home/user/cs2-data/awpy-data`. |
-| `/home/user/cs2-data/hf/` | Raw Parquet downloaded from the Hugging Face dataset `ArnieRamesh/CounterStrike-Dataset`. |
-| `/home/user/cs2-data/processed/` | Pipeline outputs too large for git. |
+| any venv | Python 3.13 with `requirements.txt` and `requirements-dev.txt` installed (torch is the CPU build). |
+| `$CS2BOT_DATA/awpy-data/2000951/` | awpy map data: `radars/`, `navs/`, `geometry/`, `map_data.json`. Use `AWPY_DATA_DIR=$CS2BOT_DATA/awpy-data`. |
+| `$CS2BOT_DATA/hf/` | Raw Parquet downloaded from the Hugging Face dataset `ArnieRamesh/CounterStrike-Dataset`. |
+| `$CS2BOT_DATA/processed/` | Pipeline outputs too large for git. |
 
-Every file in git must be reproducible by a script in `cs2bot/`.
+Every generated file in git must be reproducible by a script in `cs2bot/`. Hand-authored files are exempt: `web/data/scenarios/*.json`, the stills in `docs/img/` that `tools/` or the smoke tests produce, and the web source.
 
 ## `web/assets/de_dust2/map.json`
 ```json
@@ -106,7 +108,7 @@ Extensions (all optional for readers; every key above keeps its contract meaning
 - `burst[cat]`: `n` per bin, `overall` (shares and mean shots per pull over all distances). `burst_method_check`: fire-button runs versus weapon_fire runs.
 - `counter_strafe`: `n, share_standing_still_lt5, by_category, at_target_shots`.
 - `speeds`: `run/walk/crouch` are rifle medians in units/s (steady state); `ratio_of_weapon_max_speed` (run 1.0, walk 0.52, crouch 0.34), `by_category`, `by_weapon`.
-- `bomb`: `plant_s, defuse_kit_s, defuse_nokit_s, plant_to_explosion_s` (quantile dicts plus `n`). These replace the null plant/defuse constants in `constants.json` (3.125 s, 5.0 s, 10.0 s); estimated from button holds because the dataset has no begin events.
+- `bomb`: `plant_s, defuse_kit_s, defuse_nokit_s, plant_to_explosion_s` (quantile dicts plus `n`). The simulator reads these instead of the plant/defuse constants in `constants.json`, which stay `null` (no game-file source; only `community_unverified` hints of 3.2 s, 5 s and 10 s are listed there). Estimated from button holds because the dataset has no begin events.
 - `duels`: `n_engagements, by_hp` (4x4 P(win) own HP bucket x enemy HP bucket, with `n`), `by_weapon` (`<mine>_vs_<theirs>`), `by_motion`, `first_damage_dealt`.
 - `times`: `{ "T"|"CT": { "<place>": { p25, p50, p75, n_rounds, reach_share } } }` first-arrival seconds since freeze end per place.
 - `counts_by_split`: matches, rounds, shots, appearances per split.

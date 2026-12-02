@@ -5,10 +5,12 @@ Static app in `web/` (vanilla ES modules, no build step, no dependencies).
 ```
 python3 -m http.server -d web 8000     # then open http://localhost:8000
 ```
+Browser tests (`tests/viewer_smoke.mjs` and the other smoke tests) need Node 22 and Playwright, see `SETUP.md`.
 It also works when `web/` is published as-is (all URLs are relative).
 
-Tabs: **Replay** (pro rounds from `data/replays/`), **Heatmaps** (`data/stats/heatmaps.json`, empty state when missing),
-**Sandbox** (`<section id="sandbox">` mount point, "coming soon").
+Tabs (`web/index.html`): **Replay** (pro rounds from `data/replays/`), **Heatmaps** (`data/stats/heatmaps.json`, empty state when missing),
+**Sandbox** (the simulator, `js/sandbox.js`, see `SANDBOX.md`), **Scorecard** (bot against pro numbers, `js/scorecard.js`, see `SCORECARD.md`) and
+**Pro or bot?** (blind test, `js/blindtest.js`, data in `data/blindtest/`). A footer line credits the data sources (see `NOTICE`).
 
 ![replay](img/viewer_replay.png)
 ![sight lines](img/viewer_sightlines.png)
