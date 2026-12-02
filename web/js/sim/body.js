@@ -270,7 +270,7 @@ export class Body {
     const G = w.nades;
     this.fireEpoch = G.epoch[p.team];
     let opts;
-    const fires = G.fires.length ? G.knownFires(p.team) : null;
+    const fires = G.knownFires(p.team);
     if (fires && fires.length) {
       const blocked = new Set();
       for (const f of fires) for (const a of f.areas) blocked.add(a);
@@ -346,7 +346,7 @@ export class Body {
       const busy = cmd.action === 'plant' ? p.planting : p.defusing;
       if (busy || this._atActionSpot()) {
         out.use = cmd.action; wish = this._counterStrafe(0);
-        if (w.nades.fires.length) wish = this._fireAvoid(wish);
+        wish = this._fireAvoid(wish);
         this._setWish(wish); return;
       }
     }
@@ -360,7 +360,7 @@ export class Body {
       this.setGoal(cmd.goal);
       wish = this._steer(cmd.stopDist ?? 8);
     }
-    if (w.nades.fires.length) wish = this._fireAvoid(wish);
+    wish = this._fireAvoid(wish);
     if (this.dodge) {
       if (w.t > this.dodge.until) this.dodge = null;
       else { const dx = p.x - this.dodge.x, dy = p.y - this.dodge.y, L = Math.hypot(dx, dy) || 1; wish = [dx / L, dy / L]; this.out.mode = 'run'; }
