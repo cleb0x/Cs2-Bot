@@ -178,6 +178,21 @@ Where they died (top callouts): bots BombsiteB 6, LongDoors 5, UpperTunnel 4, Sh
 
 **The 24 shipped replays** (164 windows, 701 bot-windows) show the same picture. Round start, +5 / +10 s: bots 798 / 1,299 u, another pro 882 / 1,329, nearest-spot pro 906 / 1,357. Mid-round, +5 / +10 s: bots 570 / 846 u, nearest-spot pro 409 / 622, stand still 287 / 466. Same callout mid-round: bots 46%, nearest-spot pro 50%, stand still 60%. Full rounds: bots won 12, pros 0, undecided 36; kills 149 against 5.
 
+### Check of the simulator's flash rule on real players
+
+The pros' grenades are real simulator grenades, so the simulator's flash rule can be checked on real play: each round is replayed with both sides recorded, and the 951 recorded flashes of the 162 rounds pop at their real points and times, in front of the real players at their real positions and with their real views (their real turning away included). The rule then decides who is blinded and for how long (docs/SIM.md "Grenades": the measured duration fit by view angle and distance, line of sight from the pop to the eye, else × 0.15 if only the body is in sight; a blind counts from 0.1 s, as in the simulator's flash event). The pro rates are `utility.json` `flash.per_flash.all`: all buys of the 6 matches that log `player_blind`, which are mostly other matches.
+
+| Per flash, by the thrower's side | Rule on real players, T | Pros, T | Rule on real players, CT | Pros, CT |
+|---|---|---|---|---|
+| Flashes | 573 | 615 | 378 | 376 |
+| Enemies blinded | 0.71 | 0.91 | 0.64 | 0.81 |
+| Enemies blinded for more than 1 s | 0.57 | 0.65 | 0.50 | 0.61 |
+| Teammates blinded (thrower excluded) | 0.38 | 0.80 | 0.63 | 0.90 |
+| Enemy blind duration p50 (s) | 3.11 | 2.65 | 3.43 | 3.03 |
+| Teammate blind duration p50 (s) | 0.99 | 0.97 (both sides) | 0.94 | |
+
+With real throws and real views, the rule blinds 79% as many enemies as the real flashes did, 81-87% of the blinds over 1 s, and 48% (T) / 70% (CT) of the teammates. The bots in the simulator blind 0.41 (T) and 0.36 (CT) enemies per flash (docs/SIM.md on main, full-buy rounds; pros 0.87 / 0.74). So about two thirds of the bots' gap comes from where the bots throw and how they turn, which is where the hand-set avoidance chances act (`FLASH_AVOID` in body.js). The rest is the rule itself, which misses short and teammate blinds, plus the different match sets. The 24 shipped replays (130 flashes): enemies 0.67 (T) / 1.00 (CT), teammates 0.43 / 0.61.
+
 ### What it shows about how the bots play
 
 - **From the round start, the bots' routes are as different from the real player's as another pro's.** At +5 / +10 / +15 s the bots are 851 / 1,357 / 1,386 u from the real player. A real pro from another round is 919 / 1,356 / 1,404 u away (nearest-spot pro: 903 / 1,322 / 1,360). Both have the same 28% same-callout rate. Pros themselves vary this much from round to round, so position alone does not separate the bots from a pro in the first 15 s.

@@ -5855,8 +5855,53 @@
     "head_share_sim": 0.17
    }
   },
+  "flash_validation": {
+   "method": "real rounds replayed with both sides recorded; sim flash rule on real poses and views",
+   "sides": {
+    "T": {
+     "flashes": 573,
+     "enemies_blinded_per_flash": 0.714,
+     "teammates_blinded_per_flash": 0.38,
+     "enemy_blind_over_1s_per_flash": 0.569,
+     "enemy_blind_s_p50": 3.11,
+     "team_blind_s_p50": 0.99
+    },
+    "CT": {
+     "flashes": 378,
+     "enemies_blinded_per_flash": 0.643,
+     "teammates_blinded_per_flash": 0.63,
+     "enemy_blind_over_1s_per_flash": 0.495,
+     "enemy_blind_s_p50": 3.43,
+     "team_blind_s_p50": 0.94
+    }
+   },
+   "pro_reference": {
+    "source": "web/data/stats/utility.json flash.per_flash.all (matches: flash.blind_matches)",
+    "flashes": {
+     "T": 615,
+     "CT": 376
+    },
+    "enemies_blinded_per_flash": {
+     "T": 0.906,
+     "CT": 0.809
+    },
+    "teammates_blinded_per_flash": {
+     "T": 0.797,
+     "CT": 0.899
+    },
+    "enemy_blind_over_1s_per_flash": {
+     "T": 0.654,
+     "CT": 0.609
+    },
+    "enemy_blind_s_p50": {
+     "T": 2.65,
+     "CT": 3.03
+    },
+    "team_blind_s_p50": 0.97
+   }
+  },
   "timing": {
-   "worker_ms": 1262719,
+   "worker_ms": 1364114,
    "window_runs": 2128,
    "round_runs": 648
   },
@@ -11638,8 +11683,53 @@
     "head_share_sim": 0.241
    }
   },
+  "flash_validation": {
+   "method": "real rounds replayed with both sides recorded; sim flash rule on real poses and views",
+   "sides": {
+    "T": {
+     "flashes": 76,
+     "enemies_blinded_per_flash": 0.671,
+     "teammates_blinded_per_flash": 0.434,
+     "enemy_blind_over_1s_per_flash": 0.539,
+     "enemy_blind_s_p50": 3.29,
+     "team_blind_s_p50": 0.9
+    },
+    "CT": {
+     "flashes": 54,
+     "enemies_blinded_per_flash": 1,
+     "teammates_blinded_per_flash": 0.611,
+     "enemy_blind_over_1s_per_flash": 0.833,
+     "enemy_blind_s_p50": 3.28,
+     "team_blind_s_p50": 0.96
+    }
+   },
+   "pro_reference": {
+    "source": "web/data/stats/utility.json flash.per_flash.all (matches: flash.blind_matches)",
+    "flashes": {
+     "T": 615,
+     "CT": 376
+    },
+    "enemies_blinded_per_flash": {
+     "T": 0.906,
+     "CT": 0.809
+    },
+    "teammates_blinded_per_flash": {
+     "T": 0.797,
+     "CT": 0.899
+    },
+    "enemy_blind_over_1s_per_flash": {
+     "T": 0.654,
+     "CT": 0.609
+    },
+    "enemy_blind_s_p50": {
+     "T": 2.65,
+     "CT": 3.03
+    },
+    "team_blind_s_p50": 0.97
+   }
+  },
   "timing": {
-   "worker_ms": 161953,
+   "worker_ms": 211485,
    "window_runs": 328,
    "round_runs": 96
   },
@@ -11650,5 +11740,5 @@
    "val"
   ]
  },
- "wall_s": 410
+ "wall_s": 477
 }

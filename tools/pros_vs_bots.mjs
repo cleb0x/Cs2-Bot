@@ -55,11 +55,12 @@ async function worker() {
   };
   const byId = new Map(job.all.map((o) => [o.id, o]));
   const hash = (s) => { let h = 2166136261; for (const c of s) { h ^= c.charCodeAt(0); h = Math.imul(h, 16777619) >>> 0; } return h; };
-  const out = { windows: [], rounds: [], shots: {}, timing: { ms: 0, windows: 0, rounds: 0 } };
+  const out = { windows: [], rounds: [], shots: {}, flash: {}, timing: { ms: 0, windows: 0, rounds: 0 } };
   const t00 = Date.now();
   for (const e of job.entries) {
     const { rec, rf } = await load(e);
     validateShots(rec, sm, ctx, out.shots, makeRng(hash(e.id) ^ job.seed), sampleTrack);
+    await validateFlashes(rec, sim, sm, PvbRound, out.flash);
     for (const side of ['T', 'CT']) {
       // the other round for the 'random other pro' baseline: a different round of the set, seeded
       const rng = makeRng(hash(e.id + side) ^ job.seed);
@@ -173,6 +174,27 @@ function validateShots(rec, sm, ctx, acc, rng, sampleTrack) {
   }
 }
 
+// Flash-rule validation: the whole real round replayed with both sides recorded (real positions and real views, so the
+// players' real turning away is in it), the recorded flashes popping at their real points and times; the simulator's
+// flash rule (grenades.js, fit of utility.json flash.fit) decides who is blinded and for how long. Compared with the
+// measured pro rates (utility.json flash.per_flash.all, the 6 matches that log player_blind).
+async function validateFlashes(rec, sim, sm, PvbRound, acc) {
+  const pvb = new PvbRound(sim, rec, { botSide: 'CT', start: rec.roundEndT, brain: 'still', seed: 1, shotModel: sm });
+  await pvb.init();
+  for (const ev of pvb.world.events) {
+    if (ev.type !== 'flash' || ev.pid == null || ev.t > rec.roundEndT + 1e-6) continue;
+    const tr = rec.tracks.get(ev.pid);
+    if (!tr) continue;
+    const a = acc[tr.team] || (acc[tr.team] = { flashes: 0, enemies: 0, teammates: 0, enemy_over_1s: 0, enemy_dur: [], team_dur: [] });
+    a.flashes++;
+    for (const b of ev.blinded || []) {
+      if (b.pid === ev.pid) continue;
+      const vt = rec.tracks.get(b.pid) ? rec.tracks.get(b.pid).team : null;
+      if (vt === tr.team) { a.teammates++; a.team_dur.push(b.dur); } else { a.enemies++; a.enemy_dur.push(b.dur); if (b.dur > 1) a.enemy_over_1s++; }
+    }
+  }
+}
+
 // ------------------------------------------------------------------ aggregation
 const q = (arr, p) => { if (!arr.length) return null; const s = arr.slice().sort((a, b) => a - b); const x = (s.length - 1) * p, i = Math.floor(x); return s[i] + (s[Math.min(s.length - 1, i + 1)] - s[i]) * (x - i); };
 const r3 = (v) => (v == null || !Number.isFinite(v) ? null : Math.round(v * 1000) / 1000);
@@ -257,7 +279,21 @@ function aggShots(acc) {
   return out;
 }
 
-function summarize(parts) {
+function aggFlashes(parts, U) {
+  const out = { method: 'real rounds replayed with both sides recorded; sim flash rule on real poses and views', sides: {} };
+  for (const s of ['T', 'CT']) {
+    const a = { flashes: 0, enemies: 0, teammates: 0, enemy_over_1s: 0, enemy_dur: [], team_dur: [] };
+    for (const p of parts) { const x = p.flash[s]; if (!x) continue; for (const k of Object.keys(a)) a[k] = Array.isArray(a[k]) ? a[k].concat(x[k]) : a[k] + x[k]; }
+    out.sides[s] = { flashes: a.flashes, enemies_blinded_per_flash: r3(a.enemies / (a.flashes || 1)), teammates_blinded_per_flash: r3(a.teammates / (a.flashes || 1)),
+      enemy_blind_over_1s_per_flash: r3(a.enemy_over_1s / (a.flashes || 1)), enemy_blind_s_p50: r3(q(a.enemy_dur, 0.5)), team_blind_s_p50: r3(q(a.team_dur, 0.5)) };
+  }
+  const pf = U && U.flash && U.flash.per_flash ? U.flash.per_flash.all : null;
+  out.pro_reference = pf ? { source: 'web/data/stats/utility.json flash.per_flash.all (matches: flash.blind_matches)', ...pf,
+    enemy_blind_s_p50: { T: U.flash.enemy_blind_s.T.p50, CT: U.flash.enemy_blind_s.CT.p50 }, team_blind_s_p50: U.flash.team_blind_s.p50 } : null;
+  return out;
+}
+
+function summarize(parts, U) {
   const windows = parts.flatMap((p) => p.windows), rounds = parts.flatMap((p) => p.rounds);
   const shots = {};
   for (const p of parts) for (const [c, a] of Object.entries(p.shots)) { const s = shots[c] || (shots[c] = {}); for (const [k, v] of Object.entries(a)) s[k] = (s[k] || 0) + v; }
@@ -275,7 +311,7 @@ function summarize(parts) {
     const rs = rounds.filter((r) => r.mode === m);
     rnd[m] = { all: aggRounds(rs), by_side: { T: aggRounds(rs.filter((r) => r.botSide === 'T')), CT: aggRounds(rs.filter((r) => r.botSide === 'CT')) } };
   }
-  return { windows: win, full_rounds: rnd, shot_validation: aggShots(shots),
+  return { windows: win, full_rounds: rnd, shot_validation: aggShots(shots), flash_validation: aggFlashes(parts, U),
     timing: { worker_ms: parts.reduce((s, p) => s + p.timing.ms, 0), window_runs: parts.reduce((s, p) => s + p.timing.windows, 0), round_runs: parts.reduce((s, p) => s + p.timing.rounds, 0) } };
 }
 
@@ -332,7 +368,8 @@ async function runSet(name, dir, entries, all, shipped) {
   const parts = [];
   for (const f of files) parts.push(JSON.parse(await fs.readFile(f, 'utf8')));
   await fs.rm(tmp, { recursive: true, force: true });
-  const s = summarize(parts);
+  const U = JSON.parse(await fs.readFile(path.join(root, 'web/data/stats/utility.json'), 'utf8'));
+  const s = summarize(parts, U);
   s.set = name; s.rounds = entries.length;
   s.splits = [...new Set(entries.map((e) => e.split))].sort();
   return { summary: s, parts };
@@ -367,6 +404,7 @@ async function main() {
   for (const k of Object.keys(m)) console.log(k.padEnd(10), 'dist p50 +2/+5/+10/+15:', [2, 5, 10, 15].map((h) => m[k].all.dist_to_real[h].p50).join(' / '),
     '| callout', m[k].all.same_callout, '| intent agree', m[k].all.intent.agreement, '| survival', JSON.stringify(m[k].all.survival));
   console.log('shots', JSON.stringify(A.summary.shot_validation));
+  console.log('flashes', JSON.stringify(A.summary.flash_validation.sides), 'pro', JSON.stringify(A.summary.flash_validation.pro_reference));
   for (const [k, v] of Object.entries(A.summary.full_rounds)) console.log('full', k, JSON.stringify(v.all.outcome), 'K/D', v.all.kd_bots_vs_pros, JSON.stringify(v.all.kills));
 }
 
