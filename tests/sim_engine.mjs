@@ -7,9 +7,11 @@ import { fileURLToPath } from 'node:url';
 import { createSim, loadContext, makeFileFetch, validateScenario } from '../web/js/sim/index.js';
 import { makeMovement } from '../web/js/sim/movement.js';
 import { makeRng } from '../web/js/sim/rng.js';
+import { wrap180 } from '../web/js/sim/geom.js';
 import { World, DT, parseUtility } from '../web/js/sim/world.js';
-import { Body } from '../web/js/sim/body.js';
-import { Grenades, fireNoticed, heSplit, fireDamageOver } from '../web/js/sim/grenades.js';
+import { Body, DEFAULT_REACTIONS, makeReactionModel } from '../web/js/sim/body.js';
+import { Grenades, fireNoticed, heSplit, fireDamageOver, nadePos } from '../web/js/sim/grenades.js';
+import { arcAt } from '../web/js/sim/recorder.js';
 
 const root = path.join(path.dirname(fileURLToPath(import.meta.url)), '..');
 const quick = process.argv.includes('--quick');
@@ -442,6 +444,168 @@ await test('no wallhack: targets and fire only at seen enemies; the rule brain r
   console.log(`     ${checks} target checks, ${reads} enemy-state reads by the rule brain (all while seen); ${fireLearn} fire discoveries, ${nadeHeard} perceived detonations, ${fireReads} known-fire reads (all legitimate)`);
   assert.ok(checks > 1000 && reads > 0 && fireLearn > 0 && nadeHeard > 0);
   assert.deepEqual(violations.slice(0, 5), []);
+});
+
+// ------------------------------------------------------------------ grenade reactions (docs/SIM.md "Grenade reactions")
+// a world with bodies but no brain: players stand where they are and keep their view unless a reaction turns it
+const bodied = (players, reactions) => {
+  const c2 = reactions ? { ...ctx, reactions } : ctx;
+  const w = new World(c2, { name: 'react', t: 30, players: players.map((p, i) => ({ pid: i, weapon_id: p.team === 'T' ? 7 : 60, hp: 100, armor: 100, helmet: true, ...p })) }, { seed: 3 });
+  w.brainList = [];
+  for (const p of w.players) { const b = new Body(w, p); b.cmd = { intent: 'hold', goal: null, mode: 'walk', look: null, dir: null, action: null, peek: null }; w.bodies.set(p.pid, b); }
+  const yaws = [];
+  const run = (s) => { const n = Math.round(s * 64); for (let i = 0; i < n && !w.over; i++) { w.step(); yaws.push({ t: w.t, yaw: w.players.map((p) => p.yaw) }); } };
+  return { w, run, yaws };
+};
+// a grenade released from `from` (eye) toward `to` by pid `by` of `team`, as Grenades._release does (the thrower's
+// own body is not involved, so nobody aborts the throw)
+const launch = (w, kind, from, to, by, team) => {
+  const R = w.nades.R, d = Math.hypot(to.x - from.x, to.y - from.y);
+  const T = kind === 'molotov' ? R.fire.flight(d) : kind === 'flash' ? R.flash.fuse : R.he.fuse;
+  w.nades.pending.push({ kind, id: kind === 'flash' ? 43 : kind === 'he' ? 44 : 46, x: to.x, y: to.y, z: to.z, t_det: w.t + T, by, team, why: 'test',
+    rx: from.x, ry: from.y, rz: from.z - 64, t_rel: w.t, T, p0: [from.x, from.y, from.z], pos: [from.x, from.y, from.z], seen: new Map() });
+};
+const HIDE = { team: 'T', x: -700, y: -800, z: 120, yaw: 0 };   // the thrower's player: far away in T spawn, out of sight
+// fixed reaction parameters (deterministic): delay 0.2 s, turn 0.5 s before the pop, end 120 deg off, back 0.15 s after
+const FIXED = (o = {}) => ({ flash: { rt: () => o.rt ?? 0.2, tol: () => o.tol ?? 0.5, lead: () => 0.5, theta: () => 120, back: () => 0.15 }, dodge: { rt: () => o.drt ?? 0.3 } });
+
+await test('grenade reactions: the defaults equal behaviour.json and the arc ends at the detonation point', async () => {
+  const B = JSON.parse(await fs.readFile(path.join(root, 'web/data/stats/behaviour.json'), 'utf8'));
+  const M = B.flash.mechanism;
+  assert.deepEqual(DEFAULT_REACTIONS.flash.reaction_s, { median: M.reaction_s.median, sigma: M.reaction_s.sigma });
+  assert.deepEqual(DEFAULT_REACTIONS.flash.tolerance_blind_s, { a: M.tolerance_blind_s.a, s: M.tolerance_blind_s.s });
+  const kn = (o) => Object.fromEntries(['p2', 'p10', 'p25', 'p50', 'p75', 'p90', 'p98'].map((k) => [k, o[k]]));
+  assert.deepEqual(DEFAULT_REACTIONS.flash.lead_before_pop_s, kn(M.lead_before_pop_s));
+  assert.deepEqual(DEFAULT_REACTIONS.flash.theta_after_turn_deg, kn(B.flash.theta_after_turn_deg));
+  assert.deepEqual(DEFAULT_REACTIONS.flash.turn_back_after_pop_s, kn(B.flash.turn_back_after_pop_s));
+  assert.deepEqual(DEFAULT_REACTIONS.dodge.reaction_s, { median: B.dodge.mechanism.reaction_s.median, sigma: B.dodge.mechanism.reaction_s.sigma });
+  // the model built from the file draws the documented distributions (medians within sampling error)
+  const R = makeReactionModel(B), rng = makeRng(5);
+  const rts = Array.from({ length: 4000 }, () => R.flash.rt(rng)).sort((a, b) => a - b);
+  assert.ok(Math.abs(rts[2000] / M.reaction_s.median - 1) < 0.1, `reaction median ${rts[2000]}`);
+  assert.ok(Math.abs(R.flash.theta(0.5) - B.flash.theta_after_turn_deg.p50) < 1e-6 && Math.abs(R.flash.tol(0.5) - M.tolerance_blind_s.a) < 1e-9);
+  // the sim's flight and the recorder's (pro) reconstruction are the same arc and end at the detonation point
+  const g = { p0: [0, 0, 64], t_rel: 10, T: 1.61, x: 900, y: 300, z: 250 };
+  for (const t of [10, 10.4, 11, 11.61]) assert.deepEqual(nadePos(g, t).map((v) => +v.toFixed(6)), arcAt(g.p0, [g.x, g.y, g.z], g.T, t - g.t_rel).map((v) => +v.toFixed(6)));
+  assert.deepEqual(nadePos(g, 11.61).map((v) => +v.toFixed(6)), [900, 300, 250]);
+  assert.ok(nadePos(g, 10.8)[2] > 250, 'the arc rises above the straight line');
+});
+
+await test('grenade reactions: no turn for a flash the player cannot perceive (behind him, behind a wall, not his team)', () => {
+  // CT on Long A facing +y; an enemy flash thrown from behind him to a point behind him: never in his view
+  for (const tgt of [{ x: LA.x, y: LA.y - 450, z: LA.z + 120 }, { x: 700, y: LA.y, z: 100 }]) {
+    const { w, run, yaws } = bodied([{ team: 'CT', x: LA.x, y: LA.y, z: LA.z, yaw: 90 }, HIDE], FIXED({ tol: 0 }));
+    launch(w, 'flash', { x: LA.x, y: LA.y - 900, z: LA.z + 64 }, tgt, 1, 'T');
+    run(2.0);
+    const g = w.events.find((e) => e.type === 'flash');
+    assert.ok(g, 'the flash popped');
+    assert.ok(Math.max(...yaws.map((y) => Math.abs(wrap180(y.yaw[0] - 90)))) < 1, 'the CT kept his view');
+    assert.equal(w.bodies.get(0).avoidFlash, null);
+  }
+  // perceived (in view, line of sight) but the pop point is hidden from his eye: nothing to avoid, no turn
+  const { w, run, yaws } = bodied([{ team: 'CT', x: LA.x, y: LA.y, z: LA.z, yaw: 90 }, HIDE], FIXED({ tol: 0.5 }));
+  const hidden = { x: 700, y: LA.y + 700, z: 60 };
+  assert.ok(!ctx.los.visible(LA.x, LA.y, LA.z + 64, hidden.x, hidden.y, hidden.z));
+  launch(w, 'flash', { x: LA.x, y: LA.y + 1300, z: LA.z + 64 }, hidden, 1, 'T');
+  run(2.0);
+  assert.ok(w.events.some((e) => e.type === 'flash') && w.nades.log.blinds.every((b) => b.victim !== 0));
+  assert.ok(Math.max(...yaws.map((y) => Math.abs(wrap180(y.yaw[0] - 90)))) < 1, 'no turn for a pop he would not see');
+});
+
+await test('grenade reactions: seen in flight -> turn away before the pop, turn back right after it; seen too late -> flashed', () => {
+  const F = { x: LA.x, y: LA.y + 500, z: LA.z + 64 };
+  const setup = (rt) => bodied([{ team: 'CT', x: LA.x, y: LA.y, z: LA.z, yaw: 90 }, HIDE], FIXED({ rt, tol: 0 }));
+  const from = { x: LA.x, y: LA.y + 1300, z: 194 };      // eye height above the raised floor there (z 130)
+  const { w, run, yaws } = setup(0.2);
+  launch(w, 'flash', from, F, 1, 'T');
+  run(0.05);
+  const g = w.nades.pending[0];
+  assert.ok(g && g.seen.get(0) && g.seen.get(0).how === 'sight', 'the CT sees the projectile');
+  run(3);
+  const pop = w.events.find((e) => e.type === 'flash');
+  const th = (y) => Math.abs(wrap180(y.yaw[0] - 90));
+  const atPop = yaws.find((y) => y.t >= pop.t - 1e-9);
+  const before = yaws.filter((y) => y.t < pop.t - 0.5 - 0.02);
+  assert.ok(Math.max(...before.map(th)) < 1, 'watches the flash until the lead time before the pop');
+  assert.ok(th(atPop) > 100, `turned away by the pop: ${th(atPop).toFixed(0)} deg`);
+  const blind = pop.blinded.find((b) => b.pid === 0);
+  assert.ok(!blind || blind.dur < 1.9, `short blind after turning: ${blind && blind.dur}`);
+  const back = yaws.find((y) => y.t > pop.t + 0.15 && th(y) < 20);
+  assert.ok(back && back.t - pop.t < 0.6, `back on the angle ${back && (back.t - pop.t).toFixed(2)} s after the pop`);
+  console.log(`     turn away from ${(pop.t - 0.5).toFixed(2)} s, ${th(atPop).toFixed(0)} deg off at the pop (${pop.t.toFixed(2)} s), blind ${blind ? blind.dur : 0} s, back within 20 deg ${(back.t - pop.t).toFixed(2)} s after the pop`);
+  // a reaction slower than the flight: no turn, fully flashed
+  const s2 = setup(2.0);
+  launch(s2.w, 'flash', from, F, 1, 'T');
+  s2.run(2.0);
+  const pop2 = s2.w.events.find((e) => e.type === 'flash');
+  assert.ok(Math.max(...s2.yaws.filter((y) => y.t <= pop2.t).map(th)) < 1, 'no time to react: no turn');
+  assert.ok(pop2.blinded.find((b) => b.pid === 0).dur > 4, 'flashed');
+});
+
+await test('grenade reactions: a step away from a molotov only when it is perceived landing within reach', () => {
+  const tgt = { x: LA.x, y: LA.y + 120, z: LA.z };
+  for (const [yaw, expectMove] of [[90, true], [-90, false]]) {
+    const { w, run } = bodied([{ team: 'CT', x: LA.x, y: LA.y, z: LA.z, yaw }, HIDE], FIXED({ drt: 0.3 }));
+    launch(w, 'molotov', { x: LA.x, y: LA.y + 1100, z: LA.z + 64 }, tgt, 1, 'T');
+    const p = w.byPid.get(0), d0 = Math.hypot(p.x - tgt.x, p.y - tgt.y);
+    let land = null;
+    w.on((e) => { if (e.type === 'molotov' && land == null) land = Math.hypot(p.x - tgt.x, p.y - tgt.y); });
+    run(2.6);
+    assert.ok(land != null, 'landed');
+    if (expectMove) assert.ok(land > d0 + 60, `sees it coming: stepped away ${d0.toFixed(0)} -> ${land.toFixed(0)} u`);
+    else assert.ok(Math.abs(land - d0) < 5, `facing away: did not move (${d0.toFixed(0)} -> ${land.toFixed(0)} u)`);
+  }
+});
+
+await test('stability: a rule-brain CT holding his spot for 10 s does not oscillate (view or position)', async () => {
+  const sim = await createSim({ ctx });
+  const sc = await scenario('full_round_rifles');
+  sc.plan = { T: { site: 'B', name: 'B tunnels' }, CT: { zones: ['A_site', 'A_long', 'A_site', 'A_long', 'A_site'] } };
+  let checked = 0;
+  for (const seed of [1, 2, 3]) {
+    sim.loadScenario(sc, { seed });
+    const w = sim.world;
+    const track = new Map();
+    w.hooks.push((wd) => {
+      for (const p of wd.players) {
+        if (p.team !== 'CT' || !p.alive) continue;
+        const b = wd.bodies.get(p.pid);
+        // calm: holding, nothing in sight, not blind, no fire to step out of or wait for, no grenade reaction
+        const calm = b.cmd.intent === 'hold' && b.target == null && !(wd.sees.get(p.pid) || new Set()).size && p.flash === 0 && b.cmd.goal && b.waitingFire == null && !b.dodge && !b.avoidFlash;
+        if (!track.has(p.pid)) track.set(p.pid, []);
+        track.get(p.pid).push(calm ? { t: wd.t, yaw: p.yaw, x: p.x, y: p.y, vx: p.vx, vy: p.vy, g: Math.round(b.cmd.goal.x) + ',' + Math.round(b.cmd.goal.y) } : null);
+      }
+    });
+    sim.run({ until: 40 });
+    for (const [pid, tr] of track) {
+      // the first 10 s window in which the player holds calmly and stands at his spot
+      let i0 = -1;
+      for (let i = 0; i + 640 < tr.length; i++) {
+        let ok = true;
+        for (let j = i; j < i + 640; j++) if (!tr[j] || tr[j].g !== tr[i].g) { ok = false; break; }   // same hold spot
+        if (ok && Math.hypot(tr[i].vx, tr[i].vy) < 5) { i0 = i; break; }
+      }
+      if (i0 < 0) continue;
+      const W = tr.slice(i0, i0 + 640);
+      let yawRev = 0, lastSig = -1e9, lastSign = 0, moveRev = 0, spread = 0;
+      for (let i = 1; i < W.length; i++) {
+        const wv = wrap180(W[i].yaw - W[i - 1].yaw) * 64;
+        if (Math.abs(wv) >= 20) { if (i - lastSig <= 16 && Math.sign(wv) !== lastSign) yawRev++; lastSig = i; lastSign = Math.sign(wv); }
+        spread = Math.max(spread, Math.hypot(W[i].x - W[0].x, W[i].y - W[0].y));
+        if (i >= 8) {
+          const a = W[i], b = W[i - 8], sa = Math.hypot(a.vx, a.vy), sb = Math.hypot(b.vx, b.vy);
+          if (sa >= 40 && sb >= 40 && (a.vx * b.vx + a.vy * b.vy) / (sa * sb) < -0.7) moveRev++;
+        }
+      }
+      checked++;
+      // pros: 0.25 yaw reversals per calm second (behaviour.json) -> at most ~2.5 in 10 s
+      assert.ok(yawRev <= 3, `seed ${seed} CT ${pid}: ${yawRev} yaw reversals in 10 s`);
+      assert.equal(moveRev, 0, `seed ${seed} CT ${pid}: ${moveRev} back-and-forth steps`);
+      assert.ok(spread < 40, `seed ${seed} CT ${pid}: drifted ${spread.toFixed(0)} u`);
+    }
+  }
+  assert.ok(checked >= 3, `holders checked: ${checked}`);
+  console.log(`     ${checked} CT holders, 10 s each: <= 3 yaw reversals, no back-and-forth steps, < 40 u drift`);
 });
 
 // ------------------------------------------------------------------ scenarios + API
