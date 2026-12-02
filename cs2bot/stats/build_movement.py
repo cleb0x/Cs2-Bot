@@ -517,6 +517,27 @@ def stops(D, R, v):
                 duration_s_counter=quantiles(dur[cs], nd=3), duration_s_release=quantiles(dur[~cs], nd=3))
 
 
+def accel_profiles(D):
+    """Starts from standing still: speed / max speed at +0 .. +8 samples (16 Hz) after a movement key is pressed from
+    standstill (< 5 u/s, no key before) and held for 0.5 s in one stance (run, walk, crouch): the acceleration the
+    movement physics (movement.js, Source friction / accelerate) must reproduce. Medians."""
+    brk, spd = D["brk"], D["spd"]
+    press = (D["keys"].astype(np.int16) & 15) != 0
+    ok = (life_shift(spd, brk, -1, 99.0) < 5) & ~life_shift(press.astype(np.int8), brk, -1, 1).astype(bool) & press & D["grounded"]
+    for L_ in range(1, 9):
+        ok &= life_shift(press.astype(np.int8), brk, L_, 0).astype(bool)
+    frac = spd / np.maximum(D["maxsp"], 1.0)
+    out = {}
+    for nm, stance in (("run", ~D["duck"] & ~D["walk"]), ("walk", ~D["duck"] & D["walk"]), ("crouch", D["duck"])):
+        m = ok.copy()
+        for L_ in range(0, 9):
+            m &= life_shift(stance.astype(np.int8), brk, L_, 0).astype(bool)
+        i = np.flatnonzero(m)
+        out[nm] = dict(n=int(len(i)), t_s=[round(L_ / HZ, 4) for L_ in range(9)],
+                       speed_frac_p50=[r3(np.median(life_shift(frac, brk, L_, np.nan)[i])) for L_ in range(9)])
+    return out
+
+
 def post_kill(D):
     """Repositioning after a kill: killer moving < 60 u/s at the kill, enemies left; displacement 1-4 s later
     (alive), against the same quantity for calm near-still samples (no kill in 5 s, no enemy seen)."""
@@ -897,6 +918,7 @@ def build(match_list, use_cache=True, tmp: Path | None = None) -> dict:
     stp = stops(D, R, v)
     pk_ = post_kill(D)
     hs = hold_shuffle(D)
+    acc = accel_profiles(D)
     print(f"crouch, stops, post-kill, hold shuffle ({time.time() - t0:.0f} s)", flush=True)
     pk = peeks(D)
     print(f"peeks {pk['n']} ({time.time() - t0:.0f} s)", flush=True)
@@ -909,7 +931,7 @@ def build(match_list, use_cache=True, tmp: Path | None = None) -> dict:
         rounds=nrounds, samples=int(len(D["k"])), sample_hz=HZ,
         definitions=dict(still_speed=STILL_SPEED, moving_speed=MOVE_SPEED, speed_bins=SPEED_BINS[:-1],
                          modes="still < 10 u/s; moving > 30 u/s: crouch (ducking), walk (walk key), run; 10-30 u/s uncounted"),
-        modes=modes, speed_hist=sh, episodes=episodes, gait=gait, crouch_hold=ch, stops=stp, post_kill=pk_, hold=hs,
+        modes=modes, speed_hist=sh, episodes=episodes, gait=gait, crouch_hold=ch, stops=stp, post_kill=pk_, hold=hs, accel=acc,
         peeks=pk, path=geo, first_contact=fc,
         notes=dict(
             gait="d_eff = min over living enemies of max(0, distance to the team-memory position - v x info age); the team memory is "

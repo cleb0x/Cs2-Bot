@@ -62,6 +62,7 @@ export function makeGait(M) {
   const line = C && C.line ? { s: C.line.s, a: C.line.a, L: C.line.L_u } : { s: 1, a: 0, L: 1 };
   // ducking while holding (M.hold.duck, build_movement.hold_shuffle): a standing holder starts to duck at the measured
   // rate (exponential waiting time) and stays down for a duration drawn from the measured duck episodes
+  const STP = M.stops && M.stops.counter_strafe_share_near != null ? M.stops : null;
   const DK = M.hold && M.hold.duck && M.hold.duck.duck_knots ? M.hold.duck : null;
   const duckDur = DK ? quantileFn(DK.duck_knots.map(([q, val]) => [q / 100, val])) : null;
   const duckWait = (u) => (DK && DK.rate_per_s > 0 ? -Math.log(1 - Math.min(u, 1 - 1e-9)) / DK.rate_per_s : Infinity);
@@ -233,6 +234,15 @@ export function makeGait(M) {
       }
       if (!cmd.urgent) out.mode = st.walk ? 'walk' : 'run';
     }
+    // stopping out of a fight (no target, no peek or dodge): the body brakes with a counter-strafe; pros do that in the
+    // measured share of their stops (more when an enemy could be within hearing range, by the team memory) and else
+    // let go of the keys and let friction stop them (build_movement.stops); one choice per stop
+    // (the body's braking wish is exactly against the velocity: body._counterStrafe)
+    const brake = moving && speed > 25 && Math.abs(out.wx + p.vx / speed) < 1e-9 && Math.abs(out.wy + p.vy / speed) < 1e-9;
+    if (brake && !busy && !holding && STP && G.on.stops) {
+      if (!st.stop) st.stop = { cs: rng() < (audibleDistance(w, p, v) < R ? STP.counter_strafe_share_near : STP.counter_strafe_share_far) };
+      if (!st.stop.cs) { out.wx = 0; out.wy = 0; }
+    } else if (!brake) st.stop = null;
     // ducking while holding: a standing holder ducks after an exponential wait at the measured rate and stays down for
     // a measured duck duration (presses become crouch steps), if the crouched eye keeps the angle he watches
     const still = !moving && speed < 10;
@@ -434,6 +444,6 @@ export function makeGait(M) {
   }
 
   // G.on: switches for ablation runs (all on by default)
-  const G = { v, R, W, on: { walk: true, crouch: true, shuffle: true, corners: true, peek: true, afterKill: true }, stealth, drive, shapePath, peekPlan, afterKill, anchor, goalFor, duckWait, audible: (world, p) => audibleDistance(world, p, v) };
+  const G = { v, R, W, on: { walk: true, crouch: true, shuffle: true, stops: true, corners: true, peek: true, afterKill: true }, stealth, drive, shapePath, peekPlan, afterKill, anchor, goalFor, duckWait, audible: (world, p) => audibleDistance(world, p, v) };
   return G;
 }

@@ -211,6 +211,22 @@ await test('after a kill: re-position at the measured distance, mostly toward th
   console.log(`     ${ang.length}/400 re-positions, toward the victim ${toward.toFixed(2)} (pro ${M.post_kill['3s'].dir_shares.toward_lt60}), distance p50 ${dist[dist.length >> 1].toFixed(0)} u`);
 });
 
+await test('physics: starts from standstill follow the measured pro acceleration (walk, crouch, run)', () => {
+  // movement.js (Source friction / accelerate, weapons.vdata speeds) against pros pressing a key from standstill
+  const A = M.accel, mv = ctx.mv;
+  const out = {};
+  for (const [nm, mode, n] of [['walk', 'walk', 9], ['crouch', 'crouch', 9], ['run', 'run', 4]]) {
+    let vx = 0, vy = 0;
+    const ws = mv.wishSpeed({ max_speed: 250 }, mode, false);
+    const sim = [];
+    for (let t = 0; t <= 32; t++) { if (t % 4 === 0) sim.push(Math.hypot(vx, vy) / 250); [vx, vy] = mv.step(vx, vy, 1, 0, ws, 1 / 64); }
+    // a 16 Hz pro sample lies up to 1/16 s after the key press: compare from the second sample on
+    for (let k = 1; k < n; k++) assert.ok(Math.abs(sim[k] - A[nm].speed_frac_p50[k]) < 0.06, `${nm} at ${(k / 16).toFixed(3)} s: sim ${sim[k].toFixed(3)} pro ${A[nm].speed_frac_p50[k]}`);
+    out[nm] = sim.slice(1, n).map((x, k) => `${x.toFixed(2)}/${A[nm].speed_frac_p50[k + 1]}`).join(' ');
+  }
+  for (const [k, v] of Object.entries(out)) console.log(`     ${k} sim/pro speed fraction every 1/16 s: ${v}`);
+});
+
 await test('movestats: a straight window has ratio 1 and no corner; window rule', () => {
   const nav = ctx.nav;
   // Long A: a straight run along the corridor (x = 1300, y 600 -> 1080)

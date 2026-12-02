@@ -137,7 +137,7 @@ export function attachMoveRecorder(world, M) {
       life(p).S.push({
         t: wd.t, x: p.x, y: p.y, z: p.z, s: Math.hypot(p.vx, p.vy), max: wd.maxSpeed(p), walk: !!p.walking, duck: !!p.ducking,
         de: deEff(wd, p, v), sees, hurt: !!(b && b.hurtBy && wd.t - b.hurtBy.t < 3), fire: !!p.firing, los: losAny(wd, p),
-        team: p.team,
+        team: p.team, vx: p.vx, vy: p.vy, wx: b ? b.out.wx : 0, wy: b ? b.out.wy : 0,
       });
     }
     for (const k of kills) if (k.t3 == null) {
@@ -197,7 +197,7 @@ function analyseLives(lives, kills, firstContact, M) {
   const rec = { modes: { T: [0, 0, 0, 0], CT: [0, 0, 0, 0] }, n: { T: 0, CT: 0 }, speed: new Array(SPEED_BINS.length - 1).fill(0),
     walkDe: DE_BINS.slice(0, -1).map(() => [0, 0]), walkEp: [], runEp: [], holdEp: [], calm: [0, 0], onset: [], exposures: [],
     windows: [], postKill: kills.filter((k) => k.disp != null).map((k) => k.disp), firstContact,
-    hold: { n: 0, modes: [0, 0, 0, 0], still: [], alive: 0 } };
+    hold: { n: 0, modes: [0, 0, 0, 0], still: [], alive: 0 }, stops: [] };
   for (const L of lives) {
     const S = L.S;
     for (const s of S) {
@@ -219,6 +219,26 @@ function analyseLives(lives, kills, firstContact, M) {
       if (h) { rec.hold.n++; const m = modeOf(S[i]); if (m >= 0) rec.hold.modes[m]++; }
       if (h && S[i].s < STILL) sn++;
       else { if (sn >= 1) rec.hold.still.push(sn / HZ); sn = 0; }
+    }
+    // stops out of a fight (build_movement.stops): a still stretch (>= 0.25 s) reached from >= 0.6 x max speed within
+    // 0.75 s, no shot within 0.5 s; counter-strafe = the wish points against the velocity (cos < -0.5) while slowing
+    for (let i = 1; i < S.length; i++) {
+      if (!(S[i].s < STILL) || S[i - 1].s < STILL) continue;
+      let len = 0;
+      while (i + len < S.length && S[i + len].s < STILL) len++;
+      if (len < 4) continue;
+      let d = -1;
+      for (let b = 1; b <= 12 && i - b >= 0; b++) if (S[i - b].s / Math.max(1, S[i - b].max) >= 0.6) { d = i - b; break; }
+      if (d < 0) continue;
+      let fire = false;
+      for (let k = Math.max(0, d - 8); k < Math.min(S.length, i + 8); k++) if (S[k].fire) { fire = true; break; }
+      if (fire) continue;
+      let cs = false;
+      for (let k = d; k < i; k++) {
+        const q = S[k], wl = Math.hypot(q.wx, q.wy), vl = Math.hypot(q.vx, q.vy);
+        if (wl > 0 && vl > 5 && (q.wx * q.vx + q.wy * q.vy) / (wl * vl) < -0.5) { cs = true; break; }
+      }
+      rec.stops.push([cs ? 1 : 0, (i - d) / HZ, S[i].de < R ? 1 : 0]);
     }
     rec.walkEp.push(...runLengths(S, (s) => modeOf(s) === 1));
     rec.runEp.push(...runLengths(S, (s) => modeOf(s) === 2));
@@ -294,6 +314,13 @@ export function movementSummary(recs, nav) {
     out.hold = { share_of_alive_time: r3(n / Math.max(1, alive)), modes: { still: r3(c[0] / Math.max(1, n)), walk: r3(c[1] / Math.max(1, n)), run: r3(c[2] / Math.max(1, n)), crouch: r3(c[3] / Math.max(1, n)), n },
       still_s: quant(recs.flatMap((r) => (r.hold ? r.hold.still : []))) };
   }
+  // stops out of a fight
+  {
+    const st = recs.flatMap((r) => r.stops || []);
+    const share = (a) => (a.length ? r3(a.filter((x) => x[0]).length / a.length) : null);
+    out.stops = { n: st.length, counter_strafe_share: share(st), counter_strafe_share_near: share(st.filter((x) => x[2])),
+      counter_strafe_share_far: share(st.filter((x) => !x[2])), duration_s: quant(st.map((x) => x[1])) };
+  }
   // moving samples that walk (all moving, like the pro walk_share_moving)
   let wN = 0, wW = 0;
   for (const r of recs) { wW += r.modes.T[1] + r.modes.CT[1]; wN += r.modes.T[1] + r.modes.CT[1] + r.modes.T[2] + r.modes.CT[2]; }
@@ -335,6 +362,8 @@ export function movementReference(M) {
     post_kill: M.post_kill && M.post_kill['3s'] && { disp_3s: M.post_kill['3s'].disp, share_over_150: M.post_kill['3s'].share_over_150 },
     path: M.path && { ratio: M.path.ratio, corners: { all: M.path.corners.all, danger: M.path.corners.danger, safe: M.path.corners.safe } },
     first_contact: M.first_contact,
+    stops: M.stops && { n: M.stops.n, counter_strafe_share: M.stops.counter_strafe_share, counter_strafe_share_near: M.stops.counter_strafe_share_near,
+      counter_strafe_share_far: M.stops.counter_strafe_share_far, duration_s: M.stops.duration_s },
     hold: M.hold && M.hold.all && { share_of_alive_time: M.hold.share_of_alive_time, modes: M.hold.all.modes, still_s: M.hold.all.still_s,
       press_share: M.hold.all.press_share, radius_u: M.hold.radius_u },
   };

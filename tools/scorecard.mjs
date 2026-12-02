@@ -274,6 +274,12 @@ function buildRun(file, S, proHeat, combat) {
     rows.quantiles(G, 'Path length / nav shortest path', get(MO, 'path.ratio'), get(RM, 'path.ratio'), '3 s moving windows, same nav code (movestats.js windowGeometry)', null);
     rows.quantiles(G, 'Corner clearance (u)', get(MO, 'path.corners.all'), get(RM, 'path.corners.all'), 'closest approach to the funnel corners of the shortest path', 'u');
     rows.share(G, 'Crouched share of calm still time', get(MO, 'crouch_hold.share_calm_still'), get(RM, 'crouch_hold.share_calm_still'), 'still, no enemy seen, not hurt in 3 s, not firing');
+    rows.share(G, 'Holding an area: share of alive time', get(MO, 'hold.share_of_alive_time'), get(RM, 'hold.share_of_alive_time'), 'positions within 150 u over +-2 s, calm (the time composition comes from the brain)');
+    if (get(MO, 'hold.modes') && get(RM, 'hold.modes')) rows.vector(G, 'Holding an area: still / walk / run / crouch', mk, mk.map((k) => MO.hold.modes[k]), mk.map((k) => RM.hold.modes[k]), 'pts', 'key taps while holding (gait.js shuffle)', null);
+    rows.quantiles(G, 'Holding an area: still stretch (s)', get(MO, 'hold.still_s'), get(RM, 'hold.still_s'), 'speed < 10 u/s while holding', 's');
+    rows.share(G, 'Stops out of a fight with a counter-strafe', get(MO, 'stops.counter_strafe_share'), get(RM, 'stops.counter_strafe_share'),
+      `from >= 0.6 x max speed to still, no shot within 0.5 s; enemy could be near / not: bot ${get(MO, 'stops.counter_strafe_share_near') ?? '-'} / ${get(MO, 'stops.counter_strafe_share_far') ?? '-'}, pro ${get(RM, 'stops.counter_strafe_share_near') ?? '-'} / ${get(RM, 'stops.counter_strafe_share_far') ?? '-'} (bot n ${get(MO, 'stops.n') ?? '-'})`);
+    rows.quantiles(G, 'Stop duration, >= 0.6 x max to still (s)', get(MO, 'stops.duration_s'), get(RM, 'stops.duration_s'), 'same stops', 's');
     const pt = ['jump', 'crouch', 'jiggle', 'wide', 'slow', 'stop'];
     if (get(MO, 'peeks.type_mix') && get(RM, 'peeks.type_mix')) rows.vector(G, 'Peek type mix (exposures)', pt, pt.map((k) => MO.peeks.type_mix[k]), pt.map((k) => RM.peeks.type_mix[k]), 'tv', `line of sight gained while moving (bot n ${get(MO, 'peeks.n')}, pro n ${get(RM, 'peeks.n')})`, null);
     rows.quantiles(G, 'Peek speed (fraction of max speed at exposure)', get(MO, 'peeks.speed_frac'), get(RM, 'peeks.speed_frac'), 'speed when the line of sight opens', null);
