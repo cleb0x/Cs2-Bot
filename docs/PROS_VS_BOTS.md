@@ -4,7 +4,7 @@ The owner asked: *"can you put real pros against the bots to see how they play, 
 This part puts the simulator's bots into real pro rounds. One side replays a real round from its recording; the other side is played by bots that start from the state of the real players they replace. Each bot is then compared with that real player (his "ghost"), and the bots' fights against the recorded pros are counted.
 
 ```
-node tools/pros_vs_bots.mjs                                            # web/data/pvb/summary.json (7 min, 4 workers)
+node tools/pros_vs_bots.mjs                                            # web/data/pvb/summary.json (8 min, 4 workers)
 NODE_PATH=/opt/node22/lib/node_modules node tools/pvb_figure.mjs       # docs/img/pvb_compare.png (5 s)
 node tests/pvb_engine.mjs                                              # 10 engine tests (6 s)
 NODE_PATH=/opt/node22/lib/node_modules node tests/pvb_smoke.mjs [--shots docs/img]   # the tab in Chromium (40 s)
@@ -113,7 +113,7 @@ The bots perceive the pros only through the normal knowledge model:
 
 ## Results
 
-`node tools/pros_vs_bots.mjs` (seed 1) ran in 410 s with 4 worker processes on the shared 4-CPU machine while other jobs were running. Runs are deterministic: the bot, stand-still and another-pro numbers were identical in two runs. All numbers below are from `web/data/pvb/summary.json`.
+`node tools/pros_vs_bots.mjs` (seed 1) ran in 477 s with 4 worker processes on the shared 4-CPU machine while other jobs were running. Runs are deterministic: two runs gave identical numbers in every field. All numbers below are from `web/data/pvb/summary.json`.
 
 ![Pros vs bots comparison](img/pvb_compare.png)
 
@@ -226,6 +226,16 @@ With real throws and real views, the rule blinds 79% as many enemies as the real
 - **The learned brain** is the smoke-test model, so its numbers are not reported. It can be watched in the tab.
 - **Grenades.** Recorded grenades detonate where they did in reality even if a bot now stands in the way (no bounces). Decoys are not thrown.
 - **Knife.** Knife swings are not modelled. None of the 1,125 real kills of the 162 rounds was a knife kill.
+
+## Outcome tables met on the way
+
+The recorded side uses no outcome table: shots, grenades and the bomb follow mechanisms. These hand-set or tabulated outcome probabilities remain in the simulator code this work runs on, each with the measured mechanism that could replace it:
+
+- **Bot shots** (`combat.js` `hit_prob`, a measured P(hit) table, and an assumed body hitgroup split). Replace with the ray trace of `shotmodel.js` (recoil, CS inaccuracy, measured hitboxes, map trace), driven by a measured aim error: the angle between a pro's view and the victim's body at each fire tick, by time since first sight and target speed (train split). The trace already gives 89% of the real rifle hit rate from real views.
+- **Flash avoidance** (`body.js` `FLASH_AVOID`: team 0.85, enemy 0.7, dodge 0.75 / 0.3 while fighting; `grenades.js` `DODGE_S` 0.8 s). Replace with the measured turn: from real players' recorded yaw around flashes they could see or hear, the reaction delay and turn speed distributions. The check above shows that real views alone give 79% of the real enemy blinds.
+- **Flash blind thresholds** (`grenades.js`: body-only sight × 0.15, full blind from 1.2 s, can see below 0.7): fit to the `player_blind` durations of the 6 matches that log them, split by eye / body line of sight.
+- **Strafing in duels** (`body.js`: P 0.02 per tick beyond 600 u). Replace with counter-strafe timing measured from pro velocity during duels.
+- **Plans and positions** (`rulebrain.js`: T plan and CT setup weights tuned to the plant split, mid-round reposition P 0.35, second-best angle P 0.3). Replace with frequencies measured from pro positions in the same situation. The mid-round numbers above show the bots relocate where pros hold.
 
 ## Files
 
