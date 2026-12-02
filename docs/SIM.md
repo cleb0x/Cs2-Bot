@@ -806,6 +806,10 @@ Knowledge: the planner reads the team's own players, the map, the library and th
 
 Proxies and choices that are not measurements: the 160 u (then 400 u) nav snap of a library spot; "reached" within 90 u and 70 u of height (as before); travel times as the nav path at the weapon's max speed (the bots run on the way; pros mix walking in); the site goal radius of 120 u; the orphan rule (hold the dead pro's last spot until the commit); a carrier without the planter's route plants at the library plant spot when it is within 500 u, else at a measured plant spot (`plant_A` / `plant_B` heatmap) weighted by 1 / (1 + distance / 300 u). Definitions shared by pros and bots: the 150 u / ± 2 s hold area, the 1 s hold minimum, the 0.5 s via minimum, the site outline.
 
+### Validation
+
+300 rounds before / after against the pros: Results, "T plans pass: before / after"; the figure `docs/img/sim_tplans.png` (`tplans_figure.py`): T position heatmaps at 20-45 and 45-75 s (pros, bots before, bots after), the commit and plant times as cumulative shares of rounds (pros train and val + test, bots before and after), and the heatmap correlation by phase. Fit quality of the measured parts on held-out matches is in "What is measured" (commit hazard: val + test log-likelihood and observed / expected commits by numbers; the library's groups, site split and commit times on val + test; peek holds on val and test). `tests/sim_tplans.mjs` checks the copy itself: bots stand within 22 u (median; p75 44 u) of their pro's hold spot at 8 / 14 / 20 s, and the commit clock with the pro's numbers commits at the pro's time.
+
 ## Movement, view and grenade reactions (64 Hz)
 
 The owner watched the Sandbox and said the bots "are wiggling around a lot" and "look into the wall where enemies usually are flashing … without a flash being there". These metrics track that from now on (scorecard group "Movement and view"). The definitions are the docstring of `cs2bot/stats/build_behaviour.py` (pros, 64 Hz Parquet, 40 matches, 768 rounds, 140 h of alive time) and `recorder.js` `behaviourMetrics` (bots, the same code paths on the simulated 64 Hz trajectories):
@@ -864,6 +868,45 @@ Reading it:
 ## Results: rule brain on `full_round_rifles`
 
 `sim_rules.json` is the committed 100-round run (seeds 1-100, intent labels on). A 100-round win rate has a standard error of about 5 points, so each before/after comparison uses more rounds: 300 rounds for the aim pass (seeds 1-100 and 20001-20200) and for the behaviour pass (seeds 1-300), and 1,200 rounds (seeds 20001-21200, `--no-labels`) for the earlier pass (main `5b5a62e` against its result; there the code before that pass gave a T win rate of 56.1 ± 1.4%, and the 51% of the earlier `sim_rules.json` was a favourable draw of seeds 1-100). The comparison group is the pro **full-buy** rounds (both teams with at least 4 players with armor and a rifle or sniper); pro durations and plant times are live time (freeze end to round end); live time has no tactical pauses: rounds without a plant end by 115.0 s, and the 17% of full-buy rounds that last more than 120 s are rounds with a plant (40 s bomb timer).
+
+### T plans pass: before / after
+
+"Before" = main `1723130` (the hand-set plan table), "after" = the T plans copied from pro rounds (`tplan.js`, section "T plans"). 300 rounds each, seeds 1-300 in two chunks of 150 (`node tools/tplans_check.mjs --rounds 150 --seed 1|151 --summary-out ...`, which runs the rounds as `simulate.mjs --no-labels` does and also measures the plan targets; `--root` a checkout of main for "before"). Pro: the full-buy rounds of `pro_reference.json` for the round outcomes, the full-class train and val + test rounds of `tplans.json` for the plan targets (the class of the library: at least 4 T rifles, whatever the CTs bought).
+
+| Measure | Before | After | Pro |
+|---|---|---|---|
+| First T on the target site (commit), Kaplan-Meier p10 / p25 / p50 / p75 / p90 (s); P(commit) | 36.2 / 45.4 / 66.8 / 79.5 / 84.1; 0.93 | 34.8 / 51.9 / 70.6 / 88.2 / 100.9; 0.88 | train 30.9 / 50.4 / 72.4 / 86.9 / 97.3; val + test 31.2 / 44.1 / 67.9 / 83.8 / 97.3; 0.92 |
+| Commit on A | 45.8% | 54.5% | train 50.8%, val + test 48.8% |
+| Plant rate | 77.7% | 71.0% | 56.9% (class full: train 60.8%, val + test 56.8%) |
+| Plants on A | 50.6% | 61.5% | 58% |
+| Plant time p10 / p25 / p50 / p75 / p90 (s) | 50.8 / 63.9 / 81.1 / 90.6 / 96.1 | 51.6 / 67.3 / 84.7 / 98.9 / 107.1 | 46.9 / 61.3 / 84.3 / 96.9 / 105.9 |
+| Commit to plant p10 / p50 / p90 (s) | 5.3 / 12.7 / 31.0 | 4.8 / 11.5 / 26.8 | 4.4 / 8.5 / 17.1 (train) |
+| T position heatmaps, Pearson r with the pros: 0-20 / 20-45 / 45-75 / 75+ s / after the plant | 0.78 / 0.64 / 0.56 / 0.59 / 0.84 | 0.97 / 0.92 / 0.93 / 0.83 / 0.84 | |
+| CT position heatmaps, same phases | 0.91 / 0.78 / 0.70 / 0.68 / 0.43 | 0.91 / 0.79 / 0.67 / 0.66 / 0.34 | |
+| Ts holding an area before the plant, share of time | 54.7% | 45.3% | train 32.7%, val 30.7%, test 31.1% |
+| Holds (>= 1 s) per T before the commit | 1.87 | 2.80 | train 2.60, val 2.44, test 2.23 |
+| Hold duration p50 (p90), with / without contact (s) | 15.6-17.1 (43-49) / 3.7-4.2 (15-16) | 8.7-9.2 (31-35) / 5.3-5.6 (17-18) | train 5.9 (23.1) / 4.0 (15.0); test 6.1 (21.7) / 3.8 (14.4) |
+| First contact p10 / p50 / p90 (s) | 8.3 / 13.8 / 21.3 | 9.7 / 15.2 / 30.8 | 5.8 / 13.8 / 48.0 |
+| T callout of the first contact: TopofMid / LongDoors / UpperTunnel / LowerTunnel | 0.21 / 0.31 / 0.31 / 0.10 | 0.26 / 0.23 / 0.25 / 0.09 | 0.26 / 0.23 / 0.14 / 0.06 |
+| CT callout of the first contact: MidDoors / LongA / BombsiteB / Catwalk | 0.22 / 0.21 / 0.29 / 0.03 | 0.24 / 0.20 / 0.24 / 0.05 | 0.26 / 0.22 / 0.15 / 0.06 |
+| First kill p50 (s) | 33.4 | 30.7 | 25.2 |
+| T win | 57.0% ± 2.9 | 62.3% ± 2.8 | 50.8% |
+| `bomb_exploded` / `bomb_defused` / `time_ran_out` | 42.7% / 21.0% / 12.3% | 50.7% / 9.7% / 19.7% | 19.8% / 11.3% / 5.5% |
+| `ct_killed` / `t_killed` | 14.4% / 9.7% | 11.7% / 8.3% | 31.0% / 32.4% |
+| Deaths per round before the plant by phase 0-20 / 20-45 / 45-75 / 75+ s, T | 0.10 / 0.65 / 0.96 / 0.44 | 0.14 / 0.61 / 0.65 / 0.56 | 0.49 / 0.65 / 0.95 / 0.93 |
+| Same, CT | 0.15 / 0.67 / 0.90 / 0.41 | 0.21 / 0.67 / 0.78 / 0.58 | 0.36 / 0.62 / 0.71 / 0.74 |
+| Deaths per round after the plant, T / CT | 1.12 / 0.83 | 1.05 / 0.77 | 0.54 / 0.70 |
+| Alive at the plant, T / CT | 3.43 / 2.64 | 3.66 / 2.55 | 3.13 / 2.26 |
+| Kills per round | 6.22 | 6.02 | 6.7 |
+TRADES_ROW
+| Duration mean / p50 (s) | 112.3 / 115.0 | 114.4 / 115.0 | 95.3 / 97.5 |
+COST_ROW
+
+Reading it:
+
+- **The plan targets move to the pros.** The T position heatmaps correlate 0.92-0.97 with the pros' from 0 to 75 s (0.56-0.78 before), 0.83 after 75 s (0.59): the Ts stand where pro Ts stood, phase by phase (`docs/img/sim_tplans.png`). The commit time now has the pros' late tail (p75 / p90 88 / 101 s against 87 / 97 s; before 80 / 84 s, the 80 s cap), the commit and plant site splits are the pros' within 4 points (before 50 / 51% A against 58%), the plant time matches the pro quantiles within 2 s up to p90 (before p75 / p90 were 6 / 10 s early), and the first contact happens where pros' happens (T: Top of mid 0.26, Long doors 0.23 against 0.26 / 0.23; upper tunnels 0.25 against 0.14, before 0.31; CT on B site 0.24 against 0.15, before 0.29).
+- **Holds.** The bots hold more often (2.8 holds per T before the commit against 2.2-2.6) but much shorter than before (with contact p50 9 s against 16 s; pro 6 s); they still hold an area 45% of their time before the plant (pro 31%): a bot keeps his pro's spot until the pro left it, and when the team's commit comes later than the pro's (after losses) he holds where his route left him until the team leaves; in contact the reactive layer holds.
+- **Round outcomes do not improve.** Time-outs rise from 12.3% to 19.7% (pro 5.5%) and the T win from 57.0 to 62.3% (pro 50.8%; the difference is 1.3 standard errors). Of the 59 time-outs, 21 are the T save rule of the rule brain (≤ 2 Ts against ≥ 2 more CTs with < 30 s left: the carrier hides in T spawn; 23 of 37 before), 11 have the bomb on the ground, 11 the carrier standing on the target site without planting (with an enemy known nearby the reactive layer's hold / push / fall-back scores beat the plan's plant), and 16 no commit: a team that is behind late waits, as pros do (the commit hazard's β₋ₜ), but the bot CTs do not come for it (pro Ts die 0.93 times per round after 75 s before a plant, the bots 0.56). The Ts that do commit have more players (3.66 alive at the plant against 3.13), so explosions rise (51% against 20%) and defuses fall (10%, pro 11%). The fixes belong to the T save choice and the in-contact intent choice (measured on the team-decisions branch) and to the CT side (hunting, retakes); see Known gaps.
 
 ### Movement pass: before / after
 
@@ -1173,6 +1216,12 @@ There are 21 tests, all passing:
   - **Corner clearance** p75 / p90 17 / 38 u against 40 / 91 u. The pushes are capped by the walkable space along the bisector and by walkable legs; pros' wide swings happen where there is room. Sketch: measure the clearance conditional on the open space on the outer side of the corner and draw the target for the space the bot has.
   - **Walk at mid and long d_eff** is above the pro curve (0.42 / 0.31 / 0.14 at 750-1,000 / 1,250-1,500 / 2,000-2,500 u against 0.34 / 0.20 / 0.06; the model alone predicts 0.37 / 0.25 / 0.06 for the bots' situations): a walker stays longer in the situations where he walks, a feedback the marginal logistic plus a time habit does not capture. Sketch: fit the choice as switch hazards (walk → run and run → walk rates as functions of the same features).
   - **Hand-set leftovers:** the hold-area limits around the brain's fixed spot (1.5 × and 2 × the pro radius), the 24 u corner grouping, the 300 u shaping minimum, the 16 nearest library peeks.
+- **T plans** (`tplan.js`; numbers in Results, "T plans pass"):
+  - **Time-outs and the T win.** 19.7% of rounds run out of time (pro 5.5%, 12.3% before) and the Ts win 62% (pro 51%). The commit times are the pros', so the causes are elsewhere: the rule brain's T save (≤ 2 Ts against ≥ 2 more CTs with < 30 s left, hand-set; 21 of 59 time-outs), the carrier on the site not planting while an enemy is known nearby (the reactive layer's hand-set scores; 11), the bomb left on the ground (11), and teams that are behind waiting late as pros do while the bot CTs do not hunt them (16). Sketches: the measured T save choice and the in-contact intent choice of the team-decisions branch (`retake.json`, `decisions.json`), with the plant as a choice of the in-contact model fitted to what pro carriers did with an enemy known nearby; the measured pickups of the economy branch; CT hunting from the CT plan layer.
+  - **The execute is shifted, not re-paced.** When the bots commit later than the pro they copy (after losses), the pro's execute runs shifted by the difference with its own pace, so a late commit can leave too little time to plant (commit to plant p50 11.5 s against 8.5 s). Pros who commit late plant faster: commit to plant p50 10.5 / 8.8 / 6.8 / 8.4 / 6.7 / 5.2 s for commits at 0-40 / 40-60 / 60-75 / 75-90 / 90-100 / 100-115 s (train library, both classes; 78 / 84 / 51 / 71 / 30 / 12 rounds). Sketch: re-pace the copied execute by quantile mapping, the pro's commit-to-plant gap at its quantile among the pros of his commit-time bin to the same quantile of the bots' commit-time bin (a measured conditional distribution, `tplans.json`).
+  - **Holding share** 45% of the Ts' time before the plant against 31%: the wait before the execute (the bots hold where the route left them until the team leaves) and holds in contact. Sketch: when the bots' commit is later than the pro's, take the pro's pre-commit steps from a library round with that later commit (re-sample the route at the time the clock changes), rather than waiting.
+  - **The library is conditioned on the T buy only.** The scenario is full buy against full buy, but the class `full` includes rounds against CT ecos (plant p50 70.5 s for planted full-class rounds against 84.3 s for full-buy rounds of both teams). Sketch: condition on the CT class the Ts can know at freeze end (the CTs' loss bonus and last round's equipment, scoreboard) once the economy branch is on main.
+  - **Not copied:** grenades (the execute utility is the utility planner's, timed by `P.arrive` with the hand-set offsets: phase `execute` 8 s and the smokes 6 s before the predicted entry, up to 2 smokes within 1,000 u of the site); the pros' walk / run on the route (the gait decides; travel-time estimates assume running).
 - **No wallbangs:** penetration is out of scope: a wall or box stops every bullet. HE needs LOS from the explosion to the body centre.
 - **Aim and ballistics** (measured mechanism; validation in Results and "Ballistics validation"):
   - **Trigger on target.** The first-shot crosshair error is 1.1-1.6× the pros' (median 2.50° against 1.73°; already aimed 1.63° against 1.29°; at 1,000-1,500 u 1.63° against 1.08°). Pros fire their first shot closer to the head than their own tracking noise and pre-aimed scatter would put it: the trigger is pulled when the crosshair is on the target, while the bot fires at the measured time wherever the crosshair is. Mechanism to add: measure in `aim.json` the trigger hazard as a function of the crosshair error in units at the target (first shots per tick at error e over the ticks spent at e during the ready window, already-aimed and post-flick appearances), and let the body pull the trigger on each tick with that relative rate once the measured decision time has come; refit the decision-time distribution so that the realized reaction keeps matching.
