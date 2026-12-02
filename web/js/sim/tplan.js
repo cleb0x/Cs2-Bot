@@ -257,7 +257,11 @@ export class TPlanner {
       if (P.commitAt != null && st.tOut <= P.tc) { m.stop++; continue; }
       const here = this._reached(p, st);
       if (st.hold) {
-        if (w.t >= this._simTime(st.tOut)) { m.stop++; continue; }
+        // he leaves when the pro left, or earlier so as to reach the next step when the pro reached it (a bot who
+        // walks where the pro ran, or holds a spot farther back, keeps the pro's arrival times)
+        const nx = steps[m.stop + 1];
+        const leave = nx ? Math.min(this._simTime(st.tOut), this._simTime(nx.tIn) - this._travelTime(st.spot, nx.spot)) : this._simTime(st.tOut);
+        if (w.t >= leave) { m.stop++; continue; }
         break;
       }
       // a step of the pro's execute waits for the team's commit
@@ -277,8 +281,11 @@ export class TPlanner {
       const zone = S.plantSite(p.x, p.y, p.z);
       const plantS = w.rules.plantTime ?? 3.125;
       const endSpot = R.planter && !done ? steps[steps.length - 1].spot : m.plantSpot && m.plantSite === P.site ? m.plantSpot : null;
-      const travel = endSpot ? Math.hypot(endSpot.x - p.x, endSpot.y - p.y) * 1.3 / 225 : 0;
-      const late = w.timeLeft() - 8 / 64 < plantS + travel;
+      const travel = endSpot ? this._travelTime(p, endSpot) : 0;
+      // the plant needs him standing (< 30 u/s): his braking time with the game's friction, plus one decision period
+      let vx = p.vx, vy = p.vy, brake = 0;
+      while (Math.hypot(vx, vy) >= 30 && brake < 2) { [vx, vy] = w.ctx.mv.step(vx, vy, 0, 0, 0, 1 / 64); brake += 1 / 64; }
+      const late = w.timeLeft() < plantS + travel + brake + 8 / 64;
       const routeDone = done || !R.planter;
       if (zone && late && !(m.plantSpot && m.plantSpot.here)) { m.plantSite = zone; m.plantSpot = { x: p.x, y: p.y, z: p.z, ai: p.ai, here: true }; }
       if (zone && ((zone === P.site && routeDone && P.commitAt != null) || late)) {
@@ -324,10 +331,8 @@ export class TPlanner {
     return { intent: 'hold', goal: null };
   }
 
-  _travel(p, site) {
-    const c = this.w.ctx.spots.siteCenter[site];
-    return c ? Math.hypot(c.x - p.x, c.y - p.y) * 1.3 / 225 : 0;
-  }
+  // planning travel time: 1.3 x the straight line at 225 u/s (rulebrain.js SPEED, a proxy for the path length and pace)
+  _travelTime(a, b) { return Math.hypot(b.x - a.x, b.y - a.y) * 1.3 / 225; }
 
   // onto the target site: the library plant position when the plan has one there, else the site's centre (measured
   // plant-spot centroid, spots.js); held once there
