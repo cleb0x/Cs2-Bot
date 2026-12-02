@@ -13,7 +13,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[2]
 ASSETS = ROOT / "web" / "assets"
 
-FEATURE_VERSION = "brain-features-v1"
+FEATURE_VERSION = "brain-features-v2"   # v2: per-player view + callout delay + known enemy HP
 TICK_RATE = 64
 
 # ---------------------------------------------------------------- knowledge (who saw / heard what)
@@ -44,6 +44,11 @@ SOURCES = ("none", "seen", "heard")
 # Initial guess for an enemy nobody has seen or heard yet: the centroid of its team's spawns (map.json).
 SPAWN_CENTROID = {"T": (-756.0, -791.1, 111.0), "CT": (257.3, 2415.2, -120.5)}
 KNOWLEDGE_HZ = 16              # dataset: knowledge (LOS, sounds, memory) is evaluated every 4 ticks
+# Callouts: a player knows what he perceives himself at once; an observation of any teammate (and the damage he
+# dealt) reaches the rest of the team CALL_DELAY_S later. Measured by cs2bot/stats/build_comms.py (median onset of
+# teammates' turns toward a newly seen enemy, beyond what they do toward unknown enemies; web/data/stats/comms.json),
+# rounded to the 1/16 s knowledge step so the vectorised dataset and the sequential memory agree exactly.
+CALL_DELAY_S = 0.8125
 
 # ---------------------------------------------------------------- decisions and labels
 DECISION_STRIDE = 8            # ticks between decisions (8 Hz)
@@ -116,7 +121,7 @@ def as_dict() -> dict:
         step_radius=STEP_RADIUS, walk_frac=WALK_FRAC, step_default_max_speed=STEP_DEFAULT_MAX_SPEED,
         grounded_vz=GROUNDED_VZ, shot_radius=SHOT_RADIUS, shot_radius_suppressed=SHOT_RADIUS_SUPPRESSED,
         suppressed_ids=list(SUPPRESSED_IDS), shot_categories=list(SHOT_CATEGORIES),
-        sources=list(SOURCES), spawn_centroid={k: list(v) for k, v in SPAWN_CENTROID.items()},
+        sources=list(SOURCES), call_delay_s=CALL_DELAY_S, spawn_centroid={k: list(v) for k, v in SPAWN_CENTROID.items()},
         decision_stride=DECISION_STRIDE, move_horizon=MOVE_HORIZON, move_stop_speed=MOVE_STOP_SPEED,
         n_move_dirs=N_MOVE_DIRS, move_modes=list(MOVE_MODES), n_move=N_MOVE, n_look=N_LOOK,
         move_speed_frac=dict(MOVE_SPEED_FRAC),

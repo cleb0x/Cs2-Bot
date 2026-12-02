@@ -37,6 +37,7 @@ const FILES = {
   combat: 'data/stats/combat.json', heatmaps: 'data/stats/heatmaps.json',
   model: 'data/brain/model.json', scenarios: 'data/scenarios/', proRef: 'data/sim/pro_reference.json',
   utility: 'data/stats/utility.json', aim: 'data/stats/aim.json',
+  decisions: 'data/brain/decisions.json', retake: 'data/stats/retake.json',
   movement: 'data/stats/movement.json',
   tplans: 'data/stats/tplans.json',   // [t-plans]
 };
@@ -77,6 +78,13 @@ export async function loadContext(opts = {}) {
   // fall back to the same numbers and the rule brain throws no flashes, HE or molotovs
   let utility = opts.utility ?? null;
   if (!utility) { try { const r = await f(base + FILES.utility); if (r.ok) utility = await r.json(); } catch { utility = null; } }
+  // [team-decisions] optional: the measured intent model (cs2bot/brain/decisions.py); without it the rule brain
+  // follows its plan's intents only
+  let decisions = opts.decisions ?? null;
+  if (!decisions) { try { const r = await f(base + FILES.decisions); if (r.ok) decisions = await r.json(); } catch { decisions = null; } }
+  // [team-decisions] optional: the measured CT save-or-retake choice (cs2bot/stats/build_retake.py)
+  let retake = opts.retake ?? null;
+  if (!retake) { try { const r = await f(base + FILES.retake); if (r.ok) retake = await r.json(); } catch { retake = null; } }
   // optional: measured pro movement (cs2bot/stats/build_movement.py); without it the bodies keep the brain's modes
   let movement = opts.movement ?? null;
   if (!movement && opts.movement !== false) { try { const r = await f(base + FILES.movement); if (r.ok) movement = await r.json(); } catch { movement = null; } }
@@ -93,7 +101,7 @@ export async function loadContext(opts = {}) {
     cb: makeCombat(weapons, combat), mv: makeMovement(constants, combat),
     duel: makeDuel(combat), arrival: arrivalSampler(combat.times), human: makeHumanModel(combat),
     aim, aimModel: makeAimModel(aim),
-    knowledge: KNOWLEDGE, brainModel: opts.brainModel || null, proRef, utility,
+    knowledge: KNOWLEDGE, brainModel: opts.brainModel || null, proRef, utility, decisions, retake,
     movement: movement || null, gait: makeGait(movement),
   };
   ctx.spots = buildSpots({ nav, map, heatmaps });

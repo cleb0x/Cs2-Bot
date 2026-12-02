@@ -42,7 +42,9 @@ def _round_world(w: dict) -> dict:
 
 def _round_mem(m: dict) -> dict:
     r = lambda v: round(v, 4) if isinstance(v, float) else v
-    return dict(m, t=r(m["t"]), enemies=[{k: r(v) for k, v in e.items()} for e in m["enemies"]])
+    return dict(m, t=r(m["t"]), enemies=[{k: r(v) for k, v in e.items()} for e in m["enemies"]],
+                direct=[{k: r(v) for k, v in q.items()} for q in m.get("direct", [])],
+                dmg_pending=[{k: r(v) for k, v in q.items()} for q in m.get("dmg_pending", [])])
 
 
 def _f(a, nd=7):
@@ -126,7 +128,9 @@ def build(model_path: Path, match: str = "2762714ec0", n: int = 50) -> dict:
     best = None
     for ri, rd in enumerate(rounds):
         kn = cache[ri][0] if ri in cache else K.round_knowledge(rd)
-        ev = kn["seen"].any((1, 2)).astype(int) + np.array([len(s) > 0 for s in kn["sounds"]])
+        if "hurts" not in kn:
+            kn["hurts"] = K.step_hurts(rd, kn["idx"])
+        ev = kn["seen"].any((1, 2)).astype(int) + np.array([len(s) > 0 for s in kn["sounds"]]) + 4 * np.array([len(h) for h in kn["hurts"]])
         L = 128
         if len(ev) <= L:
             continue
@@ -140,11 +144,11 @@ def build(model_path: Path, match: str = "2762714ec0", n: int = 50) -> dict:
     steps = []
     for k in range(k0, k0 + 128):
         w = _round_world(R.world_at(rd, int(kn["idx"][k])))
-        pairs, sounds = K.step_inputs(rd, kn, k)
+        pairs, sounds, hurts = K.step_inputs(rd, kn, k)
         sounds = [{kk: (round(v, 4) if isinstance(v, float) else v) for kk, v in s.items()} for s in sounds]
         for s in ("T", "CT"):
-            mems[s].update(w, pairs, sounds)
-        rec = dict(world=w, seen_pairs=pairs, sounds=sounds,
+            mems[s].update(w, pairs, sounds, hurts)
+        rec = dict(world=w, seen_pairs=pairs, sounds=sounds, hurts=hurts,
                    footsteps=[s["pid"] for s in K.footstep_sounds(w)])
         if (k - k0) % 8 == 7:
             rec["snapshots"] = {s: _round_mem(mems[s].snapshot()) for s in ("T", "CT")}
