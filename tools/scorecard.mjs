@@ -1,0 +1,382 @@
+// Scorecard: "does the bot play like pros?" (docs/DESIGN.md, "Measuring realism").
+//   node tools/scorecard.mjs
+// Reads web/data/sim/sim_*.json (every summary carries a 'reference' block of pro numbers) plus web/data/stats/{heatmaps,combat}.json
+// and writes web/data/sim/scorecard.json and docs/SCORECARD.md. Deterministic: the same inputs give the same files.
+// Rows whose bot or pro value is missing are skipped, so older and newer summary schemas both work.
+import fs from 'node:fs/promises';
+import { dirname, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
+const readJSON = async (p) => JSON.parse(await fs.readFile(resolve(root, p), 'utf8'));
+const tryJSON = async (p) => { try { return await readJSON(p); } catch { return null; } };
+
+// ---------------------------------------------------------------- thresholds
+// [close, off]: diff <= close -> 'close'; diff <= off -> 'off'; else 'far'. Pearson r is the other way round (higher is better).
+export const THRESHOLDS = {
+  pts: { close: 5, off: 12, unit: 'percentage points', what: 'shares: |bot - pro| in points' },
+  rel: { close: 0.15, off: 0.35, unit: 'relative error', what: 'scalars and quantile sets: |bot - pro| / pro (quantile sets: median over matched p10..p90)' },
+  tv: { close: 0.10, off: 0.25, unit: 'total variation', what: 'distributions and histograms: 0.5 * sum |p_bot - p_pro| over the bins' },
+  pearson: { close: 0.80, off: 0.60, unit: 'Pearson r', what: 'heatmaps: r over the 64 x 64 cells (higher is better)' },
+  count: { close: 2, off: 10, unit: 'per 100 rounds', what: 'counts that should be zero for pros: episodes per 100 rounds' },
+};
+const status = (measure, d) => {
+  const t = THRESHOLDS[measure];
+  if (measure === 'pearson') return d >= t.close ? 'close' : d >= t.off ? 'off' : 'far';
+  return d <= t.close ? 'close' : d <= t.off ? 'off' : 'far';
+};
+const severity = (measure, d) => (measure === 'pearson' ? (1 - d) / (1 - THRESHOLDS.pearson.off) : d / THRESHOLDS[measure].off);
+
+// ---------------------------------------------------------------- helpers
+const QS = ['p10', 'p25', 'p50', 'p75', 'p90'];
+const isNum = (v) => typeof v === 'number' && Number.isFinite(v);
+const get = (o, path) => path.split('.').reduce((a, k) => (a == null ? undefined : a[k]), o);
+const round = (v, d = 4) => (isNum(v) ? Math.round(v * 10 ** d) / 10 ** d : v);
+const median = (a) => { const s = a.slice().sort((x, y) => x - y); const n = s.length; return n ? (n % 2 ? s[(n - 1) / 2] : (s[n / 2 - 1] + s[n / 2]) / 2) : null; };
+const pickQ = (o) => (o && QS.every((k) => isNum(o[k])) ? Object.fromEntries(QS.map((k) => [k, round(o[k], 3)])) : null);
+
+class Rows {
+  constructor() { this.list = []; }
+  add(r) { this.list.push(r); }
+  // share: proportion in [0,1]; diff in points
+  share(group, name, bot, pro, note, extra = {}) {
+    if (!isNum(bot) || !isNum(pro)) return;
+    const diff = Math.abs(bot - pro) * 100;
+    this.add({ group, name, kind: 'share', bot: round(bot), pro: round(pro), diff: round(diff, 2), measure: 'pts', status: status('pts', diff), sev: round(severity('pts', diff), 2), note, ...extra });
+  }
+  value(group, name, bot, pro, note, unit, extra = {}) {
+    if (!isNum(bot) || !isNum(pro) || pro === 0) return;
+    const diff = Math.abs(bot - pro) / Math.abs(pro);
+    this.add({ group, name, kind: 'value', unit, bot: round(bot, 3), pro: round(pro, 3), diff: round(diff, 3), measure: 'rel', status: status('rel', diff), sev: round(severity('rel', diff), 2), note, ...extra });
+  }
+  quantiles(group, name, bot, pro, note, unit, extra = {}) {
+    bot = pickQ(bot); pro = pickQ(pro); if (!bot || !pro) return;
+    const diff = median(QS.filter((k) => pro[k] > 0).map((k) => Math.abs(bot[k] - pro[k]) / pro[k]));
+    this.add({ group, name, kind: 'quantiles', unit, bot, pro, diff: round(diff, 3), measure: 'rel', status: status('rel', diff), sev: round(severity('rel', diff), 2), note, ...extra });
+  }
+  // vector over labels. measure 'tv': both are distributions (normalised first); 'pts': independent shares; 'rel': positive values.
+  vector(group, name, labels, bot, pro, measure, note, unit, extra = {}) {
+    const idx = labels.map((_, i) => i).filter((i) => isNum(bot[i]) && isNum(pro[i]));
+    if (!idx.length) return;
+    const L = idx.map((i) => labels[i]), b = idx.map((i) => bot[i]), p = idx.map((i) => pro[i]);
+    let diff, worst;
+    if (measure === 'tv') {
+      const sb = b.reduce((a, v) => a + v, 0) || 1, sp = p.reduce((a, v) => a + v, 0) || 1;
+      diff = 0.5 * b.reduce((a, v, i) => a + Math.abs(v / sb - p[i] / sp), 0);
+      worst = L.map((l, i) => [l, b[i] / sb - p[i] / sp]);
+    } else if (measure === 'pts') {
+      diff = (b.reduce((a, v, i) => a + Math.abs(v - p[i]), 0) / b.length) * 100;
+      worst = L.map((l, i) => [l, (b[i] - p[i]) * 100]);
+    } else {
+      const ok = p.map((v, i) => i).filter((i) => p[i] > 0);
+      if (!ok.length) return;
+      diff = ok.reduce((a, i) => a + Math.abs(b[i] - p[i]) / p[i], 0) / ok.length;
+      worst = ok.map((i) => [L[i], b[i] - p[i]]);
+    }
+    worst.sort((x, y) => Math.abs(y[1]) - Math.abs(x[1]));
+    const fmtW = ([l, d]) => `${l} ${d >= 0 ? '+' : '-'}${measure === 'tv' ? (Math.abs(d) * 100).toFixed(1) + ' pts' : measure === 'pts' ? Math.abs(d).toFixed(1) + ' pts' : Math.abs(d).toFixed(1) + (unit ? ' ' + unit : '')}`;
+    const full = (note ? note + '. ' : '') + 'Largest gaps: ' + worst.slice(0, 3).map(fmtW).join(', ');
+    const nb = measure === 'tv' ? (() => { const sb = b.reduce((a, v) => a + v, 0) || 1; return b.map((v) => v / sb); })() : b;
+    const np = measure === 'tv' ? (() => { const sp = p.reduce((a, v) => a + v, 0) || 1; return p.map((v) => v / sp); })() : p;
+    this.add({ group, name, kind: 'vector', unit, labels: L, bot: nb.map((v) => round(v, 3)), pro: np.map((v) => round(v, 3)), diff: round(diff, 3), measure, status: status(measure, diff), sev: round(severity(measure, diff), 2), note: full, ...extra });
+  }
+}
+
+function histIntersection(a, b) {
+  const sa = a.reduce((s, v) => s + v, 0) || 1, sb = b.reduce((s, v) => s + v, 0) || 1;
+  let s = 0; for (let i = 0; i < a.length; i++) s += Math.min(a[i] / sa, b[i] / sb);
+  return s;
+}
+function pearson(a, b) {
+  const n = a.length; let ma = 0, mb = 0; for (let i = 0; i < n; i++) { ma += a[i]; mb += b[i]; } ma /= n; mb /= n;
+  let sab = 0, saa = 0, sbb = 0; for (let i = 0; i < n; i++) { const x = a[i] - ma, y = b[i] - mb; sab += x * y; saa += x * x; sbb += y * y; }
+  return saa > 0 && sbb > 0 ? sab / Math.sqrt(saa * sbb) : 0;
+}
+
+// ---------------------------------------------------------------- one run
+function buildRun(file, S, proHeat, combat) {
+  const R = S.reference || {};
+  const rows = new Rows();
+  const rounds = S.rounds || (S.rounds_list ? S.rounds_list.length : null);
+  const O = S.outcomes || {}, RO = R.outcomes || {};
+
+  // outcomes
+  const G = 'Outcomes';
+  rows.share(G, 'T win rate', O.t_win, RO.t_win, 'share of rounds won by T');
+  for (const [k, label] of [['ct_killed', 'CT wiped out (ct_killed, T win)'], ['t_killed', 'T wiped out (t_killed, CT win)'], ['bomb_exploded', 'Bomb exploded'], ['bomb_defused', 'Bomb defused'], ['time_ran_out', 'Time ran out']]) {
+    rows.share(G, 'Round end: ' + label, get(O, 'reasons.' + k) ?? 0, get(RO, 'reasons.' + k), 'share of rounds');
+  }
+  rows.share(G, 'Plant rate', O.plant_rate, RO.plant_rate, 'rounds with a plant');
+  rows.share(G, 'Site A share of plants', get(O, 'site_split.A'), get(RO, 'site_split.A'), 'B share is the complement');
+  rows.quantiles(G, 'Round duration (s)', O.duration, RO.duration, 'live time, freeze end to round end', 's');
+  rows.quantiles(G, 'Plant time (s)', O.plant_t, RO.plant_t, 'rounds with a plant', 's');
+  const D = S.deaths_per_round || {}, RD = R.deaths_per_round || {};
+  for (const ph of ['pre_plant', 'post_plant']) for (const tm of ['T', 'CT']) {
+    rows.value(G, `Deaths per round, ${tm}, ${ph === 'pre_plant' ? 'before' : 'after'} plant`, get(D, `${ph}.${tm}`), get(RD, `${ph}.${tm}`), 'players of that side killed', 'deaths');
+  }
+  rows.value(G, 'Kills per round', O.kills_per_round, RD.total, 'all deaths, including the bomb', 'kills');
+
+  // first arrival
+  const T0 = S.times || {}, RT = R.times || {};
+  for (const side of ['T', 'CT']) {
+    const bt = T0[side] || {}, pt = RT[side] || {};
+    const places = Object.keys(pt).filter((p) => (pt[p].reach_share ?? 0) >= 0.05 || (bt[p] && bt[p].reach_share >= 0.05)).sort((a, b) => (pt[b].reach_share ?? 0) - (pt[a].reach_share ?? 0));
+    rows.vector('First arrival', `${side}: share of rounds reaching each callout`, places, places.map((p) => (bt[p] ? bt[p].reach_share : 0)), places.map((p) => pt[p].reach_share), 'pts',
+      'first player of the side inside the callout', null, { side });
+    const pl2 = places.filter((p) => bt[p] && bt[p].n_rounds >= 5 && pt[p] && pt[p].n_rounds >= 20);
+    rows.vector('First arrival', `${side}: median first-arrival time (s)`, pl2, pl2.map((p) => bt[p].p50), pl2.map((p) => pt[p].p50), 'rel',
+      'callouts with at least 5 bot and 20 pro rounds', 's', { side });
+  }
+
+  // positions: heatmaps
+  const heat = [];
+  const proMaps = new Map((proHeat.maps || []).map((m) => [m.key, m]));
+  for (const m of (S.heatmaps && S.heatmaps.maps) || []) {
+    const pm = proMaps.get(m.key);
+    if (!pm || !m.values || m.values.length !== pm.values.length) continue;
+    const r = pearson(m.values, pm.values), hi = histIntersection(m.values, pm.values);
+    const side = m.key.split('_')[0], what = m.key.slice(side.length + 1);
+    const WIN = { '0_20': '0-20 s', '20_45': '20-45 s', '45_75': '45-75 s', '75_plus': 'after 75 s', post: 'after the plant' };
+    const nm = what.startsWith('pos_') ? `${side} positions, ${WIN[what.slice(4)] || what.slice(4)}` : `${side} ${what.replace(/_/g, ' ')}`;
+    const row = { group: ['Positions', 'Deaths', 'Kills'].includes(m.group) || /^(deaths|kills)$/.test(what) ? 'Positions' : (m.group || 'Positions'), name: nm, kind: 'heatmap', key: m.key, measure: 'pearson',
+      diff: round(r, 3), pearson: round(r, 3), intersection: round(hi, 3), n_bot: m.n ?? null, n_pro: pm.n ?? null,
+      status: status('pearson', r), sev: round(severity('pearson', r), 2), note: `histogram intersection ${hi.toFixed(2)}` };
+    heat.push(row); rows.add(row);
+  }
+
+  // engagement distance
+  const cb = get(combat, 'burst.rifle'), sb = get(S, 'burst.rifle');
+  if (cb && sb && cb.n && sb.n) {
+    const bins = (sb.bins || cb.bins), lab = bins.slice(0, -1).map((b, i) => `${b}-${bins[i + 1]}`);
+    rows.vector('Engagement', 'Rifle trigger pulls by distance (units)', lab, sb.n, cb.n, 'tv', 'first shot with a target, share per bin', null);
+  }
+  const ek = get(S, 'engagement_dist.kills');
+  if (ek) rows.add({ group: 'Engagement', name: 'Kill distance (bot only, no pro counterpart)', kind: 'info', bot: round(ek.p50, 0), pro: null, note: `bot median kill distance ${ek.p50} units, p90 ${ek.p90}`, status: 'n/a' });
+
+  // reaction and aim
+  rows.quantiles('Reaction and aim', 'Reaction time (ms), all appearances', S.reaction_ms, R.reaction_ms, 'appearance to first shot within 1.5 s, pre-fires excluded', 'ms');
+  rows.quantiles('Reaction and aim', 'Reaction time (ms), already aimed', get(S, 'reaction_ms.given_aimed'), R.reaction_given_aimed, 'enemy appeared inside the crosshair', 'ms');
+  rows.quantiles('Reaction and aim', 'Reaction time (ms), flick needed', get(S, 'reaction_ms.given_flick'), R.reaction_given_flick, 'enemy appeared away from the crosshair', 'ms');
+  rows.share('Reaction and aim', 'Already aimed at appearance', get(S, 'time_to_aim_ms.share_already_aimed_at_appearance'), R.share_already_aimed, 'yaw error < 5 degrees when the enemy appears');
+  rows.quantiles('Reaction and aim', 'Time to aim (ms), when not already aimed', get(S, 'time_to_aim_ms.quantiles_when_not_already_aimed'), R.time_to_aim_ms, 'first tick with yaw error < 5 degrees', 'ms');
+  rows.share('Reaction and aim', 'Fired within 1.5 s of appearing', get(S, 'reaction_ms.share_fired_within_1_5s_given_not_prefired'), R.share_fired_within_1_5s, 'pre-fires excluded');
+
+  // shooting
+  const hb = get(S, 'hit_prob.rifle'), hr = R.hit_prob_rifle || get(combat, 'hit_prob.rifle');
+  if (hb && hr) {
+    const lab = (hr.bins || hb.bins).slice(0, -1).map((b, i) => `${b}-${(hr.bins || hb.bins)[i + 1]}`);
+    for (const mot of ['standing', 'moving']) rows.vector('Shooting', `Rifle hit probability by distance, ${mot}`, lab, hb[mot] || [], hr[mot] || [], 'pts', 'share of shots that hit, bins with < 20 samples are null and skipped', null);
+    rows.share('Shooting', 'Rifle hit probability overall', hb.overall, hr.overall, 'all shots, mix of distances and motion differs');
+  }
+  for (const cat of Object.keys(R.hs_rate || {})) {
+    const b = get(S, `hs_rate.${cat}`);
+    if (b && isNum(b.rate) && b.kills >= 10) rows.share('Shooting', `Headshot rate, ${cat}`, b.rate, R.hs_rate[cat], `headshot kills / kills (${b.kills} bot kills)`, { n: b.kills });
+  }
+  const bo = get(S, 'burst.rifle.overall'), ro = R.burst_rifle_overall;
+  if (bo && ro) {
+    rows.vector('Shooting', 'Rifle trigger pull type (tap / burst / spray)', ['tap', 'burst', 'spray'], [bo.tap, bo.burst, bo.spray], [ro.tap, ro.burst, ro.spray], 'tv', 'share of pulls', null);
+    rows.value('Shooting', 'Shots per rifle pull', bo.mean_shots_per_run, ro.mean_shots_per_run, 'mean over pulls', 'shots');
+  }
+  rows.share('Shooting', 'Counter-strafe share (all weapons)', get(S, 'counter_strafe.share_under_34pct_max_speed'), R.counter_strafe, 'shots fired at < 34% of max speed');
+  rows.share('Shooting', 'Counter-strafe share (rifle)', get(S, 'counter_strafe.by_category.rifle.share_under_34pct_max_speed'), get(R, 'counter_strafe_by_category.rifle'), 'shots fired at < 34% of max speed');
+  const dm = get(S, 'duels.by_motion.me_still__opp_moving'), rm = get(R, 'duels_by_motion.me_still__opp_moving');
+  if (dm && rm) rows.share('Shooting', 'Duel win, I stand and the enemy moves', dm.p_win, rm.p_win, `first damage followed by a kill within 4 s (bot n ${dm.n}, pro n ${rm.n})`, { n: dm.n });
+
+  // intents
+  const il = get(S, 'intents.labelled'), id = get(S, 'intents.declared'), ip = R.intents_labelled;
+  if (ip) {
+    const keys = Object.keys(ip);
+    if (il) rows.vector('Intent mix', 'Intent mix, labelled (like for like)', keys, keys.map((k) => il[k] ?? 0), keys.map((k) => ip[k]), 'tv', 'pro label rules of docs/BRAIN.md applied to bot trajectories at 2 Hz', null);
+    if (id) rows.vector('Intent mix', 'Intent mix, declared by the brain', keys, keys.map((k) => id[k] ?? 0), keys.map((k) => ip[k]), 'tv', 'the brain\'s own picks at 8 Hz against pro labels; not like for like, shown for reference', null);
+  }
+
+  // stuck
+  if (S.stuck && isNum(S.stuck.episodes) && rounds) {
+    const per100 = (S.stuck.episodes / rounds) * 100;
+    rows.add({ group: 'Stability', name: 'Stuck episodes per 100 rounds', kind: 'value', unit: 'episodes', bot: round(per100, 2), pro: 0, diff: round(per100, 2), measure: 'count',
+      status: status('count', per100), sev: round(severity('count', per100), 2), note: S.stuck.note || 'alive, direction pressed, < 20 u/s for > 3 s; pros are assumed to have none' });
+  }
+
+  // utility (grenades): explicit rows with the right type and unit (docs/SIM.md, "Runner output", utility block)
+  const U = S.utility, RU = R.utility;
+  if (U && RU) {
+    const GN = { smoke: 'smokes', flash: 'flashes', he: 'HE grenades', molotov: 'molotovs / incendiaries' };
+    for (const side of ['T', 'CT']) {
+      for (const g of Object.keys(GN)) rows.value('Utility', `${side} ${GN[g]} per round`, get(U, `per_round.${side}.${g}`), get(RU, `per_round.${side}.${g}`), 'grenades detonated per round', 'per round');
+    }
+    for (const side of ['T', 'CT']) {
+      rows.value('Utility', `${side} flash: enemies blinded per flash`, get(U, `enemies_blinded_per_flash.${side}`), get(RU, `enemies_blinded_per_flash.${side}`), 'players of the other team blinded, per flash', 'players');
+      rows.value('Utility', `${side} flash: teammates blinded per flash`, get(U, `teammates_blinded_per_flash.${side}`), get(RU, `teammates_blinded_per_flash.${side}`), 'own players blinded, per flash', 'players');
+    }
+    const ebp = get(U, 'enemy_blind_s.p50'), rbp = get(RU, 'enemy_blind_s.p50');
+    if (isNum(ebp) && rbp && isNum(rbp.T) && isNum(rbp.CT)) rows.value('Utility', 'Enemy blind duration p50', ebp, (rbp.T + rbp.CT) / 2, 'bot: both sides pooled; pro: mean of the T and CT medians', 's');
+    rows.quantiles('Utility', 'Teammate blind duration', U.team_blind_s, RU.team_blind_s, `seconds per teammate blinded (bot n ${get(U, 'team_blind_s.n') ?? '-'}, pro n ${get(RU, 'team_blind_s.n') ?? '-'})`, 's');
+    for (const side of ['T', 'CT']) {
+      rows.value('Utility', `${side} HE damage to enemies per round`, get(U, `he_enemy_damage_per_round.${side}`), get(RU, `he_enemy_damage_per_round.${side}`), 'health damage', 'HP');
+      rows.value('Utility', `${side} fire damage to enemies per round`, get(U, `fire_enemy_damage_per_round.${side}`), get(RU, `fire_enemy_damage_per_round.${side}`), 'health damage', 'HP');
+    }
+  }
+  // other optional blocks a newer simulator may add: compared leaf by leaf when both sides have them
+  for (const k of ['grenades', 'util']) {
+    if (S[k] && R[k]) walk('Other', k, S[k], R[k], rows);
+  }
+
+  const metrics = rows.list;
+  const counts = { close: 0, off: 0, far: 0, total: 0 };
+  for (const m of metrics) if (counts[m.status] !== undefined) { counts[m.status]++; counts.total++; }
+  const groups = [...new Set(metrics.map((m) => m.group))];
+  const b = S.brains || {};
+  const label = b.T === 'rules' && b.CT === 'rules' ? 'Rule brains (T and CT)' : b.T === 'learned' && b.CT === 'learned' ? 'Learned brains (T and CT)' :
+    b.T === 'learned' ? 'Learned T vs rule CT' : `${b.T} T vs ${b.CT} CT`;
+  return { id: file.replace(/^sim_/, '').replace(/\.json$/, ''), file: 'data/sim/' + file, label, scenario: S.scenario, brains: b, rounds, seed: S.seed ?? null, created: S.created ?? null,
+    smoke_model: S.smoke_model ?? null, reference_group: R.group ?? null, counts, groups, metrics };
+}
+
+function walk(group, path, bot, pro, rows) {
+  for (const k of Object.keys(pro)) {
+    const p = pro[k], b = bot[k];
+    if (['n', 'group', 'note', 'source'].includes(k)) continue; // sample sizes and labels are not metrics
+    if (isNum(p) && isNum(b)) {
+      // only fields named as shares are compared in points; everything else by relative error
+      if (/share|rate|frac/.test(k) && p >= 0 && p <= 1 && b >= 0 && b <= 1) rows.share(group, `${path}.${k}`, b, p, 'auto-compared field');
+      else rows.value(group, `${path}.${k}`, b, p, 'auto-compared field', null);
+    } else if (p && b && typeof p === 'object' && typeof b === 'object' && !Array.isArray(p)) walk(group, `${path}.${k}`, b, p, rows);
+  }
+}
+
+// ---------------------------------------------------------------- markdown
+const f2 = (v, d = 2) => (isNum(v) ? (Math.abs(v) >= 100 ? v.toFixed(0) : v.toFixed(d)) : '-');
+function cell(m, which) {
+  const v = m[which];
+  if (v == null) return '-';
+  if (m.kind === 'share') return (v * 100).toFixed(1) + '%';
+  if (m.kind === 'value') return f2(v);
+  if (m.kind === 'quantiles') { const d = m.unit === 's' ? 2 : 0; return `${f2(v.p10, d)} / ${f2(v.p50, d)} / ${f2(v.p90, d)}`; }
+  if (m.kind === 'vector') return m.labels.length <= 7 ? v.map((x) => (m.measure === 'pts' || m.measure === 'tv' ? (x * 100).toFixed(0) + '%' : f2(x, 1))).join(' / ') : `${m.labels.length} bins`;
+  return '-';
+}
+function diffText(m) {
+  if (m.kind === 'heatmap') return `r ${m.pearson.toFixed(2)}`;
+  if (m.measure === 'pts') return m.diff.toFixed(1) + ' pts';
+  if (m.measure === 'tv') return 'TV ' + m.diff.toFixed(2);
+  if (m.measure === 'rel') return (m.diff * 100).toFixed(0) + '%';
+  if (m.measure === 'count') return m.diff.toFixed(1);
+  return '-';
+}
+const esc = (s) => String(s ?? '').replace(/\|/g, '\\|');
+const BADGE = { close: 'close', off: '**off**', far: '**FAR**', 'n/a': 'n/a' };
+
+function gapText(m) {
+  if (m.kind === 'heatmap') return `${m.name} (${m.key}): r ${m.pearson.toFixed(2)}, intersection ${m.intersection.toFixed(2)}`;
+  return `${m.name}: bot ${cell(m, 'bot')} vs pro ${cell(m, 'pro')} (${diffText(m)})`;
+}
+
+function runMarkdown(run, detail) {
+  const out = [];
+  const c = run.counts;
+  out.push(`${c.close} close, ${c.off} off, ${c.far} far of ${c.total} metrics. ${run.rounds} rounds of \`${run.scenario}\`, seed ${run.seed}, pro reference group \`${run.reference_group}\`.`);
+  if (run.smoke_model) out.push('', '> Smoke-test model: the learned brain was trained for a few steps only to prove the pipeline. These numbers say nothing about a real training run, and with this few rounds they are noisy.');
+  out.push('');
+  if (!detail) return out;
+  for (const g of run.groups) {
+    const ms = run.metrics.filter((m) => m.group === g);
+    out.push(`### ${g}`, '');
+    if (ms.every((m) => m.kind === 'heatmap')) {
+      out.push('| Map | Pearson r | Intersection | Status |', '|---|---|---|---|');
+      for (const m of ms) out.push(`| ${esc(m.name)} (\`${m.key}\`) | ${m.pearson.toFixed(2)} | ${m.intersection.toFixed(2)} | ${BADGE[m.status]} |`);
+    } else {
+      out.push('| Metric | Bot | Pro | Diff | Status | Note |', '|---|---|---|---|---|---|');
+      for (const m of ms) {
+        if (m.kind === 'heatmap') out.push(`| ${esc(m.name)} | r ${m.pearson.toFixed(2)} | | | ${BADGE[m.status]} | ${esc(m.note)} |`);
+        else out.push(`| ${esc(m.name)} | ${cell(m, 'bot')} | ${cell(m, 'pro')} | ${m.status === 'n/a' ? '-' : diffText(m)} | ${BADGE[m.status]} | ${esc(m.note)} |`);
+      }
+    }
+    out.push('');
+  }
+  return out;
+}
+
+function blindTestSection(simIdx, proIdx) {
+  const nSim = simIdx ? simIdx.length : 0, nPro = proIdx ? proIdx.length : 0;
+  return `## "Pro or bot?" blind test
+
+The **Pro or bot?** tab plays a ${'25-40'} s clip, drawn with the same \`render.js\` view and the same overlays for both sources (dots, view cones, tracers, smokes, kill feed with weapons only; no weapon or hp labels, no round info), and asks the viewer to guess. After the guess it reveals the source (pro match id and round, or simulator seed) and keeps a running score.
+
+- Pro clips: ${nPro} rounds in \`web/data/replays/\`. Bot clips: ${nSim} rounds in \`web/data/sim_replays/\`, made by \`tools/export_sim_replays.mjs\` (rule brains, \`full_round_rifles\`, seeds from 1001; the export stops at a 7.8 MB budget, which is why it is not 24 rounds).
+- Both sources are in replay format v1 and were checked against each other in \`tests/scorecard_smoke.mjs\`: 16 Hz, same track and event fields, flag bits, weapon ids in \`weapons.json\`, place names from the pro vocabulary, events limited to the pro vocabulary and pro field sets, 3 s tail after the round end, pids shuffled (pro pids are not grouped by team), random knife skins drawn from the pro knife distribution, dead players with hp 0 / armor 0 / weapon 0, yaw in [-180, 180].
+- Clip windows: length 25-40 s (same rule for both), start drawn uniformly from the round without the first 5 s, at least 6 fire/hurt/kill events inside, and the window never leaves the live part of the round.
+
+### Tells that remain (do not read the blind-test score as a realism score without them)
+
+- **No economy.** The simulator rounds are all full buys: rifles, armor and helmets for everyone. Pro rounds include pistols, SMGs, AWPs and unarmored players (the pro replay set was not filtered).
+- **Grenades.** Both sides now throw smokes, flashes, HE and molotovs from measured pro lineups at close to pro rates per round, but bots throw fewer flashes and smokes than pros, their flashes are short back-flashes more often, and throws fly in straight lines to lineup points (no arcs). See the Utility rows above.
+- **Round outcomes.** The rule brain plants more often than pros, so bomb-site scenes with a planted bomb are over-represented in bot clips (see the scorecard, Outcomes).
+- **Movement.** Bots follow nav-mesh paths: smooth speed changes, no jiggle peeks, constant yaw while a player holds an angle, dead players keep an exactly constant yaw (pro corpses jitter slightly; invisible in the renderer).
+- **Weapons.** Every bot holds the same full-buy rifle kit (no AWPs, SMGs or eco rounds), and switches only to the knife at spawn, grenades to throw and the pistol when the rifle is empty; pros show a wider per-player weapon mix and more switching.
+`;
+}
+
+// ---------------------------------------------------------------- main
+const simDir = resolve(root, 'web/data/sim');
+const files = (await fs.readdir(simDir)).filter((f) => /^sim_.*\.json$/.test(f)).sort();
+const proHeat = await readJSON('web/data/stats/heatmaps.json');
+const combat = await readJSON('web/data/stats/combat.json');
+const order = (r) => (r.brains.T === 'rules' && r.brains.CT === 'rules' ? 0 : r.brains.T === 'learned' && r.brains.CT === 'learned' ? 1 : 2);
+const runs = [];
+for (const f of files) {
+  const S = await readJSON('web/data/sim/' + f);
+  if (S.kind !== 'cs2bot-sim-summary') continue;
+  runs.push(buildRun(f, S, proHeat, combat));
+}
+runs.sort((a, b) => order(a) - order(b) || a.id.localeCompare(b.id));
+const created = runs.map((r) => r.created).filter(Boolean).sort().pop() || null;
+const card = { version: 1, kind: 'cs2bot-scorecard', created, thresholds: THRESHOLDS, runs };
+await fs.writeFile(resolve(root, 'web/data/sim/scorecard.json'), JSON.stringify(card));
+
+const md = [];
+md.push('# Scorecard: does the bot play like pros?', '',
+  'Generated by `node tools/scorecard.mjs` from `web/data/sim/sim_*.json` (bot) and the pro numbers in each summary\'s `reference` block, `web/data/stats/heatmaps.json` and `combat.json`. Do not edit by hand. The numbers are shown in the **Scorecard** tab; the machine-readable form is `web/data/sim/scorecard.json` (docs/CONTRACTS.md, "Scorecard").', '');
+md.push('## Method', '',
+  'Every metric of a simulator summary is paired with the pro value measured with the same definition (docs/SIM.md, "Runner output"). The pro side is the full-buy reference group (both teams at least 4 players with armor and a rifle or sniper) unless the scenario says otherwise. A metric is skipped when either side is missing, so the scorecard follows the summary schema as it grows. Each row has a difference measure that fits its type and a status:', '',
+  '| Type | Difference | close | off | far |', '|---|---|---|---|---|');
+for (const k of ['pts', 'rel', 'tv', 'count']) md.push(`| ${esc(THRESHOLDS[k].what)} | ${THRESHOLDS[k].unit} | <= ${THRESHOLDS[k].close} | <= ${THRESHOLDS[k].off} | above |`);
+md.push(`| ${esc(THRESHOLDS.pearson.what)} | Pearson r | >= ${THRESHOLDS.pearson.close} | >= ${THRESHOLDS.pearson.off} | below |`);
+md.push('', 'Details:', '',
+  '- **Shares** (win rate, reasons, plant rate, already-aimed, headshot rate, counter-strafe, duel win): absolute difference in points.',
+  '- **Quantile sets** (duration, plant time, reaction, time to aim): median over p10, p25, p50, p75, p90 of the relative error.',
+  '- **Scalars** (deaths and kills per round, shots per pull): relative error.',
+  '- **Vectors** over labels: total variation for distributions that sum to 1 (intent mix, pull types, trigger pulls by distance); mean absolute difference in points for independent shares (hit probability by distance bin, reach share by callout); mean relative error for positive values (first-arrival seconds by callout). Bins where either side is null or too small are dropped.',
+  '- **Heatmaps:** Pearson r and histogram intersection (sum of the minimum of the two maps after each is normalised to sum 1) against the pro map with the same key (`{T,CT}_pos_{0_20,20_45,45_75,75_plus,post}`, deaths, kills). The status uses r.',
+  '- **Stuck episodes:** pros are assumed to have none (the definition is a bot-side pathing failure), so the bot value is the difference.',
+  '- The thresholds are judgement calls, chosen so that two halves of the pro data would be "close" for most metrics; they are not statistical tests. Small runs (the learned ones have a few rounds) are far too noisy for the status to mean much.',
+  '');
+
+const rules = runs.find((r) => order(r) === 0) || runs[0];
+if (rules) {
+  md.push(`## ${rules.label}: \`${rules.id}\``, '', ...runMarkdown(rules, true));
+  const gaps = rules.metrics.filter((m) => m.status === 'off' || m.status === 'far').sort((a, b) => b.sev - a.sev);
+  md.push('## Biggest gaps (rule brains, by severity)', '', 'Severity is the difference divided by the "off" threshold of its type (heatmaps: (1 - r) / 0.4), so 1.0 is the border between off and far.', '',
+    '| # | Severity | Status | Gap |', '|---|---|---|---|');
+  gaps.slice(0, 15).forEach((m, i) => md.push(`| ${i + 1} | ${m.sev.toFixed(1)} | ${BADGE[m.status]} | ${esc(m.group)}: ${esc(gapText(m))} |`));
+  md.push('');
+}
+const others = runs.filter((r) => r !== rules);
+if (others.length) {
+  md.push('## Learned runs (smoke model)', '', 'The learned brain in `web/data/brain/model.json` is a smoke-test model, so these runs only show that the learned path runs end to end. Summary of the rows that are not "close":', '');
+  for (const r of others) {
+    md.push(`### ${r.label}: \`${r.id}\``, '', ...runMarkdown(r, false));
+    const bad = r.metrics.filter((m) => m.status === 'off' || m.status === 'far').sort((a, b) => b.sev - a.sev).slice(0, 8);
+    for (const m of bad) md.push(`- ${BADGE[m.status]}: ${m.group}: ${gapText(m)}`);
+    md.push('');
+  }
+}
+md.push('![scorecard](img/scorecard_desktop.png)', '![scorecard on a phone](img/scorecard_mobile.png)', '![blind test](img/blindtest.png)', '');
+md.push(blindTestSection(await tryJSON('web/data/sim_replays/index.json'), await tryJSON('web/data/replays/index.json')));
+md.push('## Regenerate', '', '```',
+  'node tools/simulate.mjs --scenario full_round_rifles --rounds 100 --seed 1 --out web/data/sim/sim_rules.json --quiet   # and the learned runs, see docs/SIM.md',
+  'node tools/scorecard.mjs',
+  'node tools/export_sim_replays.mjs',
+  'NODE_PATH=/opt/node22/lib/node_modules node tests/scorecard_smoke.mjs [--shots docs/img]', '```', '');
+await fs.writeFile(resolve(root, 'docs/SCORECARD.md'), md.join('\n'));
+for (const r of runs) console.log(`${r.id}: ${r.counts.close} close, ${r.counts.off} off, ${r.counts.far} far (${r.counts.total})`);
+console.log('wrote web/data/sim/scorecard.json, docs/SCORECARD.md');
