@@ -410,7 +410,7 @@ export class TPlanner {
   // no target any more (as pro rounds without a commit: T_known 0, the distance to the nearer site)
   facts(p) {
     const w = this.w, P = this.b.plan;
-    if (!P || P.phase === 'planted' || !P.site) return null;
+    if (!P || P.phase === 'planted' || !P.site || w.bomb.state === 'planted') return null;
     const FF = w.ctx.ctplans && w.ctx.ctplans.fields;
     const fd = (s) => { const v = FF && p.ai != null && p.ai >= 0 ? FF[s][p.ai] : 3000; return Number.isFinite(v) ? v : 3000; };
     if (P.save) return { T_known: 0, T_to_entry: Infinity, T_dist: Math.min(fd('A'), fd('B')) };
