@@ -5,13 +5,19 @@ Source: Hugging Face dataset `ArnieRamesh/CounterStrike-Dataset` (not gated, **C
 Code: `cs2bot/data/{download,load,export_replays,sanity}.py`, tests in `tests/test_data.py`.
 
 ```
-python -m cs2bot.data.download --out /home/user/cs2-data/hf --extra 200   # ~7.15 GB, resumable
-python -m cs2bot.data.sanity > /home/user/cs2-data/processed/sanity.json    # all checks below (~12 min)
+export CS2BOT_DATA=~/cs2-data     # root for everything outside git (default if unset); see cs2bot/paths.py
+python -m cs2bot.data.download --extra 200      # ~7.15 GB; skips files that already exist (not re-validated)
+mkdir -p "$CS2BOT_DATA/processed"
+python -m cs2bot.data.sanity > "$CS2BOT_DATA/processed/sanity.json"    # all checks below (~12 min)
 python -m cs2bot.data.export_replays                                       # web/data/replays (11.5 MB)
 python -m pytest tests/test_data.py
 ```
 
-## What was downloaded (`/home/user/cs2-data/hf`)
+## Pinned revision
+
+Every number in `docs/` was measured on dataset commit `4a431fb0123d1c8deb11059cca56d5cdc326232f` of `ArnieRamesh/CounterStrike-Dataset` (`cs2bot.data.download.REVISION`). `download` fetches both files and the `labels/` listing at that commit and writes it to `$CS2_HF_DIR/REVISION`; `--revision` overrides it. `tests/test_data.py::test_dataset_revision_matches_pin` compares the commit recorded by `huggingface_hub` for each downloaded file with the pin, so data from a changed upstream fails the test instead of silently shifting the numbers. The 200 extras are the first 200 ids at that commit.
+
+## What was downloaded (`$CS2BOT_DATA/hf`)
 
 | Part | Files | Bytes |
 |---|---|---|
@@ -23,9 +29,9 @@ python -m pytest tests/test_data.py
 | extra: actions | 200 | 880,870,316 |
 | extra: events | 200 | 26,164,118 |
 | `metadata/{matches,rounds,clips}.parquet`, `releases/1k/{matches,train,val,test}.parquet` | 7 | 795,031 |
-| **Total on disk** | 607 | **7,153,314,780 (7.15 GB)** |
+| **Total on disk** | 767 (768 with `extra_matches.json`; `.cache/` not counted) | **7,153,314,780 (7.15 GB)** (includes `.cache/` metadata and `extra_matches.json`) |
 
-1k core (40 matches) = 1.471 GB; extras (200 matches, no visibility) = 5.68 GB. The extra ids are the first 200 by sorted match id among `labels/map=de_dust2/` ids not in any release manifest; the list is saved in `/home/user/cs2-data/hf/extra_matches.json`. The extras are part of the unfinished 10k release, have no official split or clip metadata and may change; they get split `extra`.
+1k core (40 matches) = 1.471 GB; extras (200 matches, no visibility) = 5.68 GB. The extra ids are the first 200 by sorted match id among `labels/map=de_dust2/` ids not in any release manifest; the list is saved in `$CS2BOT_DATA/hf/extra_matches.json`. The extras are part of the unfinished 10k release, have no official split or clip metadata and may change; they get split `extra`.
 
 ### Splits (1k release, Dust2)
 | split | matches | rounds (present in states) | rows (tick x player) | ticks |

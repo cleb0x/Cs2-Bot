@@ -29,6 +29,7 @@ The rule applies to every part of the bot, not only flashes and aim: perception,
 
 ## Workflow
 
+- Setup, prerequisites (Python venv, Node 22, Playwright) and where data lives: `docs/SETUP.md`. Local data paths come from `cs2bot/paths.py` (`CS2BOT_DATA`), never hard-coded.
 - Each piece of work lands as its own branch and pull request.
 - Run the relevant tests before opening one:
   - Python: `pytest tests/`

@@ -206,7 +206,7 @@ The smoke run is meant to prove that the pipeline learns, nothing more.
 ```bash
 python -m cs2bot.brain.dataset --matches 0312516b8d 21e79c0028 226d3b421f 22cf775ba9 273d7f8c27 2b2b1b87de 2762714ec0 41bcd2c602 16d22dd71d b2303576eb   # 36 s
 python -m cs2bot.brain.train --smoke --config cs2bot/brain/configs/smoke.json --threads 2
-python -m cs2bot.brain.evaluate --ckpt /home/user/cs2-data/processed/brain/runs/smoke/checkpoint_best.pt --split test --out .../eval_test.json   # and --split val
+python -m cs2bot.brain.evaluate --ckpt $CS2BOT_DATA/processed/brain/runs/smoke/checkpoint_best.pt --split test --out .../eval_test.json   # and --split val
 python -m cs2bot.brain.export --ckpt .../checkpoint_best.pt --eval .../eval_val.json .../eval_test.json
 ```
 
@@ -341,19 +341,20 @@ Notes for the simulator:
 
 ## Train it on your machine
 
-Everything below runs from the repository root with the project venv. Paths default to `/home/user/cs2-data/...`; set `CS2_HF_DIR` (raw data) and `CS2_BRAIN_DIR` (brain outputs) or pass `--data-dir`/`--out` if your layout differs.
+Everything below runs from the repository root with the project venv. Paths default to `$CS2BOT_DATA/...` (default `~/cs2-data`; see `cs2bot/paths.py`); set `CS2_HF_DIR` (raw data) and `CS2_BRAIN_DIR` (brain outputs) or pass `--data-dir`/`--out` if your layout differs.
 
 ```bash
-export AWPY_DATA_DIR=/home/user/cs2-data/awpy-data      # awpy map data, release 2000951
+export CS2BOT_DATA=~/cs2-data                    # default root of data outside git
+export AWPY_DATA_DIR=$CS2BOT_DATA/awpy-data      # awpy map data, release 2000951 (default)
 # 1. features for all 40 official 1k matches (train 30 / val 5 / test 5)
 python -m cs2bot.brain.dataset --threads 4
 # 2. train (auto-detects CUDA / MPS / CPU; AMP on CUDA)
 python -m cs2bot.brain.train --config cs2bot/brain/configs/full.json
 # 3. metrics on val and test, plus the scenario probes
-python -m cs2bot.brain.evaluate --ckpt /home/user/cs2-data/processed/brain/runs/full/checkpoint_best.pt --split val  --out /home/user/cs2-data/processed/brain/runs/full/eval_val.json
-python -m cs2bot.brain.evaluate --ckpt /home/user/cs2-data/processed/brain/runs/full/checkpoint_best.pt --split test --out /home/user/cs2-data/processed/brain/runs/full/eval_test.json
+python -m cs2bot.brain.evaluate --ckpt $CS2BOT_DATA/processed/brain/runs/full/checkpoint_best.pt --split val  --out $CS2BOT_DATA/processed/brain/runs/full/eval_val.json
+python -m cs2bot.brain.evaluate --ckpt $CS2BOT_DATA/processed/brain/runs/full/checkpoint_best.pt --split test --out $CS2BOT_DATA/processed/brain/runs/full/eval_test.json
 # 4. export into the web app (writes web/data/brain/model.json with "smoke": false), then re-check parity
-python -m cs2bot.brain.export --ckpt /home/user/cs2-data/processed/brain/runs/full/checkpoint_best.pt --eval /home/user/cs2-data/processed/brain/runs/full/eval_val.json
+python -m cs2bot.brain.export --ckpt $CS2BOT_DATA/processed/brain/runs/full/checkpoint_best.pt --eval $CS2BOT_DATA/processed/brain/runs/full/eval_val.json
 python -m cs2bot.brain.fixtures && node tests/brain_parity.mjs && node tests/brain_api.mjs
 ```
 
