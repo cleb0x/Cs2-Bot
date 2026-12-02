@@ -216,6 +216,36 @@ function buildRun(file, S, proHeat, combat) {
       rows.value('Utility', `${side} fire damage to enemies per round`, get(U, `fire_enemy_damage_per_round.${side}`), get(RU, `fire_enemy_damage_per_round.${side}`), 'health damage', 'HP');
     }
   }
+  // movement (docs/SIM.md "Movement"): the runner's movement block (web/js/sim/movestats.js) against the pro block of
+  // web/data/stats/movement.json, computed with the same definitions
+  const MV = S.movement, RM = R.movement;
+  if (MV && RM) {
+    const G = 'Movement';
+    const mk = ['still', 'walk', 'run', 'crouch'];
+    if (MV.modes && RM.modes) rows.vector(G, 'Time share still / walk / run / crouch', mk, mk.map((k) => MV.modes.all[k]), mk.map((k) => RM.modes.all[k]), 'pts', 'alive time at 16 Hz: still < 10 u/s, moving > 30 u/s by crouch / walk key / run', null);
+    const sb = get(MV, 'speed_hist.bins'), sa = get(RM, 'speed_hist.all');
+    if (sb && sa) rows.vector(G, 'Speed distribution (fraction of max speed)', sb.map((b, i) => `${b}-${sb[i + 1] ?? '+'}`), MV.speed_hist.all, sa, 'tv', 'alive time at 16 Hz, horizontal speed / active weapon max speed', null);
+    rows.share(G, 'Walk share of moving time', MV.walk_share_moving, RM.walk_share_moving, 'walk key while moving > 30 u/s (not crouched)');
+    const wb = get(MV, 'walk_share_by_d_eff.bins');
+    if (wb && RM.walk_share_by_d_eff) rows.vector(G, 'Walk share by audible-threat distance d_eff (u)', wb.map((b, i) => `${b}-${wb[i + 1] ?? '+'}`), MV.walk_share_by_d_eff.all, RM.walk_share_by_d_eff.all, 'pts', 'moving, no own contact; d_eff from the team memory (gait.js)', null);
+    rows.quantiles(G, 'Walk episode (s)', get(MV, 'episodes.walk_s'), get(RM, 'episodes.walk_s'), 'stretches of walking >= 0.25 s', 's');
+    rows.quantiles(G, 'Run episode (s)', get(MV, 'episodes.run_s'), get(RM, 'episodes.run_s'), 'stretches of running >= 0.25 s', 's');
+    rows.quantiles(G, 'Hold episode, speed < 20 u/s (s)', get(MV, 'episodes.hold_s'), get(RM, 'episodes.hold_s'), 'stretches >= 0.25 s', 's');
+    rows.quantiles(G, 'Path length / nav shortest path', get(MV, 'path.ratio'), get(RM, 'path.ratio'), '3 s moving windows, same nav code (movestats.js windowGeometry)', null);
+    rows.quantiles(G, 'Corner clearance (u)', get(MV, 'path.corners.all'), get(RM, 'path.corners.all'), 'closest approach to the funnel corners of the shortest path', 'u');
+    rows.share(G, 'Crouched share of calm still time', get(MV, 'crouch_hold.share_calm_still'), get(RM, 'crouch_hold.share_calm_still'), 'still, no enemy seen, not hurt in 3 s, not firing');
+    const pt = ['jump', 'crouch', 'jiggle', 'wide', 'slow', 'stop'];
+    if (get(MV, 'peeks.type_mix') && get(RM, 'peeks.type_mix')) rows.vector(G, 'Peek type mix (exposures)', pt, pt.map((k) => MV.peeks.type_mix[k]), pt.map((k) => RM.peeks.type_mix[k]), 'tv', `line of sight gained while moving (bot n ${get(MV, 'peeks.n')}, pro n ${get(RM, 'peeks.n')})`, null);
+    rows.quantiles(G, 'Peek speed (fraction of max speed at exposure)', get(MV, 'peeks.speed_frac'), get(RM, 'peeks.speed_frac'), 'speed when the line of sight opens', null);
+    rows.quantiles(G, 'Displacement 3 s after a kill (u)', get(MV, 'post_kill.disp_3s'), get(RM, 'post_kill.disp_3s'), `killer moving < 60 u/s at the kill, enemies left (bot n ${get(MV, 'post_kill.n')})`, 'u');
+    rows.share(G, 'Moved > 150 u within 3 s of a kill', get(MV, 'post_kill.share_over_150'), get(RM, 'post_kill.share_over_150'), 'same population');
+    rows.quantiles(G, 'Time of the first contact (s)', get(MV, 'first_contact.all'), get(RM, 'first_contact.all'), 'first damage between the sides', 's');
+    for (const side of ['T', 'CT']) {
+      const bp = get(MV, `first_contact.${side}`) || {}, pp = get(RM, `first_contact.${side}`) || {};
+      const places = Object.keys(pp).filter((k) => pp[k].n_rounds >= 20).sort((a, b) => pp[b].share - pp[a].share);
+      rows.vector(G, `${side}: callout of the first contact (share of rounds)`, places, places.map((k) => (bp[k] ? bp[k].share : 0)), places.map((k) => pp[k].share), 'pts', 'place of that side\'s player in the first damage', null, { side });
+    }
+  }
   // other optional blocks a newer simulator may add: compared leaf by leaf when both sides have them
   for (const k of ['grenades', 'util']) {
     if (S[k] && R[k]) walk('Other', k, S[k], R[k], rows);

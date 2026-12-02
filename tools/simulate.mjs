@@ -7,6 +7,7 @@ import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createSim, makeFileFetch } from '../web/js/sim/index.js';
 import { attachRecorder, Aggregator, proReference } from '../web/js/sim/recorder.js';
+import { attachMoveRecorder, movementSummary, movementReference } from '../web/js/sim/movestats.js';
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const argv = process.argv.slice(2);
@@ -20,15 +21,19 @@ const out = arg('out', null);
 const quiet = flag('quiet');
 
 const sim = await createSim({ base: root + '/web/', fetch: makeFileFetch((p) => fs.readFile(p)) });
+// ablation of the measured gait: --gait-off walk,crouch,corners,peek,afterKill (docs/SIM.md "Movement")
+for (const k of (arg('gait-off', '') || '').split(',').filter(Boolean)) if (sim.ctx.gait) sim.ctx.gait.on[k] = false;
 await sim.setBrain('T', brainT);
 await sim.setBrain('CT', brainCT);
 const agg = new Aggregator(sim.ctx);
 let ticks = 0, simMs = 0;
 const wall0 = performance.now();
 let decideMs = 0, decideN = 0;
+const moveRecs = [];
 for (let i = 0; i < rounds; i++) {
   await sim.loadScenarioByName(scenario, { seed: seed0 + i });
   const rec = attachRecorder(sim.world, { labels: !flag('no-labels') });
+  const mrec = flag('no-movement') ? null : attachMoveRecorder(sim.world, sim.ctx.movement);
   const t0 = performance.now();
   sim.run();
   simMs += performance.now() - t0;
@@ -36,6 +41,7 @@ for (let i = 0; i < rounds; i++) {
   for (const b of sim.world.brainList) if (b.ms) { decideMs += b.ms.total; decideN += b.ms.n; }
   const r = rec.finish();
   agg.add(r);
+  if (mrec) moveRecs.push(mrec.finish());
   if (!quiet) console.log(`round ${i + 1}/${rounds} seed ${seed0 + i}: ${r.winner} ${r.reason} ${r.duration.toFixed(1)} s` + (r.plant_site ? ` plant ${r.plant_site} @ ${r.plant_t.toFixed(1)}` : '') + `, ${r.kills.length} kills`);
 }
 const wall = (performance.now() - wall0) / 1000;
@@ -46,6 +52,7 @@ const summary = agg.summary({
     decide_ms: decideN ? Math.round(decideMs / decideN * 100) / 100 : null, note: 'ms_per_tick includes the recorder (LOS for intent labels at 8 Hz)' },
 });
 summary.reference = proReference(sim.ctx.combat, sim.ctx.proRef, sim.scenario.reference || 'all', sim.ctx.utility);
+if (moveRecs.length) { summary.movement = movementSummary(moveRecs, sim.ctx.nav); summary.reference.movement = movementReference(sim.ctx.movement); }
 if (out) {
   const p = resolve(root, out);
   await fs.mkdir(dirname(p), { recursive: true });
