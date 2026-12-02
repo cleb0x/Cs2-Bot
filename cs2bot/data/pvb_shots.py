@@ -16,6 +16,9 @@ Two parts:
    ticks before the shot. For first bullets (no recoil) of real hits on moving victims (> 150 u/s) the miss distance of
    the view ray to the victim's body axis is smallest with the victim LAG_TICKS ticks back; that delay is stored as
    `lag_ticks` and the recoil offsets are measured against the victim at that delay.
+4. Measured hitbox layout: for the same hits (victim at the measured delay, bullet ray = view + recoil), the height above
+   the victim's feet at which the ray passes his body axis, per hitgroup and stance; the medians place the hitbox capsules
+   of web/js/sim/shotmodel.js (the recorded positions and views define the frame the bullets are traced in).
 Also stored as the reference for the validation: real hits per gun shot and head share of bullet hurts (train).
 """
 from __future__ import annotations
@@ -120,7 +123,7 @@ def measure(weapons_json: dict, split: str = "train") -> tuple[pd.DataFrame, dic
             except KeyError:
                 continue
             # view delay scan on first bullets at moving victims
-            if r.k == 1 and np.hypot(v.vel_x, v.vel_y) > 150:
+            if not LAG_FOR_RECOIL[0] and r.k == 1 and np.hypot(v.vel_x, v.vel_y) > 150:
                 o = np.array([a.pos_x, a.pos_y, a.pos_z + 64 - 18 * a.duck_amount])
                 dd = _ray(a.yaw, a.pitch)
                 for lag in LAGS:
@@ -134,9 +137,43 @@ def measure(weapons_json: dict, split: str = "train") -> tuple[pd.DataFrame, dic
             dx, dy, dz = v.pos_x - a.pos_x, v.pos_y - a.pos_y, vz - ez
             yaw_to = np.degrees(np.arctan2(dy, dx))
             pit_to = -np.degrees(np.arctan2(dz, np.hypot(dx, dy)))
-            rows.append((int(r.weapon_id), r.cat, int(r.k), (yaw_to - a.yaw + 180) % 360 - 180, pit_to - a.pitch, float(np.hypot(dx, dy))))
+            hz = np.nan
+            if LAG_FOR_RECOIL[0] and REC_TABLE[0] is not None:
+                # height above the victim's feet where the bullet ray (view + measured recoil) passes his body axis
+                dp, dyw = _recoil(REC_TABLE[0], weapons_json, int(r.weapon_id), int(r.k))
+                d3 = _ray(a.yaw + dyw, a.pitch + dp)
+                o = np.array([a.pos_x, a.pos_y, ez])
+                h2 = d3[0] ** 2 + d3[1] ** 2
+                tt = ((v.pos_x - o[0]) * d3[0] + (v.pos_y - o[1]) * d3[1]) / max(h2, 1e-9)
+                hz = float(o[2] + d3[2] * tt - v.pos_z)
+            rows.append((int(r.weapon_id), r.cat, int(r.k), (yaw_to - a.yaw + 180) % 360 - 180, pit_to - a.pitch, float(np.hypot(dx, dy)),
+                         r.hitgroup, float(v.duck_amount), hz))
         print(f"{mid}: {len(m)} bullet hits", flush=True)
-    return pd.DataFrame(rows, columns=["w", "cat", "k", "dyaw", "dpitch", "dist"]), ref
+    return pd.DataFrame(rows, columns=["w", "cat", "k", "dyaw", "dpitch", "dist", "hg", "duck", "hz"]), ref
+
+
+REC_TABLE = [None]
+
+
+def _recoil(rec, weapons_json, w, k):
+    if k <= 1:
+        return 0.0, 0.0
+    i = next((j for j, b in enumerate(rec["bins"]) if k <= b), len(rec["bins"]) - 1)
+    for t in (rec["by_weapon"].get(str(w)), rec["by_category"].get(weapons_json[str(w)]["category"])):
+        if t and t["rows"][i][2] is not None:
+            return t["rows"][i][2], t["rows"][i][3]
+    return 0.0, 0.0
+
+
+def hitbox_heights(df: pd.DataFrame) -> dict:
+    """Median ray height (u above the feet) at the body axis per hitgroup and stance, rifle hits."""
+    g = df[(df.cat == "rifle") & df.hz.notna()].copy()
+    g["grp"] = g.hg.map(lambda h: "arm" if "arm" in h else "leg" if "leg" in h else "chest" if h == "neck" else h)
+    out = {}
+    for stance, m in (("stand", g.duck < 0.5), ("crouch", g.duck >= 0.5)):
+        x = g[m].groupby("grp").hz.agg(["median", "size"])
+        out[stance] = {k: {"z": round(float(x.loc[k, "median"]), 2), "n": int(x.loc[k, "size"])} for k in x.index}
+    return out
 
 
 def recoil_table(df: pd.DataFrame) -> dict:
@@ -179,10 +216,16 @@ def main(argv=None):
     LAG_FOR_RECOIL[0] = lag
     df, ref = measure(weapons)
     rec = recoil_table(df)
+    # third pass: hit heights with the final recoil table (view + recoil ray at the lag-compensated victim)
+    REC_TABLE[0] = rec
+    df3, _ = measure(weapons)
+    hb = hitbox_heights(df3)
+    print("hitbox heights:", hb, flush=True)
     res = {
         "version": 1, "source": "python -m cs2bot.data.pvb_shots (train split, 30 matches, 64 Hz)",
         "accuracy": acc,
         "lag_ticks": int(lag),
+        "hitbox_z": hb,
         "lag_scan": {str(d): {"median_miss_u": v[0], "n": v[1]} for d, v in lag_curve.items()},
         "recoil": rec,
         "reference_train": {c: {"shots": ref["shots"][c], "hits": ref["hits"][c],
@@ -193,6 +236,9 @@ def main(argv=None):
             "recoil": "rows [k_bin, n_hits, d_pitch_deg, d_yaw_deg, pitch_iqr_deg]: median (target - view) angle of bullet hits at "
                       "shot k of a pull minus the k = 1 median; the bullet goes to view + (d_pitch, d_yaw); pitch > 0 is down. "
                       f"Bins with fewer than {MIN_N} hits are null (use the category).",
+            "hitbox_z": "median height above the feet (u) at which the bullet ray (recorded view + measured recoil) passes the victim's "
+                        "body axis, victim lag_ticks back, per hitgroup (neck counted as chest) and stance (duck_amount >= 0.5), rifle "
+                        "hits of the train split; places the hitbox capsules (web/js/sim/shotmodel.js)",
             "lag_ticks": "view delay: the victim is taken lag_ticks 64 Hz ticks before the shot (lag compensation), the delay that "
                          "minimises the median distance of the first-bullet view ray to the body axis of moving (> 150 u/s) victims "
                          "of real hits (lag_scan)",

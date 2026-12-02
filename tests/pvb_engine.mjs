@@ -191,15 +191,17 @@ await test('recorded shots: traced from the recorded view against hitboxes: head
     pvb.run({ until: 0.5 });
     return { hurts, w, shots: pvb.shots };
   };
-  // scoped AWP at the head (inaccuracy 0.002 rad: 1.5 u at 775 u, inside the 4.4 u head capsule)
-  const head = await shoot(0, tgt(64.5));
+  // scoped AWP at the centre of the (measured) head capsule (inaccuracy 0.002 rad: 1.5 u at 775 u)
+  const zOf = (g) => sm.layout.stand.find((c) => c[0] === g)[1][2];
+  const zBot = ctx.nav.nearest(...LONG_CT, 300).z;
+  const head = await shoot(0, tgt(zOf('head') + zBot - LONG_CT[2]));
   assert.equal(head.hurts.length, 1, 'head shot hits');
   assert.equal(head.hurts[0].hitgroup, 'head');
   assert.equal(head.hurts[0].dmg, 100, 'an AWP head shot kills');
   assert.ok(head.w.events.some((e) => e.type === 'kill' && e.pid === 5 && e.attacker === 0));
   assert.equal(head.w.reason, 'ct_killed', 'the pros win when the bots are all dead');
   // chest with a Desert Eagle (inaccuracy 0.0042 rad standing: 3.3 u at 775 u, inside the 7.5 u chest capsule): CS armor formula
-  const chest = await shoot(0, tgt(49), 1);
+  const chest = await shoot(0, tgt(zOf('chest') + zBot - LONG_CT[2]), 1);
   assert.equal(chest.hurts.length, 1);
   assert.equal(chest.hurts[0].hitgroup, 'chest');
   const dist = chest.shots[0].hits[0].dist;
@@ -237,7 +239,10 @@ await test('shot model: recoil offsets, CS inaccuracy rule, capsule ray test, la
   assert.ok(Math.abs(rayCapsule([0, 0, 0], [1, 0, 0], [10, 0, -5], [10, 0, 5], 2) - 8) < 1e-9);
   assert.equal(rayCapsule([0, 0, 0], [1, 0, 0], [10, 5, -5], [10, 5, 5], 2), -1);
   const hb = hitboxes({ x: 0, y: 0, z: 0, yaw: 0, ducking: false });
-  assert.ok(hb.some((c) => c.g === 'head' && c.a[2] > 60) && hitboxes({ x: 0, y: 0, z: 0, yaw: 0, ducking: true }).every((c) => Math.max(c.a[2], c.b[2]) < 55));
+  const hbs = sm.hitboxes({ x: 0, y: 0, z: 0, yaw: 0, ducking: false }), hbc = sm.hitboxes({ x: 0, y: 0, z: 0, yaw: 0, ducking: true });
+  const top = (set, g) => Math.max(...set.filter((c) => c.g === g).map((c) => Math.max(c.a[2], c.b[2]) + c.r));
+  assert.ok(hb.length === hbs.length && top(hbs, 'head') > 62 && top(hbs, 'head') < 72 && top(hbc, 'head') < 56, `head top ${top(hbs, 'head')} / ${top(hbc, 'head')}`);
+  assert.ok(top(hbs, 'chest') > top(hbs, 'stomach') && top(hbs, 'stomach') > top(hbs, 'leg') - 1);
   assert.ok(Number.isInteger(smJson.lag_ticks) && smJson.lag_ticks >= 0 && smJson.lag_ticks <= 12);
   console.log(`     AK spray offset at shot 8: ${r8.map((v) => v.toFixed(2)).join(', ')} deg; lag compensation ${smJson.lag_ticks} ticks`);
 });

@@ -179,6 +179,8 @@ export class PvbRound {
     this.sm = opts.shotModel;
     if (!this.sm) throw new Error('pvb: opts.shotModel is required (makeShotModel)');
     this.frameEvery = opts.frameEvery ?? 8;          // 8 Hz frames for the metrics (positions, places, LOS for labels)
+    this.yieldMs = opts.yieldMs ?? 0;                 // UI: yield to the event loop during the replay phase every yieldMs
+    this.stale = opts.stale || null;                  // UI: () => true aborts init() (a newer run was started)
     this.rng = makeRng((this.seed * 2654435761) >>> 0).fork('pvb-shots');
     this.handedOver = false;
     this.frames = [];
@@ -197,7 +199,20 @@ export class PvbRound {
     sim.loadScenario(sc, { seed: this.seed });
     sim.onBuild = null;
     const w = this.w;
-    while (w.t < this.start - 1e-9 && !w.over) sim.step(1);
+    // replay phase: perception at 16 Hz (the rate of the brain's knowledge dataset, docs/BRAIN.md) instead of 32 Hz
+    const pe = w.perceptionEvery;
+    w.perceptionEvery = Math.max(pe, 4);
+    const now = () => (typeof performance !== 'undefined' ? performance.now() : Date.now());
+    let t0 = now();
+    while (w.t < this.start - 1e-9 && !w.over) {
+      sim.step(1);
+      if (this.yieldMs && now() - t0 > this.yieldMs) {
+        await new Promise((r) => setTimeout(r, 0));
+        if (this.stale && this.stale()) return this;
+        t0 = now();
+      }
+    }
+    w.perceptionEvery = pe;
     await this._handOver();
     return this;
   }
@@ -340,7 +355,10 @@ export class PvbRound {
     if (p.team === 'CT') p.has_defuser = !!(s.flags & 32);
     if (s.weapon && w.ctx.weapons[String(s.weapon)]) p.weapon_id = s.weapon;
     p.grounded = Math.abs(s.vz) < 60;
-    if ((w.tick & 3) === 0 || p.ai == null) { const q = w.nav.nearest(p.x, p.y, p.z, 250); if (q) p.ai = q.ai; }
+    if ((w.tick & 7) === 0 || p.ai == null) {    // nav area (place names), 8 Hz: the containing area, else the nearest
+      const ai = w.nav.findArea(p.x, p.y, p.z, 64);
+      if (ai >= 0) p.ai = ai; else { const q = w.nav.nearest(p.x, p.y, p.z, 250); if (q) p.ai = q.ai; }
+    }
   }
 
   _act(p) {

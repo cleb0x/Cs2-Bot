@@ -19,41 +19,50 @@
 // 4. Lag compensation: the target is where it was `lagTicks` ticks before the shot (measured, shot_model.json lag_ticks),
 //    as the game rewinds the victim to what the shooter saw (the caller passes those positions as `targets`).
 // 5. Trace: a ray from the eye against the map geometry (los.intersect; no penetration, smokes do not stop bullets) and
-//    the targets' hitbox capsules (HITBOXES, approximations of the CS2 player hitboxes for standing and crouching);
+//    the targets' hitbox capsules (hitboxLayout: heights measured from real hits, widths approximating CS2 hitboxes);
 //    the first capsule before the wall is the hit and its hitgroup drives the normal damage formula.
 
 const D2R = Math.PI / 180;
 export const GUN_CATS = ['pistol', 'smg', 'rifle', 'sniper', 'shotgun', 'mg'];
 
 // Hitbox capsules in the player's frame: [hitgroup, [fwd, right, up] start, [fwd, right, up] end, radius], feet at 0.
-// Approximations of the CS2 player model hitboxes (no game-file source in this repo): standing height 72, eye 64;
-// crouched height 54, eye 46. Arms in a rifle-holding pose. Checked against real hits (docs/PROS_VS_BOTS.md "Validation").
-const LIMBS = (s) => [
-  ['arm', [2, 8.5 * s, 0], [8, 8 * s, -10], 3.0],
-  ['arm', [8, 8 * s, -10], [16, 3 * s, -5], 2.6],
-];
-export const HITBOXES = {
-  stand: [
-    ['head', [0.5, 0, 61.5], [1.5, 0, 66.5], 4.4],
-    ['chest', [0, 0, 57], [0.3, 0, 60], 3.4],                 // neck: CS2 neck damage = chest multiplier
-    ['chest', [0, 0, 44.5], [0.5, 0, 55], 7.5],
-    ['stomach', [0, 0, 33], [0, 0, 43], 6.6],
-    ...[1, -1].flatMap((s) => LIMBS(s).map(([g, a, b, r]) => [g, [a[0], a[1], a[2] + 55], [b[0], b[1], b[2] + 55], r])),
-    ...[1, -1].flatMap((s) => [['leg', [0, 4.5 * s, 34], [1, 5.5 * s, 18], 4.6], ['leg', [1, 5.5 * s, 18], [-1, 5.5 * s, 3], 3.6]]),
-  ],
-  crouch: [
-    ['head', [2.5, 0, 43.5], [3.5, 0, 48.5], 4.4],
-    ['chest', [2, 0, 39.5], [2.3, 0, 42], 3.4],
-    ['chest', [3, 0, 30], [2, 0, 38.5], 7.5],
-    ['stomach', [0.5, 0, 20.5], [2, 0, 29.5], 6.6],
-    ...[1, -1].flatMap((s) => LIMBS(s).map(([g, a, b, r]) => [g, [a[0] + 2, a[1], a[2] + 38], [b[0] + 2, b[1], b[2] + 38], r])),
-    ...[1, -1].flatMap((s) => [['leg', [0, 4.5 * s, 21], [13, 5.5 * s, 17], 4.6], ['leg', [13, 5.5 * s, 17], [8, 5.5 * s, 2], 3.6]]),
-  ],
+// The heights come from the data (shot_model.json `hitbox_z`: the median height above the feet at which real bullet
+// hits of each hitgroup pass the victim's body axis, per stance); hitgroups meet half-way between those medians. Widths
+// (shoulders 18.6 u, limb radii 2.6-4.6 u) are approximations of the CS2 player hitboxes (no game-file source here).
+export const DEFAULT_HITBOX_Z = {     // fallback = the val+test medians (rifle hits), used only without shot_model.json
+  stand: { head: { z: 61.2 }, chest: { z: 53.2 }, stomach: { z: 44.1 }, arm: { z: 51.8 }, leg: { z: 30.0 } },
+  crouch: { head: { z: 47.6 }, chest: { z: 42.0 }, stomach: { z: 32.9 }, arm: { z: 38.8 }, leg: { z: 21.0 } },
 };
+const HALF_WIDTH = 9.3;               // half of the shoulder width (u)
+
+export function hitboxLayout(hz = DEFAULT_HITBOX_Z) {
+  const one = (z, crouch) => {
+    const g = (k, d) => (z[k] && Number.isFinite(z[k].z) ? z[k].z : d);
+    const H = g('head', crouch ? 47.6 : 61.2), C = g('chest', crouch ? 42 : 53.2), S = g('stomach', crouch ? 32.9 : 44.1);
+    const A = g('arm', crouch ? 38.8 : 51.8), L = g('leg', crouch ? 21 : 30);
+    const b1 = (H + C) / 2, b2 = (C + S) / 2, b3 = (S + L) / 2;
+    const rh = Math.max(3.5, Math.min(5.5, H - b1));
+    const rc = Math.max(2.5, (b1 - b2) / 2), rs = Math.max(2.5, (b2 - b3) / 2);
+    const cc = (b1 + b2) / 2, cs = (b2 + b3) / 2;
+    const out = [
+      ['head', [0.5, -0.8, H], [0.5, 0.8, H], rh],
+      ['chest', [0, -(HALF_WIDTH - rc), cc], [0, HALF_WIDTH - rc, cc], rc],
+      ['stomach', [0, -Math.max(0, HALF_WIDTH - 1 - rs), cs], [0, Math.max(0, HALF_WIDTH - 1 - rs), cs], rs],
+    ];
+    for (const sd of [1, -1]) {
+      out.push(['arm', [1, sd * 9.5, A + 4], [6, sd * 10.5, A - 5], 3.0], ['arm', [6, sd * 10.5, A - 5], [14, sd * 4, A - 1], 2.6]);
+      const knee = crouch ? [12, sd * 5, Math.max(8, b3 - 9)] : [1, sd * 5, 19];
+      out.push(['leg', [0, sd * 4.5, b3 - 4.6], knee, 4.6], ['leg', knee, [crouch ? 8 : -1, sd * 5, 3.6], 3.6]);
+    }
+    return out;
+  };
+  return { stand: one(hz.stand || {}, false), crouch: one(hz.crouch || {}, true) };
+}
+export const HITBOXES = hitboxLayout();
 
 // World-space capsules of a player { x, y, z, yaw, ducking }.
-export function hitboxes(p) {
-  const set = p.ducking ? HITBOXES.crouch : HITBOXES.stand;
+export function hitboxes(p, layout = HITBOXES) {
+  const set = p.ducking ? layout.crouch : layout.stand;
   const c = Math.cos(p.yaw * D2R), s = Math.sin(p.yaw * D2R);
   // forward (c, s), right (s, -c)
   const W = (q) => [p.x + q[0] * c + q[1] * s, p.y + q[0] * s - q[1] * c, p.z + q[2]];
@@ -200,7 +209,7 @@ export function makeShotModel(weapons, model) {
         if (along < -60 || along > wall + 60) continue;
         const px = cx - along * d[0], py = cy - along * d[1], pz = cz - along * d[2];
         if (px * px + py * py + pz * pz > 3600) continue;
-        for (const c of hitboxes(tg)) {
+        for (const c of hitboxes(tg, layout)) {
           const t = rayCapsule([ox, oy, oz], d, c.a, c.b, c.r);
           if (t >= 0 && t < wall && (!best || t < best.dist)) best = { pid: tg.pid, hitgroup: c.g, dist: t, bullet: b };
         }
@@ -212,5 +221,6 @@ export function makeShotModel(weapons, model) {
 
   // measured view delay (lag compensation): targets are taken where they were lagTicks 64 Hz ticks before the shot
   const lagTicks = model && Number.isInteger(model.lag_ticks) ? model.lag_ticks : 0;
-  return { accuracy, recoil, inaccuracy, tracker, resolve, lagTicks, isGun: (id) => { const w = W(id); return !!w && GUN_CATS.includes(w.category); } };
+  const layout = hitboxLayout((model && model.hitbox_z) || DEFAULT_HITBOX_Z);
+  return { accuracy, recoil, inaccuracy, tracker, resolve, lagTicks, layout, hitboxes: (p) => hitboxes(p, layout), isGun: (id) => { const w = W(id); return !!w && GUN_CATS.includes(w.category); } };
 }
