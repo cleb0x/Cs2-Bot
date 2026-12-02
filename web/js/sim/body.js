@@ -14,15 +14,60 @@ import { quantileFn } from './rng.js';
 const D2R = Math.PI / 180, R2D = 180 / Math.PI;
 const wrap = wrap180;
 const AIMED_DEG = 5;              // 'already aimed' / time-to-aim threshold (combat.json time_to_aim_ms)
-// chance to turn away from a flash in front: thrower and teammates (called), enemies who see it coming.
-// Calibrated so that blinded teammates / enemies per flash come close to utility.json (docs/SIM.md).
 // bursts and sprays: keep firing while the error is <= max(errMult x the fire threshold, minDeg); after a kill or loss
 // of sight `tail` more bullets (+1 with chance tailP: ~0.2-0.3 s to react to it at 600 rpm), never beyond the planned
 // pull length (calibrated toward the measured rifle pull lengths, combat.json burst)
 export const SPRAY_HOLD = { errMult: 2.5, minDeg: 6, tail: 2, tailP: 0.5 };
 // crosshair-placement spring (rad/s, critically damped): a 30 deg change of angle is within 5 deg after ~0.22 s
 export const PLACE_OMEGA = 15;
-export const FLASH_AVOID = { team: 0.85, enemy: 0.7, dodge: 0.75, dodgeFight: 0.3 };
+
+// Grenade reactions (docs/SIM.md "Grenade reactions"): the mechanism a player goes through, with every parameter
+// measured from the 64 Hz pro data by cs2bot/stats/build_behaviour.py (web/data/stats/behaviour.json,
+// flash.mechanism / dodge.mechanism / flash.*_deg|_s knots). A flash is perceived by sight of the projectile or by
+// the thrower's call; after a reaction delay (lognormal, fitted with the pops that came first as censoring) the player
+// turns away if the blind time he would get with his current view exceeds his tolerance (logistic, fitted jointly);
+// early perceivers start the turn the measured lead before the pop; the turn ends the measured angle away from the
+// pop point and he turns back the measured delay after it. The thrower knows when his flash pops: no perception
+// delay; he turns the measured thrower lead before the pop if the blind time exceeds his own tolerance (logistic fitted
+// on pro throwers, flash.thrower). Nobody turns for a pop that would not blind him at all (no line of sight). The same
+// delay structure drives a step away from a molotov / HE landing within reach. DEFAULT_REACTIONS mirrors
+// behaviour.json (tests/sim_engine.mjs checks it); the world context's `behaviour` (that file) is used when loaded.
+export const DEFAULT_REACTIONS = {
+  flash: {
+    reaction_s: { median: 0.553, sigma: 1.4888 }, tolerance_blind_s: { a: 3.2249, s: 0.6243 },
+    lead_before_pop_s: { p2: 0.1875, p10: 0.2812, p25: 0.3906, p50: 0.5156, p75: 0.7344, p90: 1.0312, p98: 1.525 },
+    theta_after_turn_deg: { p2: 71.694, p10: 89.7564, p25: 107.208, p50: 125.6302, p75: 145.1211, p90: 167.7909, p98: 179.7377 },
+    turn_back_after_pop_s: { p2: 0, p10: 0, p25: 0.0312, p50: 0.1562, p75: 0.2812, p90: 0.6406, p98: 1.4634 },
+    thrower: {
+      tolerance_blind_s: { a: 1.324, s: 2.2122 },
+      lead_before_pop_s: { p2: 0.1875, p10: 0.2969, p25: 0.4531, p50: 0.7344, p75: 1.25, p90: 1.5469, p98: 1.625 },
+    },
+  },
+  dodge: { reaction_s: { median: 1.4299, sigma: 1.3771 } },
+};
+const KN = [[0, 'p2'], [0.1, 'p10'], [0.25, 'p25'], [0.5, 'p50'], [0.75, 'p75'], [0.9, 'p90'], [1, 'p98']];
+// reaction model from behaviour.json (or the defaults): lognormal / logistic draws and quantile functions
+export function makeReactionModel(B) {
+  const F = (B && B.flash && B.flash.mechanism) ? {
+    reaction_s: B.flash.mechanism.reaction_s, tolerance_blind_s: B.flash.mechanism.tolerance_blind_s, lead_before_pop_s: B.flash.mechanism.lead_before_pop_s,
+    theta_after_turn_deg: B.flash.theta_after_turn_deg, turn_back_after_pop_s: B.flash.turn_back_after_pop_s,
+    thrower: B.flash.thrower ? { tolerance_blind_s: B.flash.thrower.tolerance_blind_s, lead_before_pop_s: B.flash.thrower.lead_before_pop_s } : DEFAULT_REACTIONS.flash.thrower,
+  } : DEFAULT_REACTIONS.flash;
+  const D = (B && B.dodge && B.dodge.mechanism) ? { reaction_s: B.dodge.mechanism.reaction_s } : DEFAULT_REACTIONS.dodge;
+  const qf = (q) => quantileFn(KN.map(([u, k]) => [u, q[k]]));
+  const logn = (r) => (rng) => r.median * Math.exp(r.sigma * rng.normal(0, 1));
+  const logis = (L) => (u) => L.a + L.s * Math.log(Math.max(1e-9, u) / Math.max(1e-9, 1 - u));   // inverse logistic CDF
+  return {
+    flash: {
+      rt: logn(F.reaction_s), tol: logis(F.tolerance_blind_s),
+      lead: qf(F.lead_before_pop_s), theta: qf(F.theta_after_turn_deg), back: qf(F.turn_back_after_pop_s),
+      selfTol: logis(F.thrower.tolerance_blind_s), selfLead: qf(F.thrower.lead_before_pop_s),
+    },
+    dodge: { rt: logn(D.reaction_s) },
+  };
+}
+// reach of a molotov / HE for the step away: the fire radius + 40 u, the HE damage radius x 0.7 (as the measurement)
+const DODGE_REACH = { he: 250, molotov: { T: 246, CT: 210 } };
 
 export const CORNER_REACH = 8;    // u: a path corner counts as reached this close (22 without the gait; docs/SIM.md "Movement")
 export const RT_MECH_S = 0.04;   // s, mean simulated mechanical delay (calibration: the realized reaction given aimed / flick matches combat.json)
@@ -82,6 +127,8 @@ export class Body {
     this.peekState = null;
     this.hurtBy = null;
     this.flashedAt = -1e9;
+    this.nadePlans = [];             // perceived grenades in flight: reactions in progress
+    this.avoidFlash = null; this.dodge = null; this.fastUntil = -1;
     this.fireEpoch = 0;
     this.log = { reactions: [] };
   }
@@ -112,25 +159,63 @@ export class Body {
 
   onFlash(dur) { this.flashedAt = this.w.t; this.flashDur = dur; }
 
-  // a flash will pop in WARN_S s in front of this player: turn away (yaw 110 deg off the flash), unless he is
-  // fighting. Teammates of the thrower ('flash out' call) do it with P_TEAM, enemies who see the grenade with P_ENEMY.
-  onFlashIncoming(g, yawTo, own) {
-    if (this.target != null) return;
-    if (this.rng() >= (own ? FLASH_AVOID.team : FLASH_AVOID.enemy)) return;
-    const rel = wrap(this.p.yaw - yawTo);
-    // already facing at least 110 deg away: keep the view; else turn to 110 deg off on the nearer side
-    this.avoidFlash = { yaw: Math.abs(rel) >= 110 ? this.p.yaw : wrap(yawTo + (rel >= 0 ? 1 : -1) * 110), until: g.t_det + 0.2 };
-    // an enemy who sees it coming also steps back, away from the flash point (out of its line of sight if he can)
-    if (!own && !this.p.planting && !this.p.defusing && !this.cmd.urgent) this.dodge = { x: g.x, y: g.y, until: g.t_det };
+  // A grenade in flight was perceived (grenades.js _perceive): by sight of the projectile or, for a flash of the own
+  // team, by the call. Draw the reaction from the measured distributions; nothing happens before the delay is over.
+  onNadePerceived(g, how) {
+    const w = this.w, R = this.reactions || (this.reactions = w.ctx.reactions || (w.ctx.reactions = makeReactionModel(w.ctx.behaviour)));
+    if (g.kind === 'flash' && g.by === this.p.pid) {
+      // his own flash: he knows when it pops, so no perception delay; the turn starts the thrower lead before the pop
+      const F = R.flash;
+      this.nadePlans.push({ g, how: 'own', kind: 'flash', t: Math.max(w.t, g.t_det - F.selfLead(this.rng())), tol: F.selfTol(this.rng()), theta: F.theta(this.rng()), back: F.back(this.rng()) });
+    } else if (g.kind === 'flash') {
+      const F = R.flash;
+      const rt = F.rt(this.rng), lead = F.lead(this.rng());
+      this.nadePlans.push({ g, how, kind: 'flash', t: Math.max(w.t + rt, g.t_det - lead), tol: F.tol(this.rng()), theta: F.theta(this.rng()), back: F.back(this.rng()) });
+    } else if (how === 'sight' && (g.kind === 'he' || g.kind === 'molotov')) {
+      this.nadePlans.push({ g, how, kind: 'dodge', t: w.t + R.dodge.rt(this.rng) });
+    }
   }
 
-  // a molotov / HE is about to land next to this player: step away from the landing point (not while planting or
-  // defusing; while fighting only with P_FIGHT)
-  onNadeIncoming(g, own) {
-    const p = this.p;
-    if (p.planting || p.defusing || this.cmd.urgent) return;
-    if (this.rng() >= (this.target != null ? FLASH_AVOID.dodgeFight : FLASH_AVOID.dodge)) return;
-    this.dodge = { x: g.x, y: g.y, until: g.t_det + (g.kind === 'he' ? 0.2 : 0.9) };
+  // reactions whose delay is over: a turn away from a flash that would blind him (more than his tolerance) or a step
+  // away from a molotov / HE landing within reach; a player in a fight keeps fighting
+  _nadeReactions() {
+    if (!this.nadePlans.length) return;
+    const w = this.w, p = this.p;
+    for (const pl of this.nadePlans) {
+      if (pl.done || w.t < pl.t) continue;
+      const g = pl.g;
+      if (w.t >= g.t_det) { pl.done = true; continue; }             // popped
+      if (pl.kind === 'flash') {
+        // from the reaction on until the pop: turn away once the view would give a blind above his tolerance (the
+        // view he has now; _desiredAngles also keeps him from turning into it); a player in a fight keeps fighting
+        if (this.target == null && this._flashWouldBlind(pl, p.yaw, p.pitch)) this._startAvoid(pl);
+        continue;
+      }
+      // molotov / HE: one decision when the delay is over
+      pl.done = true;
+      if (this.target != null || p.planting || p.defusing || this.cmd.urgent) continue;
+      const reach = g.kind === 'he' ? DODGE_REACH.he : DODGE_REACH.molotov[g.team];
+      if (Math.hypot(p.x - g.x, p.y - g.y) > reach || Math.abs(p.z - g.z) > 150) continue;
+      this.dodge = { x: g.x, y: g.y, reach: reach + 30, until: g.t_det + 0.3 };
+    }
+    this.nadePlans = this.nadePlans.filter((pl) => !pl.done);
+  }
+
+  // the blind time this flash would give with the view (yaw, pitch) is above the plan's tolerance (and above 0: a pop
+  // without line of sight never makes him turn)
+  _flashWouldBlind(pl, yaw, pitch) {
+    const dur = this.w.nades.flashDuration(this.p, pl.g, yaw, pitch);
+    return dur > 0 && dur >= pl.tol;
+  }
+
+  // turn so that the pop point ends `theta` deg off the view, on the nearer side (keep the view if already further);
+  // hold it until the pop + the measured turn-back delay
+  _startAvoid(pl) {
+    const p = this.p, g = pl.g;
+    const yawTo = Math.atan2(g.y - p.y, g.x - p.x) * R2D;
+    const rel = wrap(p.yaw - yawTo);
+    this.avoidFlash = { yaw: Math.abs(rel) >= pl.theta ? p.yaw : wrap(yawTo + (rel >= 0 ? 1 : -1) * pl.theta), until: g.t_det + pl.back, g, prev: p.yaw };
+    pl.done = true;
   }
 
   shotIndexInPull() {
@@ -146,6 +231,7 @@ export class Body {
     out.mode = this.cmd.mode || 'run';
     out.scope = !!this.cmd.scope;
     this._engagement();
+    this._nadeReactions();
     // an enemy shows up while the grenade is still in hand: keep it and take the gun back
     const th = this.p.throwing;
     if (th && this.target != null && w.t < th.release - 0.15) w.nades.abortThrow(this.p);
@@ -202,11 +288,29 @@ export class Body {
     }
   }
 
+  // the brain's view target, unless it would look into a flash the player knows is about to pop (a due flash plan):
+  // then he turns away from it instead (_startAvoid)
   _desiredAngles() {
+    const d = this._desiredAngles0();
+    if (d.engage || d.fast || this.p.throwing || !this.nadePlans.length) return d;
+    const w = this.w;
+    for (const pl of this.nadePlans) {
+      if (pl.kind !== 'flash' || pl.done || w.t < pl.t || w.t >= pl.g.t_det) continue;
+      if (this._flashWouldBlind(pl, d.ang[0], d.ang[1])) { this._startAvoid(pl); return { ang: [this.avoidFlash.yaw, 0], engage: false, fast: true }; }
+    }
+    return d;
+  }
+
+  _desiredAngles0() {
     const w = this.w, p = this.p, ez = w.eye(p);
     const angTo = (x, y, z) => [Math.atan2(y - p.y, x - p.x) * R2D, -Math.atan2(z - ez, Math.hypot(x - p.x, y - p.y)) * R2D];
     if (p.throwing) { const g = p.throwing.target; return { ang: angTo(g.x, g.y, g.z), engage: false }; }
-    if (this.avoidFlash && this.target == null && w.t < this.avoidFlash.until) return { ang: [this.avoidFlash.yaw, 0], engage: false, fast: true };
+    if (this.avoidFlash) {
+      // the turn away and, right after the pop + the measured delay, the turn back (a flick, as fast as the turn away)
+      if (this.target == null && w.t < this.avoidFlash.until) return { ang: [this.avoidFlash.yaw, 0], engage: false, fast: true };
+      this.restYaw = this.avoidFlash.prev;   // without another look target he returns to the view he had
+      this.avoidFlash = null; this.fastUntil = w.t + 0.3;
+    }
     if (this.target != null) {
       const tg = w.byPid.get(this.target);
       const [x, y, z] = aimPoint(tg);
@@ -219,6 +323,7 @@ export class Body {
       if (e && w.t - e.t < 1.5) return { ang: angTo(e.x, e.y, e.z + 56), engage: false };
     }
     const lk = this.cmd.look;
+    if (lk || (this.path && this.pathIdx < this.path.length)) this.restYaw = null;
     if (lk && lk.at) return { ang: angTo(lk.at.x, lk.at.y, (lk.at.z ?? p.z) + 56), engage: false };
     if (lk && lk.yaw != null) return { ang: [lk.yaw, lk.pitch ?? 0], engage: false };
     // default: look along the path, ~300 u ahead
@@ -226,12 +331,14 @@ export class Body {
       const q = this._lookAhead(300);
       if (q) return { ang: angTo(q[0], q[1], q[2] + 56), engage: false };
     }
-    return { ang: [p.yaw, 0], engage: false };
+    return { ang: [this.restYaw ?? p.yaw, 0], engage: false };
   }
 
   _aim(dt) {
     const w = this.w, p = this.p;
-    const { ang, engage, fast } = this._desiredAngles();
+    const d = this._desiredAngles();
+    const { ang, engage } = d;
+    const fast = d.fast || w.t < this.fastUntil;
     let [ty, tp] = ang;
     // tremor (Ornstein-Uhlenbeck, sd ~0.3 deg, tau 0.15 s) -> micro-corrections around the target
     const a = Math.exp(-dt / 0.15), sd = 0.3 * Math.sqrt(1 - a * a);
@@ -373,8 +480,10 @@ export class Body {
     }
     wish = this._fireAvoid(wish);
     if (this.dodge) {
-      if (w.t > this.dodge.until) this.dodge = null;
-      else { const dx = p.x - this.dodge.x, dy = p.y - this.dodge.y, L = Math.hypot(dx, dy) || 1; wish = [dx / L, dy / L]; this.out.mode = 'run'; }
+      // step straight away from the landing point until out of reach (or 0.3 s after the landing)
+      const dx = p.x - this.dodge.x, dy = p.y - this.dodge.y, L = Math.hypot(dx, dy) || 1;
+      if (w.t > this.dodge.until || L > this.dodge.reach || this.target != null) this.dodge = null;
+      else { wish = [dx / L, dy / L]; this.out.mode = 'run'; }
     }
     // the trigger layer may override with a counter-strafe (stop to shoot)
     if (this.pull && this.pull.cs !== Infinity && this.target != null) {

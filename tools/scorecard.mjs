@@ -216,32 +216,72 @@ function buildRun(file, S, proHeat, combat) {
       rows.value('Utility', `${side} fire damage to enemies per round`, get(U, `fire_enemy_damage_per_round.${side}`), get(RU, `fire_enemy_damage_per_round.${side}`), 'health damage', 'HP');
     }
   }
+  // movement, view and grenade reactions at 64 Hz (docs/SIM.md "Movement and view"; pro: data/stats/behaviour.json)
+  const B = S.behaviour, RB = R.behaviour;
+  if (B && RB && B.motion && RB.motion) {
+    const MV = 'Movement and view', m = B.motion, rm = RB.motion;
+    rows.share(MV, 'Standing still (speed < 10 u/s)', m.still_share, rm.still_share, 'share of alive time');
+    rows.share(MV, 'View still on calm ticks', m.view_still_share_calm, rm.view_still_share_calm, 'calm = no enemy seen or own shot within 1 s, not hurt or blind; |yaw speed| < 1 deg/s');
+    rows.value(MV, 'Yaw speed p90 on calm ticks', get(m, 'yaw_speed_calm_dps.p90'), get(rm, 'yaw_speed_calm_dps.p90'), '64 Hz', 'deg/s');
+    rows.value(MV, 'Yaw reversals per calm second', m.yaw_reversals_per_s_calm, rm.yaw_reversals_per_s_calm, 'sign changes of yaw speed >= 20 deg/s within 0.25 s (view jitter)', 'per s');
+    rows.value(MV, 'Yaw reversals per engaged second', m.yaw_reversals_per_s_engaged, rm.yaw_reversals_per_s_engaged, 'same, while not calm (fights, peeks)', 'per s');
+    rows.share(MV, 'Slow 1 s windows with path > 2 x net displacement', get(m, 'slow_path_over_net.share_over_2'), get(rm, 'slow_path_over_net.share_over_2'), 'calm windows with 32-130 u walked (position dithering)');
+    rows.value(MV, 'Velocity reversals per calm moving second', m.move_reversals_per_moving_s, rm.move_reversals_per_moving_s, '> 135 deg within 0.25 s at >= 40 u/s (back-and-forth steps)', 'per s');
+    rows.value(MV, 'Velocity reversals per engaged moving second', m.move_reversals_per_moving_s_engaged, rm.move_reversals_per_moving_s_engaged, 'same, while not calm (ADAD, jiggle peeks)', 'per s');
+    rows.value(MV, 'Big turns per minute', m.big_turns_per_min, rm.big_turns_per_min, 'yaw change > 60 deg within 0.5 s', 'per min');
+    rows.value(MV, 'Unexplained big turns per minute', m.unexplained_big_turns_per_min, rm.unexplained_big_turns_per_min, 'no enemy seen / heard, hurt, grenade, teammate death, own action, path corner or round start around it', 'per min');
+    const ck = Object.keys(rm.big_turn_causes || {});
+    if (ck.length && m.big_turn_causes) rows.vector(MV, 'Big-turn causes', ck, ck.map((k) => m.big_turn_causes[k] ?? 0), ck.map((k) => rm.big_turn_causes[k]), 'tv', 'first cause found from 2 s before to 0.25 s after the turn', null);
+    rows.share(MV, 'Facing a wall within 150 u', m.wall_150_share, rm.wall_150_share, 'horizontal view ray from the eye hits geometry within 150 u (alive, not blind, 8 Hz)');
+    rows.share(MV, 'Facing a wall within 150 u while standing still', m.wall_150_share_still, rm.wall_150_share_still, 'same, speed < 10 u/s');
+    const f = B.flash || {}, rf = RB.flash || {};
+    for (const rel of ['team', 'enemy']) {
+      rows.share(MV, `Flash: ${rel === 'team' ? "thrower's teammates" : 'enemies'} with LOS to the pop who turned away`, get(f, `turned_away_share.${rel}.share`), get(rf, `turned_away_share.${rel}.share`),
+        `turned >= 60 deg away in the last 1 s before the pop, within 2000 u (bot n ${get(f, `turned_away_share.${rel}.n`) ?? '-'}, pro n ${get(rf, `turned_away_share.${rel}.n`) ?? '-'})`, { n: get(f, `turned_away_share.${rel}.n`) });
+    }
+    const cb = get(f, 'turn_curve.all'), cp = get(rf, 'turn_curve.all');
+    if (cb && cp) rows.vector(MV, 'Flash: turned away by visible time before the pop (s)', cp.map((q) => q.bin), cp.map((q) => (cb.find((z) => z.bin === q.bin) || {}).turned ?? null), cp.map((q) => q.turned), 'pts',
+      `pop point in LOS and in view when perceived; 'never' = projectile never in view (bot n ${cb.map((q) => q.n).join('/')})`, null);
+    rows.quantiles(MV, 'Flash: angle between the view and the pop after the turn (deg)', f.theta_after_turn_deg, rf.theta_after_turn_deg, 'players who turned away', 'deg');
+    rows.quantiles(MV, 'Flash: turn back after the pop (s)', f.turn_back_after_pop_s, rf.turn_back_after_pop_s, 'first step back toward the pop point', 's');
+    rows.share(MV, 'Flash: throwers with LOS to their own pop who turned away', get(f, 'thrower.turned_share'), get(rf, 'thrower.turned_share'),
+      `no perception delay, measured thrower lead and tolerance (bot n ${get(f, 'thrower.n') ?? '-'}, pro n ${get(rf, 'thrower.n') ?? '-'})`, { n: get(f, 'thrower.n') });
+    for (const side of ['T', 'CT']) rows.value(MV, `${side} flash: the thrower blinded per flash`, get(S, `utility.self_blinded_per_flash.${side}`), get(rf, `blinded_per_flash.self.${side}`), 'blind >= 0.1 s; pro from flash_duration in the states (all rounds)', 'per flash');
+    rows.quantiles(MV, 'Flash: blind time of players who did not turn away (s)', get(f, 'blind_s.not_turned'), get(rf, 'blind_s.not_turned'), 'pop point in LOS and in view when perceived', 's');
+    for (const k of ['molotov', 'he']) {
+      const ob = get(B, `dodge.${k}.out_share_by_vis`), op = get(RB, `dodge.${k}.out_share_by_vis`);
+      rows.share(MV, `${k === 'he' ? 'HE' : 'Molotov'}: players in reach moving (>= 100 u/s) at the release`, get(B, `dodge.${k}.moving_share`), get(RB, `dodge.${k}.moving_share`),
+        `out of reach at the landing: moving ${get(B, `dodge.${k}.out_share_moving`) ?? '-'} / still ${get(B, `dodge.${k}.out_share_still`) ?? '-'} (pro ${get(RB, `dodge.${k}.out_share_moving`) ?? '-'} / ${get(RB, `dodge.${k}.out_share_still`) ?? '-'})`, { n: get(B, `dodge.${k}.n`) });
+      if (ob && op) rows.vector(MV, `${k === 'he' ? 'HE' : 'Molotov'}: out of reach at the landing by visible time (s)`, op.map((q) => q.bin), op.map((q) => (ob.find((z) => z.bin === q.bin) || {}).turned ?? null), op.map((q) => q.turned), 'pts',
+        `players within reach at the release (bot n ${ob.map((q) => q.n).join('/')})`, null);
+      }
+    }
   // movement (docs/SIM.md "Movement"): the runner's movement block (web/js/sim/movestats.js) against the pro block of
   // web/data/stats/movement.json, computed with the same definitions
-  const MV = S.movement, RM = R.movement;
-  if (MV && RM) {
+  const MO = S.movement, RM = R.movement;
+  if (MO && RM) {
     const G = 'Movement';
     const mk = ['still', 'walk', 'run', 'crouch'];
-    if (MV.modes && RM.modes) rows.vector(G, 'Time share still / walk / run / crouch', mk, mk.map((k) => MV.modes.all[k]), mk.map((k) => RM.modes.all[k]), 'pts', 'alive time at 16 Hz: still < 10 u/s, moving > 30 u/s by crouch / walk key / run', null);
-    const sb = get(MV, 'speed_hist.bins'), sa = get(RM, 'speed_hist.all');
-    if (sb && sa) rows.vector(G, 'Speed distribution (fraction of max speed)', sb.map((b, i) => `${b}-${sb[i + 1] ?? '+'}`), MV.speed_hist.all, sa, 'tv', 'alive time at 16 Hz, horizontal speed / active weapon max speed', null);
-    rows.share(G, 'Walk share of moving time', MV.walk_share_moving, RM.walk_share_moving, 'walk key while moving > 30 u/s (not crouched)');
-    const wb = get(MV, 'walk_share_by_d_eff.bins');
-    if (wb && RM.walk_share_by_d_eff) rows.vector(G, 'Walk share by audible-threat distance d_eff (u)', wb.map((b, i) => `${b}-${wb[i + 1] ?? '+'}`), MV.walk_share_by_d_eff.all, RM.walk_share_by_d_eff.all, 'pts', 'moving, no own contact; d_eff from the team memory (gait.js)', null);
-    rows.quantiles(G, 'Walk episode (s)', get(MV, 'episodes.walk_s'), get(RM, 'episodes.walk_s'), 'stretches of walking >= 0.25 s', 's');
-    rows.quantiles(G, 'Run episode (s)', get(MV, 'episodes.run_s'), get(RM, 'episodes.run_s'), 'stretches of running >= 0.25 s', 's');
-    rows.quantiles(G, 'Hold episode, speed < 20 u/s (s)', get(MV, 'episodes.hold_s'), get(RM, 'episodes.hold_s'), 'stretches >= 0.25 s', 's');
-    rows.quantiles(G, 'Path length / nav shortest path', get(MV, 'path.ratio'), get(RM, 'path.ratio'), '3 s moving windows, same nav code (movestats.js windowGeometry)', null);
-    rows.quantiles(G, 'Corner clearance (u)', get(MV, 'path.corners.all'), get(RM, 'path.corners.all'), 'closest approach to the funnel corners of the shortest path', 'u');
-    rows.share(G, 'Crouched share of calm still time', get(MV, 'crouch_hold.share_calm_still'), get(RM, 'crouch_hold.share_calm_still'), 'still, no enemy seen, not hurt in 3 s, not firing');
+    if (MO.modes && RM.modes) rows.vector(G, 'Time share still / walk / run / crouch', mk, mk.map((k) => MO.modes.all[k]), mk.map((k) => RM.modes.all[k]), 'pts', 'alive time at 16 Hz: still < 10 u/s, moving > 30 u/s by crouch / walk key / run', null);
+    const sb = get(MO, 'speed_hist.bins'), sa = get(RM, 'speed_hist.all');
+    if (sb && sa) rows.vector(G, 'Speed distribution (fraction of max speed)', sb.map((b, i) => `${b}-${sb[i + 1] ?? '+'}`), MO.speed_hist.all, sa, 'tv', 'alive time at 16 Hz, horizontal speed / active weapon max speed', null);
+    rows.share(G, 'Walk share of moving time', MO.walk_share_moving, RM.walk_share_moving, 'walk key while moving > 30 u/s (not crouched)');
+    const wb = get(MO, 'walk_share_by_d_eff.bins');
+    if (wb && RM.walk_share_by_d_eff) rows.vector(G, 'Walk share by audible-threat distance d_eff (u)', wb.map((b, i) => `${b}-${wb[i + 1] ?? '+'}`), MO.walk_share_by_d_eff.all, RM.walk_share_by_d_eff.all, 'pts', 'moving, no own contact; d_eff from the team memory (gait.js)', null);
+    rows.quantiles(G, 'Walk episode (s)', get(MO, 'episodes.walk_s'), get(RM, 'episodes.walk_s'), 'stretches of walking >= 0.25 s', 's');
+    rows.quantiles(G, 'Run episode (s)', get(MO, 'episodes.run_s'), get(RM, 'episodes.run_s'), 'stretches of running >= 0.25 s', 's');
+    rows.quantiles(G, 'Hold episode, speed < 20 u/s (s)', get(MO, 'episodes.hold_s'), get(RM, 'episodes.hold_s'), 'stretches >= 0.25 s', 's');
+    rows.quantiles(G, 'Path length / nav shortest path', get(MO, 'path.ratio'), get(RM, 'path.ratio'), '3 s moving windows, same nav code (movestats.js windowGeometry)', null);
+    rows.quantiles(G, 'Corner clearance (u)', get(MO, 'path.corners.all'), get(RM, 'path.corners.all'), 'closest approach to the funnel corners of the shortest path', 'u');
+    rows.share(G, 'Crouched share of calm still time', get(MO, 'crouch_hold.share_calm_still'), get(RM, 'crouch_hold.share_calm_still'), 'still, no enemy seen, not hurt in 3 s, not firing');
     const pt = ['jump', 'crouch', 'jiggle', 'wide', 'slow', 'stop'];
-    if (get(MV, 'peeks.type_mix') && get(RM, 'peeks.type_mix')) rows.vector(G, 'Peek type mix (exposures)', pt, pt.map((k) => MV.peeks.type_mix[k]), pt.map((k) => RM.peeks.type_mix[k]), 'tv', `line of sight gained while moving (bot n ${get(MV, 'peeks.n')}, pro n ${get(RM, 'peeks.n')})`, null);
-    rows.quantiles(G, 'Peek speed (fraction of max speed at exposure)', get(MV, 'peeks.speed_frac'), get(RM, 'peeks.speed_frac'), 'speed when the line of sight opens', null);
-    rows.quantiles(G, 'Displacement 3 s after a kill (u)', get(MV, 'post_kill.disp_3s'), get(RM, 'post_kill.disp_3s'), `killer moving < 60 u/s at the kill, enemies left (bot n ${get(MV, 'post_kill.n')})`, 'u');
-    rows.share(G, 'Moved > 150 u within 3 s of a kill', get(MV, 'post_kill.share_over_150'), get(RM, 'post_kill.share_over_150'), 'same population');
-    rows.quantiles(G, 'Time of the first contact (s)', get(MV, 'first_contact.all'), get(RM, 'first_contact.all'), 'first damage between the sides', 's');
+    if (get(MO, 'peeks.type_mix') && get(RM, 'peeks.type_mix')) rows.vector(G, 'Peek type mix (exposures)', pt, pt.map((k) => MO.peeks.type_mix[k]), pt.map((k) => RM.peeks.type_mix[k]), 'tv', `line of sight gained while moving (bot n ${get(MO, 'peeks.n')}, pro n ${get(RM, 'peeks.n')})`, null);
+    rows.quantiles(G, 'Peek speed (fraction of max speed at exposure)', get(MO, 'peeks.speed_frac'), get(RM, 'peeks.speed_frac'), 'speed when the line of sight opens', null);
+    rows.quantiles(G, 'Displacement 3 s after a kill (u)', get(MO, 'post_kill.disp_3s'), get(RM, 'post_kill.disp_3s'), `killer moving < 60 u/s at the kill, enemies left (bot n ${get(MO, 'post_kill.n')})`, 'u');
+    rows.share(G, 'Moved > 150 u within 3 s of a kill', get(MO, 'post_kill.share_over_150'), get(RM, 'post_kill.share_over_150'), 'same population');
+    rows.quantiles(G, 'Time of the first contact (s)', get(MO, 'first_contact.all'), get(RM, 'first_contact.all'), 'first damage between the sides', 's');
     for (const side of ['T', 'CT']) {
-      const bp = get(MV, `first_contact.${side}`) || {}, pp = get(RM, `first_contact.${side}`) || {};
+      const bp = get(MO, `first_contact.${side}`) || {}, pp = get(RM, `first_contact.${side}`) || {};
       const places = Object.keys(pp).filter((k) => pp[k].n_rounds >= 20).sort((a, b) => pp[b].share - pp[a].share);
       rows.vector(G, `${side}: callout of the first contact (share of rounds)`, places, places.map((k) => (bp[k] ? bp[k].share : 0)), places.map((k) => pp[k].share), 'pts', 'place of that side\'s player in the first damage', null, { side });
     }

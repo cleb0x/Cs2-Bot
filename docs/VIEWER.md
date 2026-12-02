@@ -5,10 +5,12 @@ Static app in `web/` (vanilla ES modules, no build step, no dependencies).
 ```
 python3 -m http.server -d web 8000     # then open http://localhost:8000
 ```
+Browser tests (`tests/viewer_smoke.mjs` and the other smoke tests) need Node 22 and Playwright, see `SETUP.md`.
 It also works when `web/` is published as-is (all URLs are relative).
 
-Tabs: **Replay** (pro rounds from `data/replays/`), **Heatmaps** (`data/stats/heatmaps.json`, empty state when missing),
-**Sandbox** (`<section id="sandbox">` mount point, "coming soon").
+Tabs (`web/index.html`): **Replay** (pro rounds from `data/replays/`), **Heatmaps** (`data/stats/heatmaps.json`, empty state when missing),
+**Sandbox** (the simulator, `js/sandbox.js`, see `SANDBOX.md`), **Scorecard** (bot against pro numbers, `js/scorecard.js`, see `SCORECARD.md`) and
+**Pro or bot?** (blind test, `js/blindtest.js`, data in `data/blindtest/`). A footer line credits the data sources (see `NOTICE`).
 
 ![replay](img/viewer_replay.png)
 ![sight lines](img/viewer_sightlines.png)
@@ -25,7 +27,7 @@ when both are inside each other's 106 degree FOV, `visible()` is true between ey
 segment (2D distance). At most 25 pair checks per update, throttled to ~16/s.
 
 ## Keyboard
-Space play/pause; Left/Right +-5 s (Shift: 1 s); Up/Down speed; `,` `.` one frame; `S` sight lines; `0`-`9` select player; Esc deselect.
+Space play/pause (restarts the round when it has ended; a focused checkbox, button or link keeps Space for itself); Left/Right +-5 s (Shift: 1 s); Up/Down speed; `,` `.` one frame; `S` sight lines; `0`-`9` select player; Esc deselect.
 
 ## Renderer API (`web/js/render.js`) for the simulator
 ```js

@@ -1,0 +1,37 @@
+cs2bot: third-party data and licences
+=====================================
+
+The code in this repository has no licence file yet: the repository owner has not chosen one,
+so by default all rights to the code are reserved. Everything below concerns third-party data
+and the files derived from it.
+
+1. Pro match data (non-commercial)
+   Source: CounterStrike-Dataset by Anirudhh Ramesh,
+   https://huggingface.co/datasets/ArnieRamesh/CounterStrike-Dataset
+   Licence: Creative Commons Attribution-NonCommercial 4.0 International (CC BY-NC 4.0),
+   https://creativecommons.org/licenses/by-nc/4.0/
+   Pinned revision: 4a431fb0123d1c8deb11059cca56d5cdc326232f (cs2bot/data/download.py).
+   Derived from it, and therefore under the same terms (attribution, non-commercial use only):
+     web/data/replays/, web/data/stats/, web/data/blindtest/, web/data/brain/model.json,
+     web/data/sim/ (it contains pro reference numbers), and the trained brain weights.
+   Changes made: converted to compact JSON, subsampled, aggregated and used to fit models.
+
+2. awpy-data (map geometry, nav mesh, radar images)
+   Source: awpy, https://github.com/pnxenopoulos/awpy (map data release 2000951).
+   Used for web/assets/de_dust2/{geometry.bin,nav.json,radar.png,map.json}.
+   Check the awpy repository for the licence of the package and of its data downloads.
+
+3. Valve game data
+   Counter-Strike 2, Dust2, weapon names and values are the property of Valve Corporation.
+   web/assets/weapons.json and constants.json were extracted from Valve game files published by
+   SteamDatabase/GameTracking-CS2 (https://github.com/SteamDatabase/GameTracking-CS2).
+   The radar image and geometry are Valve's map assets. This project is unofficial and not
+   affiliated with or endorsed by Valve.
+
+4. Generated JSON carries `license` and `attribution` fields
+   (cs2bot/attribution.py): stats/*.json, map.json, constants.json.
+   web/data/replays and web/data/blindtest carry a LICENSE.txt (their JSON schemas are fixed, so no field).
+   The web app shows the same credit in its footer (web/index.html).
+
+Publishing web/ on its own redistributes items 1 to 3: keep this NOTICE (or the footer) with it, and
+do not use it commercially.
