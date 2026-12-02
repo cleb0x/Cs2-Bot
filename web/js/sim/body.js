@@ -476,7 +476,7 @@ export class Body {
       out.mode = cmd.dir.mode || out.mode;
     } else if (cmd.goal) {
       if (this.path && this.pathGoal && this.fireEpoch !== w.nades.epoch[p.team]) this._plan(this.pathGoal);
-      this.setGoal(cmd.goal);
+      this.setGoal(w.ctx.gait ? w.ctx.gait.goalFor(this) : cmd.goal);   // a post-kill re-position may replace it (gait.js)
       wish = this._steer(cmd.stopDist ?? 8);
     }
     wish = this._fireAvoid(wish);

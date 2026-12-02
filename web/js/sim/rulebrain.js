@@ -161,7 +161,7 @@ export class RuleBrain {
     if (this.team === 'CT' && m.setup && m.setup.spot && !this.plan.retake && !m.rotate) m.setup.spot = keep(m.setup.spot);
     else if (this.team === 'T' && this.plan.phase === 'planted' && m.post) m.post = keep(m.post);
     else if (this.team === 'T' && st && st.hold && this._reached(p, st)) st.spot = keep(st.spot);
-    else return;
+    else { const body = w.bodies.get(p.pid); if (body) w.ctx.gait.anchor(body, spot); return; }
     m.holdAim = null; m.dirty = true;
   }
 

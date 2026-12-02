@@ -402,8 +402,9 @@ def fit_gait(D):
         m = sm & ~own
         b = np.digitize(de_all[m], DE_BINS) - 1
         curve[name] = [r3(y[m][b == i].mean()) if (b == i).sum() >= 200 else None for i in range(len(DE_BINS) - 1)]
+    habit = habit_persistence(D, tr, Xtr, w, y)
     return dict(
-        v_approach=v, hear_radius=R, features=GAIT_FEATURES, weights=[round(float(a), 4) for a in w],
+        v_approach=v, hear_radius=R, features=GAIT_FEATURES, weights=[round(float(a), 4) for a in w], habit=habit,
         contact_hurt_s=CONTACT_HURT_S, late_s=LATE_S, team_contact_cap_s=TCA_CAP,
         step_model=dict(p_walk_inside=r3(p1), p_walk_outside=r3(p0), share_inside=r3(share),
                         grid_top=[[round(g[0], 4), g[1], g[2]] for g in grid[:5]]),
@@ -413,6 +414,45 @@ def fit_gait(D):
         walk_share_by_d_eff=dict(bins=DE_BINS[:-1], **curve),
         walk_share_moving=r3(y[mov].mean()),
     )
+
+
+def habit_persistence(D, tr, Xtr, w, y):
+    """How long a walk / run choice persists beyond what the situation explains. The choice is walk while the stealth
+    drive s = w . x exceeds a habit threshold h with a logistic marginal; h follows a stationary process in time (a
+    Gaussian copula: u = Phi(z), z an Ornstein-Uhlenbeck process with time constant tau). Measured on consecutive TRAIN
+    moving samples (1/16 s apart, same life): the walk key switches with probability 2 (p - Phi2(q, q; rho)) per step,
+    q = Phi^-1(p), p the fitted P(walk | x); rho (hence tau = -dt / ln rho) is solved so that this matches the
+    observed switch rate (p binned in 40 quantile bins)."""
+    from scipy.stats import multivariate_normal, norm
+    idx = np.flatnonzero(tr)
+    nxt = idx + 1
+    ok = (nxt < len(D["k"])) & np.isin(nxt, idx)
+    i0, i1 = idx[ok], nxt[ok]
+    ok = ~D["brk"][i1]
+    i0, i1 = i0[ok], i1[ok]
+    pos = np.searchsorted(idx, i0)
+    p = 1 / (1 + np.exp(-Xtr[pos] @ w))
+    sw = float(np.mean(y[i0] != y[i1]))
+    edges = np.unique(np.quantile(p, np.linspace(0, 1, 41)))
+    b = np.clip(np.digitize(p, edges) - 1, 0, len(edges) - 2)
+    pm = np.array([p[b == k].mean() for k in range(len(edges) - 1)])
+    wt = np.array([(b == k).mean() for k in range(len(edges) - 1)])
+    q = norm.ppf(np.clip(pm, 1e-6, 1 - 1e-6))
+
+    def expected(rho):
+        cov = [[1, rho], [rho, 1]]
+        return float(np.sum(wt * 2 * (pm - np.array([multivariate_normal.cdf([qq, qq], mean=[0, 0], cov=cov) for qq in q]))))
+    lo, hi = 0.0, 0.9999
+    for _ in range(30):
+        mid = (lo + hi) / 2
+        if expected(mid) > sw:
+            lo = mid
+        else:
+            hi = mid
+    rho = (lo + hi) / 2
+    dt = 1.0 / HZ
+    return dict(switch_per_step=r3(sw), steps=int(len(i0)), rho_step=round(rho, 5), tau_s=round(float(-dt / np.log(rho)), 3),
+                step_s=dt, note="walk while Phi(z) < sigmoid(w . x), z an OU process with time constant tau_s")
 
 
 def episode_stats(D, mask_fn):
@@ -492,12 +532,39 @@ def post_kill(D):
         base = (ka > 5) & (spd < 60) & (D["nen"] > 0) & np.isfinite(disp) & ~D["seesE"]
         out[f"{lag_s}s"] = dict(n=int(m.sum()), disp=quantiles(disp[m], nd=0), share_over_150=r3(np.mean(disp[m] > 150)),
                                 baseline_disp_p50=r3(np.median(disp[base])), baseline_share_over_150=r3(np.mean(disp[base] > 150)))
+        if lag_s == 3:
+            # where to: the direction of the 3 s displacement relative to the killer's view at the kill (he is looking at
+            # the victim: 0 = toward the victim, 180 = straight back), |angle| for moves > 40 u
+            dx, dy = life_shift(x, brk, lag, np.nan) - x, life_shift(y, brk, lag, np.nan) - y
+            yaw = np.radians(D["yaw"].astype(float))
+            ang = np.degrees(np.abs(np.angle(np.exp(1j * (np.arctan2(dy, dx) - yaw)))))
+            mm = m & (disp > 40)
+            out["3s"]["dir_abs_deg"] = quantiles(ang[mm], nd=0) | {"n": int(mm.sum())}
+            out["3s"]["dir_knots"] = knots(ang[mm])
+            out["3s"]["disp_knots"] = knots(disp[m])
+            out["3s"]["dir_shares"] = {"toward_lt60": r3(np.mean(ang[mm] < 60)), "side_60_120": r3(np.mean((ang[mm] >= 60) & (ang[mm] < 120))),
+                                       "back_ge120": r3(np.mean(ang[mm] >= 120))}
     return out
 
 
 HOLD_WIN = 2 * HZ          # +-2 s
 HOLD_LOCAL_U = 150.0       # holding an area: every position within +-2 s is within this of the current one
-KNOT_QS = tuple(range(0, 96, 5)) + (96, 97, 98, 99, 99.5, 100)     # finer in the tail (the maximum is an outlier)
+# quantile knots for the bots' draws: finer in the tail and without the maximum (a single outlier would add its
+# interpolated segment to the mean); knot_mean() reports the mean the knots imply next to the data's mean
+KNOT_QS = tuple(range(0, 96, 5)) + (96, 97, 98, 99, 99.5, 99.8, 99.9)
+
+
+def knots(x):
+    v = np.percentile(np.asarray(x, float), KNOT_QS)
+    return [[q, r3(a)] for q, a in zip(KNOT_QS, v)]
+
+
+def knot_mean(kn):
+    """Mean of draws from the piecewise-linear inverse CDF of the knots (clamped at the last knot)."""
+    q = np.array([a for a, _ in kn]) / 100
+    v = np.array([b for _, b in kn], float)
+    seg = np.sum((q[1:] - q[:-1]) * (v[1:] + v[:-1]) / 2)
+    return r3(seg + (1 - q[-1]) * v[-1] + q[0] * v[0])
 
 
 def hold_local(D):
@@ -547,8 +614,8 @@ def hold_shuffle(D):
         out[name] = dict(
             n=int(sel.sum()), press_share=r3(press[sel].mean()),
             press_s=quantiles(ln_p / HZ, nd=3) | {"n": int(len(ln_p))}, gap_s=quantiles(ln_g / HZ, nd=3) | {"n": int(len(ln_g))},
-            press_knots=[[q, r3(v)] for q, v in zip(KNOT_QS, np.percentile(ln_p / HZ, KNOT_QS))],
-            gap_knots=[[q, r3(v)] for q, v in zip(KNOT_QS, np.percentile(ln_g / HZ, KNOT_QS))],
+            press_knots=knots(ln_p / HZ), press_mean=r3((ln_p / HZ).mean()), press_knot_mean=knot_mean(knots(ln_p / HZ)),
+            gap_knots=knots(ln_g / HZ), gap_mean=r3((ln_g / HZ).mean()), gap_knot_mean=knot_mean(knots(ln_g / HZ)),
             dir_shares=dict(strafe=r3(np.mean((f_[m] == 0) & (r_[m] != 0))), diagonal=r3(np.mean((f_[m] != 0) & (r_[m] != 0))),
                             forward=r3(np.mean((f_[m] == 1) & (r_[m] == 0))), back=r3(np.mean((f_[m] == -1) & (r_[m] == 0)))),
             walk_share_press=r3(D["walk"][m].mean()), duck_share=r3(D["duck"][sel].mean()),
@@ -574,7 +641,7 @@ def hold_shuffle(D):
     rate = len(st_d) / max(stand_s, 1e-9)
     ed = float((ln_d / HZ).mean())
     out["duck"] = dict(rate_per_s=r3(rate), share_began_standing=r3(began.mean()), duck_s=quantiles(ln_d / HZ, nd=3) | {"n": int(len(ln_d)), "mean": r3(ed)},
-                       duck_knots=[[q, r3(v)] for q, v in zip(KNOT_QS, np.percentile(ln_d / HZ, KNOT_QS))],
+                       duck_knots=knots(ln_d / HZ), duck_knot_mean=knot_mean(knots(ln_d / HZ)),
                        share=r3(D["duck"][loc].mean()), share_model=r3(rate * ed / (1 + rate * ed)),
                        share_still=r3(D["duck"][loc & (D["spd"] < STILL_SPEED)].mean()))
     out["share_of_alive_time"] = r3(loc.mean())

@@ -67,6 +67,7 @@ await test('gait: a teammate\'s sighting, own contact and time pressure lower th
   const e = [...w.memory.T.enemies.values()].find((q) => !q.dead);
   Object.assign(e, { x: p.x + 700, y: p.y, t: w.t, source: 'heard', seen_by: [] });
   w._gaitTC = { T: { tick: w.tick, last: -1e9 }, CT: { tick: -1, last: -1e9 } };
+  w.sees.set(p.pid, new Set()); body.hurtBy = null;          // no own contact in the first two cases
   const calm = G.stealth(w, p, body).s;
   // a teammate sees an enemy somewhere else: the team contact age resets for everybody
   w._gaitTC = { T: { tick: w.tick, last: w.t }, CT: { tick: -1, last: -1e9 } };
@@ -101,17 +102,17 @@ await test('gait: corners are pushed off the wall by the measured clearance, the
     assert.ok(sp.pts.length <= path.pts.length);
     assert.deepEqual(sp.pts[0], path.pts[0]); assert.deepEqual(sp.pts.at(-1), path.pts.at(-1));
     corners += path.pts.length - 2;
-    for (let i = 1; i + 1 < sp.pts.length; i++) {
-      if (near(sp.pts[i], path.pts)) continue;
-      moved++;
-      // the legs into and out of a pushed corner are walkable on the mesh (the areas of the shaped path)
-      const ai = w.nav.findArea(sp.pts[i - 1][0], sp.pts[i - 1][1], sp.pts[i - 1][2]);
-      if (ai >= 0) {
-        checked++;
-        const A = new Set(sp.areas);
-        const l1 = w.nav.walkable(ai, sp.pts[i - 1][0], sp.pts[i - 1][1], sp.pts[i][0], sp.pts[i][1], 12, A);
-        assert.ok(l1.ok, `leg into corner ${i}`);
-        assert.ok(w.nav.walkable(l1.ai, sp.pts[i][0], sp.pts[i][1], sp.pts[i + 1][0], sp.pts[i + 1][1], 12, A).ok, `leg out of corner ${i}`);
+    for (let i = 1; i + 1 < sp.pts.length; i++) if (!near(sp.pts[i], path.pts)) moved++;
+    // the shaped path is walked leg by leg from its start (each leg from the area the previous one ended in)
+    if (sp !== path && sp.pts !== path.pts) {
+      const A = new Set(sp.areas);
+      let ai = w.nav.findArea(sp.pts[0][0], sp.pts[0][1], sp.pts[0][2]);
+      for (let i = 1; i < sp.pts.length; i++) {
+        const r = ai >= 0 ? w.nav.walkable(ai, sp.pts[i - 1][0], sp.pts[i - 1][1], sp.pts[i][0], sp.pts[i][1], 12, A) : null;
+        const mv = !near(sp.pts[i - 1], path.pts) || !near(sp.pts[i], path.pts);
+        // legs into or out of a pushed corner must be walkable; a funnel leg between unmoved vertices is the nav's own
+        if (mv) { assert.ok(r && r.ok, `leg ${i} of the shaped path walkable`); checked++; }
+        ai = r && r.ok ? r.ai : w.nav.findArea(sp.pts[i][0], sp.pts[i][1], sp.pts[i][2]);
       }
     }
     assert.ok(sp.length >= path.length - 1, `shaped ${sp.length} vs shortest ${path.length}`);
@@ -119,7 +120,7 @@ await test('gait: corners are pushed off the wall by the measured clearance, the
   // pros pass most gentle bends within the funnel margin (median 8-11 u from the funnel corner), so only the draws
   // beyond the margin move a corner
   assert.ok(corners > 100 && moved > 0.05 * corners, `${moved} of ${corners} corners moved`);
-  console.log(`     ${moved} corners pushed out of ${corners} funnel vertices (${checked} checked walkable both ways)`);
+  console.log(`     ${moved} vertices pushed out of ${corners} funnel vertices (${checked} legs walked)`);
 });
 
 await test('gait: peek profiles come from similar pro peeks; deterministic with the seed', async () => {
@@ -152,6 +153,62 @@ await test('rounds run with the gait: deterministic, nobody stuck, walk and crou
   assert.ok(S.modes.all.walk > 0.02 && S.modes.all.run > 0.1, JSON.stringify(S.modes.all));
   assert.ok(S.path && S.path.n_windows > 5);
   console.log(`     60 s: ${JSON.stringify(S.modes.all)}; path ratio p50 ${S.path.ratio.p50}; corner clearance p50 ${S.path.corners.all ? S.path.corners.all.p50 : '-'} u`);
+});
+
+await test('hold shuffle: a calm holder taps his keys as pros do, stays in the held area, ducks at the measured rate', async () => {
+  // all CTs hold their setup spots for the first 25 s of a round; tally the holders' key taps and stance per tick
+  const sim = await createSim({ ctx });
+  sim.loadScenario(await scenario('full_round_rifles'), { seed: 7 });
+  const w = sim.world;
+  let hold = 0, press = 0, duck = 0, far = 0, presses = 0;
+  const prev = new Map();
+  while (w.t < 25 && sim.step(1)) {
+    for (const p of w.players) {
+      const b = w.bodies.get(p.pid);
+      const sh = b.gait && b.gait.sh;
+      if (!p.alive || !sh || p.team !== 'CT') { prev.delete(p.pid); continue; }
+      hold++;
+      if (sh.phase === 'press') press++;
+      if (sh.phase === 'press' && prev.get(p.pid) !== 'press') presses++;
+      prev.set(p.pid, sh.phase);
+      if (p.ducking) duck++;
+      const g = ctx.gait.goalFor(b);
+      if (Math.hypot(p.x - g.x, p.y - g.y) > 2 * M.hold.radius_u.p90 + 30) far++;
+    }
+  }
+  const H = M.hold.other;
+  const ps = press / hold, rate = presses / (hold / 64), ds = duck / hold;
+  // pros: press share 0.58-0.60, ~1.45 presses per second of holding, duck share 0.20 (sampling noise of one round)
+  assert.ok(hold > 64 * 20, `held ${hold} ticks`);
+  // presses end early at walls and at the edge of the held area, so the bots press somewhat less than pros
+  assert.ok(ps > 0.25 && ps < 0.75, `press share ${ps.toFixed(2)} vs pro ${H.press_share}`);
+  assert.ok(rate > 0.8 && rate < 2.5, `presses per s ${rate.toFixed(2)}`);
+  assert.ok(ds < 0.45, `duck share ${ds.toFixed(2)} vs pro ${M.hold.duck.share}`);
+  assert.ok(far === 0, `${far} ticks outside the held area`);
+  console.log(`     CT holders ${(hold / 64).toFixed(0)} s: press share ${ps.toFixed(2)} (pro ${H.press_share}), ${rate.toFixed(2)} presses/s, ducked ${ds.toFixed(2)} (pro ${M.hold.duck.share})`);
+});
+
+await test('after a kill: re-position at the measured distance, mostly toward the victim side (the view at the kill)', async () => {
+  const sim = await createSim({ ctx });
+  sim.loadScenario(await scenario('long_a_duel'), { seed: 2 });
+  const w = sim.world;
+  const k = w.players.find((q) => q.team === 'CT'), v = w.players.find((q) => q.team === 'T');
+  k.vx = 0; k.vy = 0;
+  const rng = makeRng(5);
+  const ang = [], dist = [];
+  for (let i = 0; i < 400; i++) {
+    const s = ctx.gait.afterKill(w, k, v, rng);
+    if (!s) continue;
+    dist.push(Math.hypot(s.x - k.x, s.y - k.y));
+    const a = Math.atan2(s.y - k.y, s.x - k.x) * 180 / Math.PI - k.yaw;
+    ang.push(Math.abs(((a + 540) % 360) - 180));
+  }
+  const toward = ang.filter((a) => a < 60).length / ang.length;
+  assert.ok(ang.length > 200, `${ang.length} spots`);
+  // the pro shares: 49% within 60 deg of the view at the kill; walls bend some draws, so a loose band
+  assert.ok(toward > 0.25 && toward < 0.75, `toward share ${toward.toFixed(2)} vs pro ${M.post_kill['3s'].dir_shares.toward_lt60}`);
+  dist.sort((a, b) => a - b);
+  console.log(`     ${ang.length}/400 re-positions, toward the victim ${toward.toFixed(2)} (pro ${M.post_kill['3s'].dir_shares.toward_lt60}), distance p50 ${dist[dist.length >> 1].toFixed(0)} u`);
 });
 
 await test('movestats: a straight window has ratio 1 and no corner; window rule', () => {

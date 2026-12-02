@@ -17,6 +17,7 @@ import { quantileFn } from './rng.js';
 
 const R2D = 180 / Math.PI;
 const NONE = new Set();
+const SHAPE_MIN = 300;  // u: shortest path shaped (the net displacement of a measured path window, movestats.WIN.net)
 const PUSH_MAX = 400;    // u: no corner is pushed further than this (pro clearance p95 at sharp corners: 273 u)
 
 // standard normal CDF (Abramowitz & Stegun 7.1.26 erf, |error| < 1.5e-7)
@@ -50,6 +51,7 @@ export function makeGait(M) {
   if (!M || !M.gait || !M.gait.weights) return null;
   const g = M.gait;
   const W = g.weights, v = g.v_approach, R = g.hear_radius;
+  const tau = g.habit && g.habit.tau_s > 0 ? g.habit.tau_s : 1;
   const knots = (arr) => quantileFn(arr.map(([q, val]) => [q / 100, val]));
   const C = M.path && M.path.corners;
   // corner clearance by the turn of the corner (pros cut gentle bends tight and swing wider round sharp ones;
@@ -63,8 +65,8 @@ export function makeGait(M) {
   const DK = M.hold && M.hold.duck && M.hold.duck.duck_knots ? M.hold.duck : null;
   const duckDur = DK ? quantileFn(DK.duck_knots.map(([q, val]) => [q / 100, val])) : null;
   const duckWait = (u) => (DK && DK.rate_per_s > 0 ? -Math.log(1 - Math.min(u, 1 - 1e-9)) / DK.rate_per_s : Infinity);
-  const pk = M.post_kill && M.post_kill['3s'] && M.post_kill['3s'].disp;
-  const killDisp = pk ? quantileFn([[0, 0.6 * pk.p10], [0.1, pk.p10], [0.25, pk.p25], [0.5, pk.p50], [0.75, pk.p75], [0.9, pk.p90], [1, pk.p90 * 1.3]]) : null;
+  const pk3k = M.post_kill && M.post_kill['3s'];
+  const killDisp = pk3k && pk3k.disp_knots ? quantileFn(pk3k.disp_knots.map(([q, val]) => [q / 100, val])) : null;
   // peek library: standardise each situation feature by its spread in the library (no hand weights)
   const L = M.peeks && M.peeks.library;
   let lib = null;
@@ -108,8 +110,11 @@ export function makeGait(M) {
   }
 
   function state(body) {
-    return body.gait || (body.gait = { legKey: null, h: 0, holdT: null, duckAt: Infinity, duckUntil: 0, ducked: false, walk: false, s: null, sh: null });
+    return body.gait || (body.gait = { z: 0, zT: null, holdT: null, duckAt: Infinity, duckUntil: 0, ducked: false, walk: false, s: null, sh: null });
   }
+
+  // the brain's hold spot, give or take the few units its spot search moves it (as body.setGoal)
+  const sameSpot = (a, b) => !!(a && b) && (a.x - b.x) ** 2 + (a.y - b.y) ** 2 < 32 * 32;
 
   // hold re-positioning (M.hold, build_movement.hold_shuffle): per weapon group, inverse CDFs of the press and gap
   // durations of the movement keys and the cumulative shares of the key directions relative to the view
@@ -138,23 +143,33 @@ export function makeGait(M) {
     else f = u < grp.cum[2] ? 1 : -1;
     const y = p.yaw * Math.PI / 180, fx = Math.cos(y), fy = Math.sin(y), rx = Math.sin(y), ry = -Math.cos(y);
     const ox = p.x - goal.x, oy = p.y - goal.y;
-    if (r && (ox * rx + oy * ry) * r > holdR) r = -r;
-    if (f && (ox * fx + oy * fy) * f > holdR) f = -f;
+    if (Math.hypot(ox, oy) > holdR) {
+      // outside the held area: the keys that lead back toward the spot (nearest of the 8 key directions)
+      const of = -(ox * fx + oy * fy), or = -(ox * rx + oy * ry), L = Math.hypot(of, or) || 1;
+      f = Math.abs(of / L) > 0.38 ? Math.sign(of) : 0; r = Math.abs(or / L) > 0.38 ? Math.sign(or) : 0;
+    } else {
+      if (r && (ox * rx + oy * ry) * r > holdR) r = -r;
+      if (f && (ox * fx + oy * fy) * f > holdR) f = -f;
+    }
     if (r) sh.lat = r;
-    sh.dir = [f * fx + r * rx, f * fy + r * ry];
+    const dl = Math.hypot(f, r) || 1;
+    sh.dir = [(f * fx + r * rx) / dl, (f * fy + r * ry) / dl];
   }
 
   function shuffle(body, st, goal) {
     const w = body.w, p = body.p, out = body.out;
     const grp = w.cb.category(p.weapon_id) === 'sniper' ? HG.sniper : HG.other;
-    const key = `${Math.round(goal.x)},${Math.round(goal.y)}`;
     let sh = st.sh;
-    if (!sh || sh.key !== key) sh = st.sh = { key, phase: 'gap', until: w.t + grp.gap(body.rng()), lat: 0, dir: null };
-    // out of the held area (arriving, or pushed): the path steering brings him back to the spot
-    if (Math.hypot(p.x - goal.x, p.y - goal.y) > holdR) { sh.phase = 'gap'; sh.until = w.t; return; }
+    if (!sh || !sameSpot(sh.goal, goal)) sh = st.sh = { goal: { x: goal.x, y: goal.y }, phase: 'gap', until: w.t + grp.gap(body.rng()), lat: 0, dir: null };
     if (w.t >= sh.until) {
       if (sh.phase === 'gap') { sh.phase = 'press'; sh.until = w.t + grp.press(body.rng()); newPress(body, sh, grp, goal); }
       else { sh.phase = 'gap'; sh.until = w.t + grp.gap(body.rng()); }
+    }
+    // a press that carries him out of the held area ends there (he holds this area: the measured radius is around a
+    // moving 4 s centre, so around the brain's fixed spot the area is 1.5 x that; beyond 2 x the path steering takes
+    // him back)
+    if (sh.phase === 'press' && Math.hypot(p.x - goal.x, p.y - goal.y) > 1.5 * holdR && (p.x - goal.x) * sh.dir[0] + (p.y - goal.y) * sh.dir[1] > 0) {
+      sh.phase = 'gap'; sh.until = w.t + grp.gap(body.rng());
     }
     if (sh.phase === 'press') {
       // nobody keeps walking into a wall: a press that is blocked within 24 u turns around, or ends if that is blocked too
@@ -185,22 +200,19 @@ export function makeGait(M) {
     if (p.brain !== 'rules' || cmd.dir) return;
     const st = state(body);
     const rng = body.rng;
-    // a new leg (new path goal): a new habit threshold, logistic like the fitted model's residual
-    const key = body.pathGoal ? `${Math.round(body.pathGoal.x)},${Math.round(body.pathGoal.y)}` : null;
-    if (key !== st.legKey) {
-      st.legKey = key;
-      const u = Math.min(1 - 1e-6, Math.max(1e-6, rng()));
-      st.h = Math.log(u / (1 - u));
-    }
     const speed = Math.hypot(p.vx, p.vy);
     const seen = (w.sees.get(p.pid) || NONE).size > 0;
     const busy = body.target != null || !!body.dodge || !!body.waitingFire || !!(cmd.peek && !cmd.peek.done) || !!cmd.action ||
       p.planting || p.defusing || !!p.throwing;
     const calm = !busy && !seen && !(body.hurtBy && w.t - body.hurtBy.t < (g.contact_hurt_s ?? 3)) && !p.firing;
     // holding an area: the brain's hold spot is here; the keys are tapped as the pros tap them (shuffle)
-    const goal = cmd.goal;
+    // (he starts once he has arrived within holdR of the spot and keeps it up within 2 x holdR; further out the path
+    // steering takes him back)
+    const goal = goalFor(body);
+    const dGoal = goal ? Math.hypot(p.x - goal.x, p.y - goal.y) : Infinity;
+    const on = st.sh && goal && sameSpot(st.sh.goal, goal);
     const holding = calm && HG && G.on.shuffle && cmd.intent === 'hold' && goal &&
-      Math.hypot(p.x - goal.x, p.y - goal.y) < 2 * holdR && Math.abs(p.z - (goal.z ?? p.z)) < 70;
+      dGoal < (on ? 2 * holdR : holdR) && Math.abs(p.z - (goal.z ?? p.z)) < 70;
     if (holding) shuffle(body, st, goal);
     else st.sh = null;
     const moving = !!(out.wx || out.wy);
@@ -210,9 +222,13 @@ export function makeGait(M) {
     if (plain && out.mode !== 'crouch' && G.on.walk) {
       if (cmd.urgent) { out.mode = 'run'; st.walk = false; }
       else if (!holding || !st.sh || st.sh.phase !== 'press' || st.sh.modeAt !== st.sh.until) {
+        // walk while the stealth drive beats the habit: Phi(z) < sigmoid(s), z the habit's OU process (time constant
+        // tau measured from how often pros switch, build_movement.habit_persistence), advanced exactly over the gap
         const S = stealth(w, p, body);
         st.s = S.s; st.de = S.de;
-        st.walk = S.s > st.h;
+        if (st.zT == null) { st.z = rng.normal(); st.zT = w.t; }
+        else if (w.t > st.zT) { const r = Math.exp(-(w.t - st.zT) / tau); st.z = r * st.z + Math.sqrt(1 - r * r) * rng.normal(); st.zT = w.t; }
+        st.walk = normCdf(st.z) < 1 / (1 + Math.exp(-S.s));
         if (st.sh) st.sh.modeAt = st.sh.until;
       }
       if (!cmd.urgent) out.mode = st.walk ? 'walk' : 'run';
@@ -242,10 +258,14 @@ export function makeGait(M) {
   //    outer side, then halved where a leg is not walkable (the corner stays where it was after 4 halvings).
   function shapePath(body, path) {
     if (!path || !clearByTurn || !G.on.corners || body.p.brain !== 'rules' || path.pts.length < 3) return path;
+    // the measurement covers moves of >= 300 u (its windows); shorter re-positions keep the funnel line
+    if (path.length < SHAPE_MIN) return path;
     const w = body.w, nav = w.nav, rng = body.rng;
     const pts = path.pts, n = pts.length;
     const allow = new Set(path.areas);
     const C = [];
+    const cum = [0];
+    for (let i = 1; i < n; i++) cum.push(cum[i - 1] + Math.hypot(pts[i][0] - pts[i - 1][0], pts[i][1] - pts[i - 1][1]));
     const zPath = rng.normal();
     let x = null, prevMid = null;
     for (let k = 1; k + 1 < n;) {
@@ -274,7 +294,8 @@ export function makeGait(M) {
       const c = clearByTurn[ti](normCdf(z));
       let ox = ux / lu - vx / lv, oy = uy / lu - vy / lv;
       const ol = Math.hypot(ox, oy) || 1; ox /= ol; oy /= ol;
-      let max = Math.min(PUSH_MAX, 6 * c);
+      // no swing further out than the path before and after the corner is long
+      let max = Math.min(PUSH_MAX, 6 * c, cum[first], path.length - cum[last]);
       const aV = nav.findArea(mx, my, pts[first][2]);
       if (aV < 0) max = 0;
       else {
@@ -297,35 +318,53 @@ export function makeGait(M) {
     for (let it = 0; it < 16; it++) {
       for (const cr of C) { cr.d = Math.max(0, Math.min(cr.max, cr.d + cr.c - clearOf(cr))); place(cr); }
     }
-    // walkable legs: where a leg is not walkable, the pushes at its ends shrink to the largest walkable fraction
-    // (bisection, 5 steps; 0 = the corner stays where it was)
+    // walkable legs, walked as a chain from the start (each leg from the area the previous one ended in): where a leg is
+    // not walkable, the pushes at its ends shrink to the largest walkable fraction (bisection, 5 steps; 0 = the corner
+    // stays where it was), and the chain is walked again
     const at = new Array(n).fill(null);
     for (const cr of C) for (let j = cr.first; j <= cr.last; j++) at[j] = cr;
-    const extra = new Set();
-    const legOk = (i) => {
+    const a0 = nav.findArea(pts[0][0], pts[0][1], pts[0][2]);
+    const leg = (a, i) => {
+      if (a < 0) return null;
       const P = Q[i - 1], N = Q[i], b = at[i];
-      const aP = nav.findArea(P[0], P[1], P[2]);
-      const r = aP >= 0 ? nav.walkable(aP, P[0], P[1], N[0], N[1], 12, allow) : null;
-      const ok = !!(r && r.ok && Math.hypot(r.x - N[0], r.y - N[1]) <= 2 && (!b || !b.d || Math.abs(r.z - pts[i][2]) <= 30));
-      if (ok && b && b.d) { Q[i][2] = r.z; extra.add(r.ai); }
-      return ok;
+      const r = nav.walkable(a, P[0], P[1], N[0], N[1], 12, allow);
+      return r.ok && Math.hypot(r.x - N[0], r.y - N[1]) <= 2 && (!b || !b.d || Math.abs(r.z - pts[i][2]) <= 30) ? r : null;
     };
-    for (let i = 1; i < n; i++) {
-      const a = at[i - 1], b = at[i];
-      if ((!a || !a.d) && (!b || !b.d)) continue;
-      if (legOk(i)) continue;
-      const ends = a === b ? [a] : [a, b].filter((cr) => cr && cr.d);
+    // (a leg between two unmoved funnel vertices that the straight-line check rejects, e.g. a drop, is the funnel's own:
+    // the chain goes on from the area of its end vertex)
+    const moved = (i) => !!(at[i] && at[i].d);
+    const walkChain = () => {
+      let a = a0;
+      for (let i = 1; i < n; i++) {
+        const r = leg(a, i);
+        if (r) { a = r.ai; continue; }
+        if (!moved(i - 1) && !moved(i)) { a = nav.findArea(Q[i][0], Q[i][1], Q[i][2]); continue; }
+        return { bad: i, a };
+      }
+      return null;
+    };
+    for (let pass = 0; pass < 2 * C.length + 2; pass++) {
+      const f0 = walkChain();
+      if (!f0) break;
+      const i = f0.bad, ends = [...new Set([at[i - 1], at[i]])].filter((cr) => cr && cr.d);
       const d0 = ends.map((cr) => cr.d);
       let lo = 0, hi = 1;
       for (let it = 0; it < 5; it++) {
         const f = (lo + hi) / 2;
         ends.forEach((cr, j) => { cr.d = d0[j] * f; place(cr); });
-        if (legOk(i)) lo = f; else hi = f;
+        if (leg(f0.a, i)) lo = f; else hi = f;
       }
       ends.forEach((cr, j) => { cr.d = d0[j] * lo; place(cr); });
-      if (lo > 0) legOk(i);
-      // the leg before this one may have lost its walkability with the moved corner: check it again
-      if (i > 1 && at[i - 1] && at[i - 1].d && !legOk(i - 1)) { at[i - 1].d = 0; place(at[i - 1]); }
+    }
+    const extra = new Set();
+    {
+      let a = a0;
+      for (let i = 1; i < n; i++) {
+        const r = leg(a, i);
+        if (!r) { a = nav.findArea(Q[i][0], Q[i][1], Q[i][2]); continue; }
+        if (moved(i)) { Q[i][2] = r.z; extra.add(r.ai); }
+        a = r.ai;
+      }
     }
     for (let i = 0; i < n; i++) if (!at[i] || !at[i].d) Q[i] = pts[i];
     let length = 0;
@@ -360,29 +399,41 @@ export function makeGait(M) {
     return { kind, mode, over: Math.max(0, r[c.overshoot_u]), back: !!r[c.back], dwell: r[c.dwell_s], jump: !!r[c.jump], speedFrac: r[c.speed_frac] };
   }
 
-  // after a kill while holding (moving < 60 u/s, enemies left), the killer moves away from where his shot was heard:
-  // a spot at the measured post-kill displacement (3 s quantiles), out of the line of sight from the death spot
-  // when one exists (a new angle), walkable in a straight line
+  // after a kill while holding (moving < 60 u/s, enemies left) the killer re-positions as pros do: the distance from
+  // the measured 3 s displacement after a kill, the direction from the measured angle between that displacement and
+  // his view at the kill (he faces his victim; |angle| knots, either side), the walkable direction nearest to it
+  const pk3 = M.post_kill && M.post_kill['3s'];
+  const killDir = pk3 && pk3.dir_knots ? quantileFn(pk3.dir_knots.map(([q, val]) => [q / 100, val])) : null;
   function afterKill(world, killer, victim, rng) {
-    if (!killDisp || !G.on.afterKill || Math.hypot(killer.vx, killer.vy) >= 60 || world.memory[killer.team].enemiesAlive <= 0) return null;
+    if (!killDisp || !killDir || !G.on.afterKill || Math.hypot(killer.vx, killer.vy) >= 60 || world.memory[killer.team].enemiesAlive <= 0) return null;
     const d = killDisp(rng());
+    const side = rng() < 0.5 ? -1 : 1;
+    const a0 = killer.yaw / R2D + side * killDir(rng()) / R2D;
     if (d < 40) return null;
     const nav = world.nav;
-    let best = null, bs = -Infinity;
-    const away = Math.atan2(killer.y - victim.y, killer.x - victim.x);
-    for (let k = 0; k < 16; k++) {
-      const a = away + (k - 7.5) * Math.PI / 8;
+    for (const da of [0, 1, -1, 2, -2, 3, -3, 4, -4]) {
+      const a = a0 + da * Math.PI / 12;
       const wk = nav.walkable(killer.ai, killer.x, killer.y, killer.x + Math.cos(a) * d, killer.y + Math.sin(a) * d);
-      const L = Math.hypot(wk.x - killer.x, wk.y - killer.y);
-      if (L < 0.5 * d) continue;
-      const hidden = !world.los(wk.x, wk.y, wk.z + 64, victim.x, victim.y, victim.z + 64);
-      const s = (hidden ? 2 : 0) + Math.cos(a - away) * 0.5 + L / d;
-      if (s > bs) { bs = s; best = { x: wk.x, y: wk.y, z: wk.z, ai: wk.ai }; }
+      if (Math.hypot(wk.x - killer.x, wk.y - killer.y) >= 0.5 * d) return { x: wk.x, y: wk.y, z: wk.z, ai: wk.ai };
     }
-    return best;
+    return null;
+  }
+
+  // a re-position the brain does not own (its hold goal is not one of its stored spots): the body holds the new spot
+  // instead of the brain's goal until the brain gives another goal or intent
+  const gkey = (q) => (q ? `${Math.round(q.x)},${Math.round(q.y)}` : null);
+  function anchor(body, spot) {
+    if (body.cmd.intent !== 'hold' || !body.cmd.goal) return;
+    state(body).anchor = { ...spot, of: gkey(body.cmd.goal) };
+  }
+  function goalFor(body) {
+    const st = body.gait, cmd = body.cmd;
+    if (!st || !st.anchor) return cmd.goal;
+    if (cmd.intent !== 'hold' || gkey(cmd.goal) !== st.anchor.of || body.target != null) { st.anchor = null; return cmd.goal; }
+    return st.anchor;
   }
 
   // G.on: switches for ablation runs (all on by default)
-  const G = { v, R, W, on: { walk: true, crouch: true, shuffle: true, corners: true, peek: true, afterKill: true }, stealth, drive, shapePath, peekPlan, afterKill, duckWait, audible: (world, p) => audibleDistance(world, p, v) };
+  const G = { v, R, W, on: { walk: true, crouch: true, shuffle: true, corners: true, peek: true, afterKill: true }, stealth, drive, shapePath, peekPlan, afterKill, anchor, goalFor, duckWait, audible: (world, p) => audibleDistance(world, p, v) };
   return G;
 }
