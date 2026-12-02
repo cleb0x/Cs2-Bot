@@ -320,9 +320,9 @@ export class RuleBrain {
     for (const pid of this.pids) {
       const p = w.byPid.get(pid);
       if (!p || !p.alive) continue;
-      // [ct-plans] staging: the held area of the pro retaker whose position at the plant was nearest (none: straight in)
-      const st = this.ct ? this.ct.staging(p, bomb.site) : null;
-      R.staging.set(pid, st || { x: p.x, y: p.y, z: p.z });
+      // [ct-plans] staging: the held area of the pro retaker whose position at the plant was nearest; null: that pro went
+      // straight in (no held area 500-2,500 u from the bomb on his way), so the bot does too
+      R.staging.set(pid, this.ct ? this.ct.staging(p, bomb.site) : null);
       this.mind(pid).dirty = true;
     }
   }
@@ -657,7 +657,8 @@ export class RuleBrain {
         if (m.save) return { intent: 'fall_back', goal: m.save, mode: 'run', save: true };
       }
       if (R.go) return { intent: 'push', goal: { x: R.x, y: R.y, z: R.z }, mode: dB < 700 ? 'walk' : 'run', stopDist: 220 };
-      const s = R.staging.get(p.pid) || { x: p.x, y: p.y, z: p.z };
+      const s = R.staging.get(p.pid);
+      if (!s) return { intent: 'push', goal: { x: R.x, y: R.y, z: R.z }, mode: dB < 700 ? 'walk' : 'run', stopDist: 220 };   // [ct-plans] straight in
       if (Math.hypot(p.x - s.x, p.y - s.y) > 120) return { intent: 'rotate', goal: s, mode: 'run' };
       return { intent: 'hold', goal: s, look: { x: R.x, y: R.y, z: R.z }, mode: 'walk' };
     }
