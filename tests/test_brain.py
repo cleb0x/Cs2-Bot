@@ -1,6 +1,6 @@
 """Unit tests for the brain: knowledge, labels, features, model, export.
 
-Tests marked `data` need the downloaded dataset (/home/user/cs2-data/hf) and awpy-data.
+Tests marked `data` need the downloaded dataset ($CS2_HF_DIR, default ~/cs2-data/hf) and awpy-data ($AWPY_DATA_DIR).
 Run: python -m pytest tests/test_brain.py
 """
 import copy
@@ -11,13 +11,14 @@ import numpy as np
 import pytest
 import torch
 
+from cs2bot import paths
 from cs2bot.brain import constants as C
 from cs2bot.brain import features as F
 from cs2bot.brain import knowledge as K
 from cs2bot.brain import labels as LB
 from cs2bot.brain.model import BrainNet, calibrate_intent, n_params
 
-HAVE_DATA = os.path.isdir("/home/user/cs2-data/hf/labels") and os.path.isdir("/home/user/cs2-data/awpy-data")
+HAVE_DATA = (paths.HF_DIR / "labels").is_dir() and paths.AWPY_DIR.is_dir()
 data = pytest.mark.skipif(not HAVE_DATA, reason="dataset / awpy-data not available")
 MID = "b622e9b30d"  # train match without missing rows
 
@@ -351,3 +352,60 @@ def test_export_roundtrip(tmp_path):
     for k, v in m(*b).items():
         assert torch.equal(v, m2(*b)[k]), k
     assert info["params"] == n_params(m)
+
+
+# ----------------------------------------------------------------------------- loader / training fixes
+@data
+@pytest.mark.parametrize("mid,n_rounds", [("42c82cacb8", 14), ("0312516b8d", 19)])
+def test_load_match_keeps_rounds_with_phantom_player(mid, n_rounds):
+    from cs2bot.brain import rounddata as R
+    rds = R.load_match(mid)
+    assert len(rds) == n_rounds
+    for rd in rds:
+        assert rd.n > 0 and len(rd.pids) == 10 and rd.winner in ("T", "CT")
+
+
+@data
+def test_load_match_real_end_for_spurious_round_end():
+    from cs2bot.brain import rounddata as R
+    rds = {rd.round_idx: rd for rd in R.load_match("226d3b421f")}
+    assert 22 in rds and rds[22].winner == "T" and rds[22].end_tick == 200932
+    assert {rd.round_idx for rd in R.load_match("97c7693669")} >= {15}  # null rows only during freeze time
+
+
+def test_amp_dtype_choice(monkeypatch):
+    from cs2bot.brain import train as TR
+    cpu, cuda = torch.device("cpu"), torch.device("cuda", 0)
+    assert TR.choose_amp_dtype("bf16", cpu) is torch.bfloat16 and TR.choose_amp_dtype("fp16", cuda) is torch.float16
+    for cap, want in [((6, 1), torch.float16), ((7, 0), torch.float16), ((7, 5), torch.float16),
+                      ((8, 0), torch.bfloat16), ((9, 0), torch.bfloat16)]:
+        monkeypatch.setattr(torch.cuda, "get_device_capability", lambda d=None, cap=cap: cap)
+        assert TR.choose_amp_dtype("auto", cuda) is want, cap
+    with pytest.raises(ValueError):
+        TR.choose_amp_dtype("fp32", cuda)
+
+
+@data
+def test_final_checkpoint_is_last_step(tmp_path):
+    """Steps after the last periodic eval must still be evaluated and saved (checkpoint_last == last step)."""
+    import json
+    from cs2bot.brain import dataset as D
+    from cs2bot.brain import train as TR
+    feat = tmp_path / "brain"
+    (feat / "features").mkdir(parents=True)
+    d = D.build_match("42c82cacb8")
+    man = dict(feature_version=C.FEATURE_VERSION, matches={})
+    for mid, split, sl in [("aaaaaaaaaa", "train", slice(0, 2000)), ("bbbbbbbbbb", "val", slice(2000, 2600))]:
+        np.savez(feat / "features" / f"{mid}.npz", **{k: v[sl] for k, v in d.items()})
+        man["matches"][mid] = dict(split=split, n=len(d["tick"][sl]), rounds=1, file=f"features/{mid}.npz")
+    (feat / "manifest.json").write_text(json.dumps(man))
+    cfg = TR.merge(TR.DEFAULT, dict(data_dir=str(feat), out=str(tmp_path / "run"), batch_size=256, epochs=2,
+                                    eval_every=5, warmup_steps=2, max_val_samples=None, max_minutes=None, amp=False,
+                                    model=dict(d=16, layers=1, heads=2, mlp_ratio=2, dropout=0.0)))
+    torch.set_num_threads(2)
+    TR.train(cfg, "cpu")
+    summ = json.loads((tmp_path / "run" / "summary.json").read_text())
+    assert summ["stop_reason"] == "epochs" and summ["steps"] == 14 and summ["steps"] % 5 != 0
+    assert torch.load(tmp_path / "run" / "checkpoint_last.pt", weights_only=False)["step"] == summ["steps"]
+    assert summ["history"][-1]["step"] == summ["steps"]
+    assert torch.load(tmp_path / "run" / "checkpoint_best.pt", weights_only=False)["step"] == summ["best_step"]

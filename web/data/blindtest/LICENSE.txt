@@ -1,0 +1,2 @@
+Derived from the CounterStrike-Dataset by Anirudhh Ramesh, CC BY-NC 4.0 (non-commercial use only), https://huggingface.co/datasets/ArnieRamesh/CounterStrike-Dataset
+and awpy-data map coordinates. Counter-Strike 2 and Dust2 are Valve's. See ../../NOTICE.

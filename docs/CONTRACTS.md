@@ -15,14 +15,16 @@ If you change a format, update this file in the same PR.
 
 ## Local paths (not in git)
 
+One place resolves them: `cs2bot/paths.py`. `CS2BOT_DATA` is the root (default `~/cs2-data`); `CS2_HF_DIR`, `CS2_PROCESSED`, `CS2_BRAIN_DIR` and `AWPY_DATA_DIR` override single parts. The pinned dataset commit is in `docs/DATA.md`.
+
 | Path | Contents |
 |---|---|
-| `/home/user/cs2-venv` | Python 3.13 venv with `requirements.txt` installed (torch is the CPU build). |
-| `/home/user/cs2-data/awpy-data/2000951/` | awpy map data: `radars/`, `navs/`, `geometry/`, `map_data.json`. Use `AWPY_DATA_DIR=/home/user/cs2-data/awpy-data`. |
-| `/home/user/cs2-data/hf/` | Raw Parquet downloaded from the Hugging Face dataset `ArnieRamesh/CounterStrike-Dataset`. |
-| `/home/user/cs2-data/processed/` | Pipeline outputs too large for git. |
+| any venv | Python 3.13 with `requirements.txt` and `requirements-dev.txt` installed (torch is the CPU build). |
+| `$CS2BOT_DATA/awpy-data/2000951/` | awpy map data: `radars/`, `navs/`, `geometry/`, `map_data.json`. Use `AWPY_DATA_DIR=$CS2BOT_DATA/awpy-data`. |
+| `$CS2BOT_DATA/hf/` | Raw Parquet downloaded from the Hugging Face dataset `ArnieRamesh/CounterStrike-Dataset`. |
+| `$CS2BOT_DATA/processed/` | Pipeline outputs too large for git. |
 
-Every file in git must be reproducible by a script in `cs2bot/`.
+Every generated file in git must be reproducible by a script in `cs2bot/`. Hand-authored files are exempt: `web/data/scenarios/*.json`, the stills in `docs/img/` that `tools/` or the smoke tests produce, and the web source.
 
 ## `web/assets/de_dust2/map.json`
 ```json
@@ -106,7 +108,7 @@ Extensions (all optional for readers; every key above keeps its contract meaning
 - `burst[cat]`: `n` per bin, `overall` (shares and mean shots per pull over all distances). `burst_method_check`: fire-button runs versus weapon_fire runs.
 - `counter_strafe`: `n, share_standing_still_lt5, by_category, at_target_shots`.
 - `speeds`: `run/walk/crouch` are rifle medians in units/s (steady state); `ratio_of_weapon_max_speed` (run 1.0, walk 0.52, crouch 0.34), `by_category`, `by_weapon`.
-- `bomb`: `plant_s, defuse_kit_s, defuse_nokit_s, plant_to_explosion_s` (quantile dicts plus `n`). These replace the null plant/defuse constants in `constants.json` (3.125 s, 5.0 s, 10.0 s); estimated from button holds because the dataset has no begin events.
+- `bomb`: `plant_s, defuse_kit_s, defuse_nokit_s, plant_to_explosion_s` (quantile dicts plus `n`). The simulator reads these instead of the plant/defuse constants in `constants.json`, which stay `null` (no game-file source; only `community_unverified` hints of 3.2 s, 5 s and 10 s are listed there). Estimated from button holds because the dataset has no begin events.
 - `duels`: `n_engagements, by_hp` (4x4 P(win) own HP bucket x enemy HP bucket, with `n`), `by_weapon` (`<mine>_vs_<theirs>`), `by_motion`, `first_damage_dealt`.
 - `times`: `{ "T"|"CT": { "<place>": { p25, p50, p75, n_rounds, reach_share } } }` first-arrival seconds since freeze end per place.
 - `counts_by_split`: matches, rounds, shots, appearances per split.
@@ -202,3 +204,26 @@ Written by `node tools/scorecard.mjs` (method and thresholds in `docs/SCORECARD.
 ```
 - `share` values are 0-1 (`diff` in points); `quantiles` are `{p10..p90}`; `vector` rows add `labels[]` with `bot[]`/`pro[]` (distributions are normalised); `heatmap` rows have `key`, `pearson`, `intersection` (`diff` = r) and refer to `heatmaps.maps[key]` of the run's file and of `data/stats/heatmaps.json`. `sev` = difference / "off" threshold (1.0 = border of far).
 - Simulated replays for the blind test: `web/data/sim_replays/` (replay format v1 plus `seed` in `index.json`), written by `tools/export_sim_replays.mjs`.
+- Blind-test clips: `web/data/blindtest/`, written by `tools/export_blindtest.py` from `web/data/replays/` and `web/data/sim_replays/` (rerun it after either changes). Both sources sit in one folder under opaque ids: `index.json` is `[{id, file, duration}]` (no source, seed or split), `cNNNN.json` is replay format v1 without `match_id`, `round_idx`, `start_tick`, `winner`, `reason`, `places` and the per-track `place`, whitespace-padded to a multiple of 64 KB, and `answers.json` (`{id: {src, match_id, round_idx, winner, reason, duration, seed?}}`) is fetched by the tab only after a guess. The two sources have the same number of clips, so a uniform pick is a fair coin. Tells that remain: the round length (`n`), play style, and anyone who opens `answers.json` by hand. `window.cs2Blind` (test hook that exposes the answer) exists only with `?test=1` in the page URL.
+
+## Pros vs bots: `web/js/sim/recorded.js`, `web/data/pvb/`
+Owned by the Pros vs bots part; method and numbers in `docs/PROS_VS_BOTS.md`.
+
+**Recording extras.** Optional fields on replay format v1 (a v1 reader ignores them), written by `python -m cs2bot.data.export_pvb --rounds` for the val+test rounds to `/home/user/cs2-data/processed/pvb/` (not in git; `index.json` rows: `id, match_id, round_idx, split, winner, reason, duration, plant_t, armor_share, file`):
+- top level: `id`, `split`, `round_end_f` (frame of `round_end`), `plant_f` (first plant, or null);
+- `fire` events: `yaw`, `pitch` (exact 64 Hz view at the fire tick), `spd` (2-D speed), `duck` (duck_amount 0-1), `sc` (scoped at the fire tick or the tick before), `air` (not grounded);
+- `hurt` events: `hg` (hitgroup: `head, chest, stomach, left_arm, ..., generic`);
+- tracks: `kit` = inventory change points `[[frame, helmet 0/1, [item ids]], ...]`.
+
+`web/data/pvb/extras.json` (`--shipped`) holds the same for the 24 shipped replays: `{ version, source, rounds: { <replay id>: { round_end_f, plant_f, fire: [[yaw, pitch, spd, duck, sc, air] | null, ...] (one per fire event, in file order), kits: { <pid>: kit } } } }`.
+
+**`web/data/pvb/shot_model.json`** (`python -m cs2bot.data.pvb_shots`, train split):
+`{ version, source, accuracy: { <weapon id>: { name, spread, stand, crouch, move, fire, jump (each [unscoped, scoped], radians), rec_stand, rec_crouch, rec_stand_final, rec_crouch_final, rec_start, rec_end, bullets } }, lag_ticks, lag_scan, hitbox_z: { stand|crouch: { head|chest|stomach|arm|leg: { z, n } } }, recoil: { bins, by_weapon|by_category: { <key>: { k1_bias, rows: [[k_bin, n_hits, d_pitch, d_yaw, pitch_iqr]] } } }, reference_train: { <category>: { shots, hits, hits_per_shot, head_share_of_hits } }, notes }`. Degrees, units, 64 Hz ticks; a recoil row is null where fewer than 25 hits were measured.
+
+**`web/data/pvb/summary.json`** (`node tools/pros_vs_bots.mjs`):
+- `{ version, kind: 'cs2bot-pvb-summary', created, command, method, modes, seed, shot_model: { lag_ticks, source }, horizons_s, window_horizon_s, main, shipped, wall_s }`; `main` (val+test rounds) and `shipped` (the 24 replays) have the same layout.
+- A set: `{ set, rounds, splits, windows: { rules|still|other_pro|nearest_pro: { all, by_side: { T, CT }, by_start: { start, t20, t45, plant, mid } } }, full_rounds: { rules|still: { all, by_side } }, shot_validation: { <category>: { shots, real_hits_per_shot, sim_hits_per_shot, sim_hit_given_real_hit, real_hit_given_sim_hit, same_victim_given_both, head_share_real, head_share_sim } }, flash_validation: { method, sides: { T|CT: { flashes, enemies_blinded_per_flash, teammates_blinded_per_flash, enemy_blind_over_1s_per_flash, enemy_blind_s_p50, team_blind_s_p50 } }, pro_reference }, timing }`. `by_start.mid` = t20, t45 and plant together; `flash_validation.pro_reference` copies `utility.json` `flash.per_flash.all` and the blind-duration medians.
+- Window aggregate: `{ windows, bot_windows, mean_duration_s, dist_to_real: { 0|2|5|10|15: { p25, p50, p75, mean, n, under_300 } }, same_callout, same_callout_n, view_diff_deg: { p25, p50, p75, within_30, n }, intent: { agreement, n, bot, real (label shares), confusion_real_by_bot }, first_kill: { windows_with_sim_kill, windows_with_real_kill, same_pair_given_both, same_players_given_both, n_both, bot_side_won_sim, replaced_side_won_real, same_winner_given_both, sim_first_kill_t_p50, real_first_kill_t_p50 }, survival: { bot, real, n }, damage_per_player: { bot_dealt, bot_taken, real_dealt, real_taken }, ended }`. For `other_pro` and `nearest_pro` the "bot" fields describe the other round's real player. `dist_to_real[0]` is the distance at the hand-over (the start offset).
+- Round aggregate: `{ rounds, outcome: { bots|pros|undecided: n }, by_reason, kills: { bots, pros, other }, kd_bots_vs_pros, dropouts_per_round, decided, bot_win_share_of_decided, real_side_win_share, bot_dmg_per_round, pro_dmg_per_round, death_places: { bots, real: [[place, n]] }, deaths_per_round, death_t_p50, alive_at_end }`.
+
+**Simulator additions** (all optional; unset = normal play): `p.driver = { move(p), act(p) }`, `world.endRule(w)`, `world.damageFilter(victim, attacker, weaponId)` (world.js) and `Sim.onBuild(world, sim)` (index.js). In a Pros vs bots round the event log adds `dropout { pid, team, hp, x, y, z, why: 'killed_in_reality' | 'round_over' }`, `round_end` may be `{ winner: null, reason: 'dropout' }`, and events copied from the real round before the hand-over carry `rec: true`. `PvbRound.state()` is `sim.state()` plus `players[].dropped | bot | recorded` and `pvb: { botSide, proSide, start, t0, brain, ghosts: [{ pid, team, x, y, z, yaw, alive, hp, place, trail: [[x, y], ...] }], dropouts, result }`.

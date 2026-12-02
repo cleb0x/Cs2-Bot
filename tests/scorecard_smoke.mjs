@@ -3,6 +3,7 @@
 // 0. data checks: scorecard.json schema, sim replays have the same format as the pro replays
 // 1. Scorecard: every run renders tables and (positions) heatmaps, no console errors
 // 2. Pro or bot?: a clip of each source plays, guessing updates the score, the source is not in the DOM before the guess
+// 2b. blind test without ?test=1: no global, one neutral URL scheme, answers.json only fetched after the guess; failed fetches show an error
 // 3. phone width (390 px): no horizontal overflow on both tabs; works without localStorage
 import { createRequire } from 'node:module';
 import { spawn } from 'node:child_process';
@@ -53,6 +54,13 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
   check('sim replays: yaw in [-180, 180]', S.yawMin >= -180 && S.yawMax <= 180);
   check('sim replays: total size < 8 MB', simIdx.reduce((a, m) => a + readFileSync(resolve(root, 'web/data/sim_replays', m.file)).length, 0) < 8e6);
   check('sim replays: index has pro index fields', ['id', 'match_id', 'round_idx', 'winner', 'reason', 'duration', 'file', 'split'].every((k) => k in simIdx[0]));
+  // blind-test folder (tools/export_blindtest.py): one neutral scheme for both sources
+  const bIdx = J('web/data/blindtest/index.json'), bAns = J('web/data/blindtest/answers.json');
+  check('blindtest index: only id, file, duration; opaque names', bIdx.length >= 2 && bIdx.every((m) => Object.keys(m).sort().join() === 'duration,file,id' && /^c\d{4}\.json$/.test(m.file)));
+  check('blindtest: balanced sources, answers for every clip', bIdx.every((m) => bAns[m.id]) && bIdx.filter((m) => bAns[m.id].src === 'pro').length === bIdx.filter((m) => bAns[m.id].src === 'sim').length);
+  const bFiles = bIdx.map((m) => ({ m, raw: readFileSync(resolve(root, 'web/data/blindtest', m.file), 'utf8') }));
+  check('blindtest clips: no match id, round, tick, result or place names; sizes in 64 KB buckets', bFiles.every(({ raw }) => { const r = JSON.parse(raw); return !('match_id' in r) && !('start_tick' in r) && !('winner' in r) && !('places' in r) && !('place' in r.tracks[0]) && raw.length % 65536 === 0; }));
+  check('blindtest clips: same keys for both sources', new Set(bFiles.map(({ raw }) => Object.keys(JSON.parse(raw)).join())).size === 1);
 }
 
 const freePort = () => new Promise((res) => { const s = createServer(); s.listen(0, () => { const p = s.address().port; s.close(() => res(p)); }); });
@@ -100,8 +108,8 @@ try {
   await page.context().close();
 
   // ------------------------------------------------------------ 2. blind test
-  const bp = await open('#blindtest', { deviceScaleFactor: shotsDir ? 2 : 1 });
-  await bp.waitForFunction(() => window.cs2Blind && window.cs2Blind.cur, null, { timeout: 15000 });
+  const bp = await open('?test=1#blindtest', { deviceScaleFactor: shotsDir ? 2 : 1 });
+  await bp.waitForFunction(() => window.cs2Blind && window.cs2Blind.cur && window.cs2Blind.cur.src, null, { timeout: 15000 });
   for (const src of ['pro', 'sim']) {
     await bp.evaluate((s) => window.cs2Blind.next(s), src);
     await bp.waitForFunction((s) => window.cs2Blind.cur && window.cs2Blind.cur.src === s && !window.cs2Blind.answered, src);
@@ -113,6 +121,7 @@ try {
     check(`blind[${src}]: map shows players`, (await canvasInk(bp, '#blindtest canvas')) > 3);
     const before = await bp.evaluate(() => window.cs2Blind.score.n);
     await bp.click(`#blindtest .guess[data-g="${src}"]`);
+    await bp.waitForFunction(() => document.querySelector('#blindtest .bt-result') && !document.querySelector('#blindtest .bt-result').hidden);
     const after = await bp.evaluate(() => ({ n: window.cs2Blind.score.n, ok: window.cs2Blind.score.ok, txt: document.querySelector('#blindtest .bt-result').textContent }));
     check(`blind[${src}]: correct guess scores and reveals the source`, after.n === before + 1 && /Correct/.test(after.txt) && (src === 'pro' ? /match [0-9a-f]{10}/ : /seed \d+/).test(after.txt), after.txt.slice(0, 80));
     await bp.click('#blindtest .next'); await bp.waitForFunction(() => !window.cs2Blind.answered);
@@ -120,13 +129,16 @@ try {
   }
   await bp.evaluate(() => window.cs2Blind.next('sim')); await bp.waitForFunction(() => window.cs2Blind.cur.src === 'sim' && !window.cs2Blind.answered);
   await bp.click('#blindtest .guess[data-g="pro"]');
+  await bp.waitForFunction(() => /Wrong|Correct/.test(document.querySelector('#blindtest .bt-result').textContent));
   check('blind: wrong guess is reported and resets the streak', /Wrong/.test(await bp.textContent('#blindtest .bt-result')) && (await bp.evaluate(() => window.cs2Blind.score.streak)) === 0);
   // window rule is the same for both sources: sample many windows
   const wins = await bp.evaluate(async () => {
     const { pickWindow } = await import('./js/blindtest.js');
     const out = {};
-    for (const [s, dir] of [['pro', 'data/replays/'], ['sim', 'data/sim_replays/']]) {
-      const idx = await (await fetch(dir + 'index.json')).json(); const st = []; const ln = [];
+    const ans = await window.cs2Blind.loadAnswers();
+    for (const s of ['pro', 'sim']) {
+      const dir = 'data/blindtest/';
+      const idx = (await (await fetch(dir + 'index.json')).json()).filter((m) => ans[m.id].src === s); const st = []; const ln = [];
       for (const m of idx) { const r = await (await fetch(dir + m.file)).json(); for (let k = 0; k < 20; k++) { const w = pickWindow(r, m.duration); if (w) { st.push(w.start / m.duration); ln.push(w.len); } } }
       out[s] = { n: st.length, start: st.reduce((a, b) => a + b, 0) / st.length, len: ln.reduce((a, b) => a + b, 0) / ln.length, minLen: Math.min(...ln), maxLen: Math.max(...ln) };
     }
@@ -134,15 +146,65 @@ try {
   });
   check('blind: clip windows 25-40 s for both sources, similar mean length', wins.pro.minLen >= 24.9 && wins.sim.minLen >= 24.9 && wins.pro.maxLen <= 40.1 && wins.sim.maxLen <= 40.1 && Math.abs(wins.pro.len - wins.sim.len) < 3, JSON.stringify(wins));
   await bp.evaluate(() => window.cs2Blind.next('sim')); await bp.waitForFunction(() => window.cs2Blind.cur.src === 'sim' && !window.cs2Blind.answered);
+  // Restart spam must not stack animation-frame chains: one rafId, still advancing
+  for (let i = 0; i < 10; i++) await bp.click('#blindtest .restart');
+  const raf = await bp.evaluate(async () => { let n = 0; const o = window.requestAnimationFrame; window.requestAnimationFrame = (f) => { n++; return o.call(window, f); }; await new Promise((r) => setTimeout(r, 1000)); window.requestAnimationFrame = o; return n; });
+  check('blind: Restart spam does not multiply rAF chains', raf < 90, `${raf} rAF calls/s`);
   await bp.evaluate(() => { window.cs2Blind.seek(14); });
   await sleep(500);
   if (shotsDir) await bp.screenshot({ path: resolve(shotsDir, 'blindtest.png') });
   check('blind desktop: no horizontal overflow', (await overflow(bp)) <= 0);
+  await bp.click('[data-tab=heatmaps]'); await sleep(300);
+  check('blind: leaving the tab stops the animation loop', await bp.evaluate(() => !window.cs2Blind.playing && window.cs2Blind.rafId === 0));
   await bp.context().close();
+
+  // ------------------------------------------------------------ 2b. blind test as a user sees it (no ?test=1)
+  {
+    const reqs = [];
+    const ctx = await browser.newContext({ viewport: { width: 1400, height: 1500 } });
+    const pg = await ctx.newPage();
+    pg.on('console', (m) => { if (m.type() === 'error' && !/status of 404|Failed to load resource/.test(m.text())) errors.push(`[console] ${m.text()}`); });
+    pg.on('pageerror', (e) => errors.push(`[pageerror] ${e}`));
+    pg.on('request', (r) => { if (/\/data\//.test(r.url()) && /json/.test(r.url())) reqs.push(r.url().replace(base, '')); });
+    await pg.goto(base + '#blindtest');
+    await pg.waitForFunction(() => document.querySelector('#blindtest .time').textContent !== '0:00 / 0:00', null, { timeout: 15000 });
+    check('blind (user view): no cs2Blind global', await pg.evaluate(() => typeof window.cs2Blind === 'undefined'));
+    check('blind (user view): clip requests use data/blindtest/ only, opaque names, no answers yet', reqs.filter((u) => /blindtest/.test(u)).every((u) => /^data\/blindtest\/(index|c\d{4})\.json$/.test(u)) && !reqs.some((u) => /answers|sim_replays/.test(u)), reqs.join(' '));
+    await pg.click('#blindtest .guess[data-g="pro"]');
+    await pg.waitForFunction(() => !document.querySelector('#blindtest .bt-result').hidden);
+    check('blind (user view): answers.json is fetched only after the guess', reqs.some((u) => /answers\.json/.test(u)));
+    await ctx.close();
+  }
+
+  // ------------------------------------------------------------ 2c. failed fetches
+  {
+    const ctx = await browser.newContext({ viewport: { width: 1400, height: 1500 } });
+    const pg = await ctx.newPage();
+    pg.on('pageerror', (e) => errors.push(`[pageerror] ${e}`));
+    pg.on('console', (m) => { if (m.type() === 'error' && !/status of 404|Failed to load resource|HTTP 404/.test(m.text())) errors.push(`[console] ${m.text()}`); });
+    let block = false;
+    await pg.route(/\/data\/blindtest\/c\d{4}\.json$/, (r) => (block ? r.fulfill({ status: 404, body: 'no' }) : r.continue()));
+    await pg.goto(base + '?test=1#blindtest');
+    await pg.waitForFunction(() => window.cs2Blind && window.cs2Blind.cur, null, { timeout: 15000 });
+    await pg.click('#blindtest .guess[data-g="pro"]');
+    await pg.waitForFunction(() => window.cs2Blind.answered && !document.querySelector('#blindtest .bt-result').hidden);
+    const n1 = await pg.evaluate(() => window.cs2Blind.score.n), id1 = await pg.evaluate(() => window.cs2Blind.cur.id);
+    block = true;
+    await pg.click('#blindtest .next'); await pg.waitForSelector('#blindtest .bt-err:not([hidden])');
+    check('blind: failed clip fetch shows an error with Retry', /Could not load/.test(await pg.textContent('#blindtest .bt-err')) && (await pg.locator('#blindtest .bt-err button').count()) === 1);
+    check('blind: failed fetch keeps the old clip answered (no double scoring)', await pg.evaluate((id) => window.cs2Blind.cur.id === id && window.cs2Blind.answered && [...document.querySelectorAll('#blindtest .guess')].every((b) => b.disabled) && !document.querySelector('#blindtest .next').hidden, id1));
+    await pg.evaluate(() => document.querySelector('#blindtest .guess').click());
+    check('blind: guessing again after the failure does not score', (await pg.evaluate(() => window.cs2Blind.score.n)) === n1);
+    block = false;
+    await pg.click('#blindtest .bt-err button');
+    await pg.waitForFunction((id) => window.cs2Blind.cur.id !== id && !window.cs2Blind.answered, id1);
+    check('blind: Retry loads a new clip and clears the error', await pg.evaluate(() => document.querySelector('#blindtest .bt-err').hidden));
+    await ctx.close();
+  }
 
   // ------------------------------------------------------------ 3. phone, no localStorage
   const noLS = () => { Object.defineProperty(window, 'localStorage', { get() { throw new Error('denied'); } }); };
-  const mp = await open('#scorecard', { viewport: { width: 390, height: 844 }, deviceScaleFactor: shotsDir ? 2 : 1, isMobile: true, hasTouch: true }, noLS);
+  const mp = await open('?test=1#scorecard', { viewport: { width: 390, height: 844 }, deviceScaleFactor: shotsDir ? 2 : 1, isMobile: true, hasTouch: true }, noLS);
   await mp.waitForFunction(() => window.cs2Scorecard && document.querySelectorAll('#scorecard .mrow').length > 10, null, { timeout: 15000 });
   await sleep(500);
   check('scorecard 390 px: no horizontal overflow', (await overflow(mp)) <= 0, String(await overflow(mp)));
@@ -152,6 +214,7 @@ try {
   await sleep(400);
   check('blindtest 390 px: no horizontal overflow', (await overflow(mp)) <= 0, String(await overflow(mp)));
   await mp.click('#blindtest .guess[data-g="pro"]');
+  await mp.waitForFunction(() => window.cs2Blind.score.n === 1);
   check('blindtest works without localStorage', (await mp.evaluate(() => window.cs2Blind.score.n)) === 1);
   await mp.context().close();
 } catch (e) {

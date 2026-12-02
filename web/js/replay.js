@@ -29,7 +29,7 @@ export function init(app, root) {
       <div class="hint">Space play/pause &middot; &larr;/&rarr; &plusmn;5 s (Shift 1 s) &middot; &uarr;/&darr; speed &middot; , . frame &middot; S sight lines &middot; 0-9 select player &middot; wheel zoom, drag pan</div>
     </div>
     <aside class="side">
-      <div class="card"><label class="sel full">Round <select class="picker"></select></label><div class="roundinfo"></div></div>
+      <div class="card"><label class="sel full">Round <select class="picker"></select></label><div class="roundinfo"></div><div class="err" role="alert" hidden></div></div>
       <div class="card"><h3>Kill feed</h3><div class="feed"></div></div>
       <div class="card teams"><div class="team T"><h3>T</h3><div class="plist"></div></div><div class="team CT"><h3>CT</h3><div class="plist"></div></div></div>
       <div class="card details"><h3>Player</h3><div class="detail">Click a player on the map or in the list.</div></div>
@@ -41,7 +41,7 @@ export function init(app, root) {
   const plist = { T: $('.team.T .plist'), CT: $('.team.CT .plist') };
   const opt = { los: $('.t-los'), cones: $('.t-cones'), labels: $('.t-labels'), follow: $('.t-follow') };
 
-  let rep = null, t = 0, dur = 0, playing = false, speed = 1, selected = null, last = 0, index = [];
+  let rep = null, rafId = 0, resumeOnShow = false, curId = null, t = 0, dur = 0, playing = false, speed = 1, selected = null, last = 0, index = [];
   let los = null, losLoading = false, losCache = { at: -1, lines: [] };
   const cards = new Map();
 
@@ -178,7 +178,7 @@ export function init(app, root) {
     feedEl.innerHTML = ks.slice(-8).reverse().map((k) => {
       const a = rep.byPid.get(k.attacker), v = rep.byPid.get(k.pid);
       const at = a ? `<span class="${a.team}">P${a.pid}</span>` : '?';
-      return `<div class="kill"><span class="ts mono">${fmt(k.f / rep.hz)}</span>${at}<span class="w">${esc(wDisp(k.weapon))}</span>${k.hs ? HS_ICON : ''}<span class="${v ? v.team : ''}">P${k.pid}</span></div>`;
+      return `<div class="kill" data-t="${(k.f / rep.hz).toFixed(2)}" title="Seek to this kill"><span class="ts mono">${fmt(k.f / rep.hz)}</span>${at}<span class="w">${esc(wDisp(k.weapon))}</span>${k.hs ? HS_ICON : ''}<span class="${v ? v.team : ''}">P${k.pid}</span></div>`;
     }).join('') || '<div class="muted">No kills yet</div>';
   }
 
@@ -233,18 +233,30 @@ export function init(app, root) {
     updateFeed(); updateCards(state); updateDetail(state);
   }
 
-  function setPlaying(p) { playing = p; playBtn.innerHTML = p ? '&#10074;&#10074;' : '&#9654;'; last = performance.now(); if (p) requestAnimationFrame(loop); }
+  // one rAF chain at most; nothing is scheduled while the tab is hidden (onHide pauses, onShow resumes)
+  function setPlaying(p) {
+    if (p && (root.hidden || !rep)) p = false;
+    playing = p; playBtn.innerHTML = p ? '&#10074;&#10074;' : '&#9654;'; last = performance.now();
+    cancelAnimationFrame(rafId); rafId = 0;
+    if (p) rafId = requestAnimationFrame(loop);
+  }
+  /** Play/pause toggle; starting at the end of the round restarts it. */
+  function togglePlay() {
+    if (!rep) return;
+    if (!playing && t >= dur - 1e-3) seek(0);
+    setPlaying(!playing);
+  }
   function seek(s) { t = Math.max(0, Math.min(dur, s)); render(); }
   function loop(now) {
+    rafId = 0;
     if (!playing) return;
-    if (root.hidden) { last = now; requestAnimationFrame(loop); return; }
     t += ((now - last) / 1000) * speed; last = now;
-    if (t >= dur) { t = dur; setPlaying(false); }
-    render(); if (playing) requestAnimationFrame(loop);
+    if (t >= dur) { t = dur; render(); setPlaying(false); return; }
+    render(); rafId = requestAnimationFrame(loop);
   }
   const setSpeed = (v) => { speed = v; speedSel.value = String(v); };
 
-  playBtn.addEventListener('click', () => setPlaying(!playing));
+  playBtn.addEventListener('click', togglePlay);
   speedSel.addEventListener('change', () => { speed = +speedSel.value; });
   scrub.addEventListener('input', () => seek(+scrub.value));
   $('.reset').addEventListener('click', () => { view.reset(); render(); });
@@ -253,10 +265,12 @@ export function init(app, root) {
 
   document.addEventListener('keydown', (e) => {
     if (root.hidden || e.ctrlKey || e.metaKey || e.altKey) return;
-    const tag = e.target.tagName; if (tag === 'SELECT' || (tag === 'INPUT' && e.target.type !== 'range' && e.target.type !== 'checkbox')) return;
+    const tag = e.target.tagName; if (tag === 'SELECT' || tag === 'TEXTAREA' || (tag === 'INPUT' && e.target.type !== 'range' && e.target.type !== 'checkbox')) return;
+    // Space (and Enter) belong to a focused control: a checkbox toggles, a button or link activates, a summary opens
+    if ((e.key === ' ' || e.key === 'Enter') && e.target.closest && e.target.closest('button, a, summary, input[type="checkbox"], [role="button"]')) return;
     let h = true;
     switch (e.key) {
-      case ' ': setPlaying(!playing); break;
+      case ' ': togglePlay(); break;
       case 'ArrowLeft': seek(t - (e.shiftKey ? 1 : 5)); break;
       case 'ArrowRight': seek(t + (e.shiftKey ? 1 : 5)); break;
       case 'ArrowUp': { const i = Math.min(SPEEDS.length - 1, SPEEDS.indexOf(speed) + 1); setSpeed(SPEEDS[i]); break; }
@@ -279,19 +293,32 @@ export function init(app, root) {
     }
     markersEl.innerHTML = items.map(([e, cls, title]) => `<button type="button" class="mk ${cls}" style="left:${(e.f / rep.n) * 100}%" data-t="${(e.f / rep.hz).toFixed(2)}" title="${esc(title)} @ ${fmt(e.f / rep.hz)}"></button>`).join('');
   }
+  feedEl.addEventListener('click', (e) => { const k = e.target.closest('.kill[data-t]'); if (k) seek(+k.dataset.t - 1); });
   markersEl.addEventListener('click', (e) => { const b = e.target.closest('.mk'); if (b) seek(+b.dataset.t - 1); });
 
+  const errEl = $('.err');
   async function load(id) {
-    setPlaying(false);
     const meta = index.find((r) => r.id === id) || index[0];
-    const res = await fetch(`data/replays/${meta.file}`);
-    if (!res.ok) throw new Error(`replay ${meta.file}: HTTP ${res.status}`);
-    rep = await res.json(); prepare(rep);
+    let r;
+    try {
+      const res = await fetch(`data/replays/${meta.file}`);
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      r = await res.json(); prepare(r);
+    } catch (e) {
+      console.error(e);
+      errEl.hidden = false; errEl.textContent = `Could not load data/replays/${meta.file} (${e.message}).`;
+      if (curId) picker.value = curId;                          // keep showing the round that is loaded
+      else { const empty = $('.empty'); empty.hidden = false; empty.innerHTML = `<b>Could not load this round</b><br>${esc(meta.file)}: ${esc(e.message)}`; }
+      return;
+    }
+    errEl.hidden = true; $('.empty').hidden = true;
+    setPlaying(false);
+    rep = r; curId = meta.id;
     dur = rep.duration; t = 0; selected = null; lastFeed = -1; scrub.max = dur;
     picker.value = meta.id;
     info.innerHTML = `<span class="chip ${meta.winner}">${meta.winner} win</span> <span class="muted">${esc(meta.reason)} &middot; ${fmt(meta.duration)} &middot; match ${esc(meta.match_id)} &middot; round ${meta.round_idx + 1}</span>`;
     buildCards(); markers(); view.reset();
-    window.cs2Replay = { get rep() { return rep; }, get t() { return t; }, get lines() { return losCache.lines; }, seek, select, setPlaying };
+    window.cs2Replay = { get rep() { return rep; }, get t() { return t; }, get lines() { return losCache.lines; }, get playing() { return playing; }, get rafId() { return rafId; }, seek, select, setPlaying, togglePlay };
     render(); setPlaying(true);
   }
 
@@ -314,5 +341,9 @@ export function init(app, root) {
   }
 
   start().catch((e) => console.error(e));
-  return { onShow() { view.resize(); render(); }, view };
+  return {
+    onShow() { view.resize(); render(); if (resumeOnShow) setPlaying(true); resumeOnShow = false; },
+    onHide() { resumeOnShow = playing; setPlaying(false); },
+    view,
+  };
 }

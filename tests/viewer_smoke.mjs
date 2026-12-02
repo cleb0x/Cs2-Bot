@@ -46,9 +46,9 @@ try {
   for (let i = 0; i < 50; i++) { try { if ((await fetch(base)).ok) break; } catch { /* retry */ } await new Promise((r) => setTimeout(r, 100)); }
   const hasHeat = existsSync(heatPath);
 
-  const mk = async (opts) => {
+  const mk = async (opts, expect404 = false) => {
     const page = await (await browser.newContext(opts)).newPage();
-    page.on('console', (m) => { if (m.type() === 'error') { const loc = m.location().url || ''; if (/heatmaps\.json/.test(loc) && !hasHeat) return; fail(`console error: ${m.text()} ${loc}`); } });
+    page.on('console', (m) => { if (m.type() === 'error') { if (expect404 && /404|HTTP 404/.test(m.text())) return; const loc = m.location().url || ''; if (/heatmaps\.json/.test(loc) && !hasHeat) return; fail(`console error: ${m.text()} ${loc}`); } });
     page.on('pageerror', (e) => fail(`page error: ${e}`));
     return page;
   };
@@ -79,6 +79,21 @@ try {
   if ((await page.evaluate(() => cs2Replay.t)) !== tp) fail('space did not pause'); else ok('space pauses');
   await page.keyboard.press('ArrowRight'); if (!((await page.evaluate(() => cs2Replay.t)) > tp + 4)) fail('arrow right did not seek'); else ok('arrow seeks');
   await page.selectOption('.speed', '4'); ok('speed select');
+  // Space on a focused checkbox toggles the checkbox, not playback
+  await page.evaluate(() => cs2Replay.setPlaying(false));
+  await page.focus('.t-cones'); await page.keyboard.press('Space');
+  if ((await page.isChecked('.t-cones')) || (await page.evaluate(() => cs2Replay.playing))) fail('Space on the focused Cones checkbox must toggle it and leave playback alone'); else ok('Space toggles a focused checkbox');
+  await page.keyboard.press('Space'); if (!(await page.isChecked('.t-cones'))) fail('Space did not re-check Cones');
+  await page.focus('.reset'); await page.keyboard.press('Space'); if (await page.evaluate(() => cs2Replay.playing)) fail('Space on a focused button must not toggle playback'); else ok('Space on a focused button leaves playback alone');
+  await page.evaluate(() => document.activeElement.blur());
+  // Play / Space after the end restarts the round
+  await page.evaluate(() => cs2Replay.seek(1e9)); await page.click('.play'); await page.waitForTimeout(300);
+  let ep = await page.evaluate(() => ({ p: cs2Replay.playing, t: cs2Replay.t }));
+  if (!ep.p || ep.t > 5) fail(`Play at the end must restart (${JSON.stringify(ep)})`); else ok('Play at the end restarts');
+  await page.evaluate(() => { cs2Replay.setPlaying(false); cs2Replay.seek(1e9); document.activeElement.blur(); }); await page.keyboard.press('Space'); await page.waitForTimeout(300);
+  ep = await page.evaluate(() => ({ p: cs2Replay.playing, t: cs2Replay.t }));
+  if (!ep.p || ep.t > 5) fail(`Space at the end must restart (${JSON.stringify(ep)})`); else ok('Space at the end restarts');
+  await page.evaluate(() => cs2Replay.setPlaying(false));
   // select a player by clicking its list card
   await page.click('#replay .pc >> nth=0'); if (!(await page.textContent('#replay .detail')).includes('Place')) fail('player details missing'); else ok('player details');
   // sight lines: find a moment with lines
@@ -100,6 +115,31 @@ try {
   }
   await page.uncheck('.t-los');
 
+  // ---- failed round fetch shows an error, picker keeps the loaded round ----
+  {
+    const pg = await mk({ viewport: { width: 1400, height: 900 } }, true);
+    await pg.goto(base); await pg.waitForSelector('#replay .pc');
+    const ids = await pg.evaluate(() => [...document.querySelectorAll('#replay .picker option')].map((o) => o.value));
+    const bad = ids[1];
+    await pg.route(new RegExp(`/data/replays/${bad}\\.json$`), (r) => r.fulfill({ status: 404, body: 'nope' }));
+    await pg.selectOption('#replay .picker', bad); await pg.waitForSelector('#replay .err:not([hidden])');
+    const msg = await pg.textContent('#replay .err'), pv = await pg.inputValue('#replay .picker');
+    if (!msg.includes(bad) || !msg.includes('404') || pv !== ids[0]) fail(`failed round fetch: message "${msg}", picker ${pv}`); else ok('failed round fetch shows an error and restores the picker');
+    await pg.context().close();
+    const pg2 = await mk({ viewport: { width: 1400, height: 900 } }, true);
+    await pg2.route(/\/data\/replays\/[0-9a-f]+_r\d+\.json$/, (r) => r.fulfill({ status: 404, body: 'nope' }));
+    await pg2.goto(base); await pg2.waitForSelector('#replay .empty:not([hidden])');
+    if (!/Could not load/.test(await pg2.textContent('#replay .empty'))) fail('first-round fetch failure shows no message'); else ok('failed first round shows a message');
+    await pg2.context().close();
+  }
+  // leaving the tab stops the animation loop and coming back resumes
+  await page.evaluate(() => { cs2Replay.seek(20); cs2Replay.setPlaying(true); });
+  await page.click('[data-tab=heatmaps]'); await page.waitForTimeout(200);
+  if (await page.evaluate(() => cs2Replay.rafId !== 0 || cs2Replay.playing)) fail('replay loop still runs while hidden'); else ok('replay loop stops while hidden');
+  await page.click('[data-tab=replay]'); await page.waitForTimeout(200);
+  if (!(await page.evaluate(() => cs2Replay.playing))) fail('replay did not resume on show'); else ok('replay resumes on show');
+  await page.evaluate(() => cs2Replay.setPlaying(false));
+
   // ---- heatmaps ----
   await page.click('[data-tab=heatmaps]'); await page.waitForTimeout(700);
   if (hasHeat) {
@@ -117,6 +157,8 @@ try {
   await ph.goto(base); await ph.waitForSelector('#replay .pc'); await ph.waitForTimeout(1800);
   const ov = await ph.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
   if (ov > 1) fail(`horizontal overflow on phone: ${ov}px`); else ok('no horizontal overflow at 390px');
+  const mk0 = await ph.evaluate(() => [...document.querySelectorAll('#replay .mk')].map((b) => { const r = b.getBoundingClientRect(); return [r.width, r.height]; }));
+  if (!mk0.length || mk0.some(([w, h]) => w < 24 || h < 24)) fail(`timeline markers smaller than 24 px: ${JSON.stringify(mk0.slice(0, 3))}`); else ok(`timeline markers are >= 24 px touch targets (${mk0.length})`);
   const s3 = await canvasStats(ph, '#replay canvas'); if (s3.colours < 40) fail('phone canvas blank'); else ok('phone canvas drawn');
   if (shotsDir) { await ph.evaluate(() => { cs2Replay.setPlaying(false); cs2Replay.seek(24); }); await ph.screenshot({ path: resolve(shotsDir, 'viewer_mobile.png') }); }
 } catch (e) { fail(String(e && e.stack || e)); }

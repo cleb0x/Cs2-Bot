@@ -1,15 +1,17 @@
-// Parity test: web/js/los.js vs awpy VisibilityChecker on /home/user/cs2-data/los_cases.json
+// Parity test: web/js/los.js vs awpy VisibilityChecker on $CS2BOT_DATA/los_cases.json (default ~/cs2-data/los_cases.json, or LOS_CASES=<file>)
 // Generate cases first: python -m cs2bot.assets.make_los_cases
 // Run: node tests/los_parity.mjs
+// A missing cases file FAILS (exit 2) unless LOS_SKIP_OK=1, so the parity check cannot pass vacuously.
 import fs from 'node:fs';
 import assert from 'node:assert/strict';
 import { fileURLToPath } from 'node:url';
 import path from 'node:path';
+import os from 'node:os';
 import { loadLOS } from '../web/js/los.js';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const asset = (p) => path.join(here, '..', 'web', 'assets', 'de_dust2', p);
-const casesPath = process.env.LOS_CASES || '/home/user/cs2-data/los_cases.json';
+const casesPath = process.env.LOS_CASES || path.join(process.env.CS2BOT_DATA || path.join(os.homedir(), 'cs2-data'), 'los_cases.json');
 const MIN_AGREE = 0.995;
 
 const t0 = performance.now();
@@ -43,8 +45,10 @@ assert.equal(los.visible(0, 0, 0, 0, 0, 0), true);
 
 // ---- parity
 if (!fs.existsSync(casesPath)) {
-  console.log(`SKIP parity: ${casesPath} missing (run python -m cs2bot.assets.make_los_cases)`);
-  process.exit(0);
+  const msg = `${casesPath} missing (run python -m cs2bot.assets.make_los_cases)`;
+  if (process.env.LOS_SKIP_OK === '1') { console.log(`SKIP parity (LOS_SKIP_OK=1): ${msg}`); process.exit(0); }
+  console.error(`FAIL parity not run: ${msg}`);
+  process.exit(2);
 }
 const cases = JSON.parse(fs.readFileSync(casesPath, 'utf8'));
 const n = cases.n;
@@ -77,5 +81,6 @@ console.log(`  near<800u: ${nearN - nearBad}/${nearN} agree; far: ${farN - farBa
 console.log(`  speed: ${secs.toFixed(3)} s for ${n} segments = ${Math.round(rate)} rays/s`);
 if (bad.length) console.log('  sample disagreements:', JSON.stringify(bad.slice(0, 5)));
 assert.ok(frac >= MIN_AGREE, `agreement ${frac} < ${MIN_AGREE}`);
-assert.ok(rate > 200000, `rays/s ${rate} < 200k`);
+// Throughput is machine dependent (about 270k rays/s unloaded): only a gross regression fails.
+assert.ok(rate > 50000, `rays/s ${rate} < 50k`);
 console.log('los_parity OK');

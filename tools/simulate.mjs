@@ -20,6 +20,9 @@ const out = arg('out', null);
 const quiet = flag('quiet');
 
 const sim = await createSim({ base: root + '/web/', fetch: makeFileFetch((p) => fs.readFile(p)) });
+// measured movement / view / grenade-reaction parameters (cs2bot/stats/build_behaviour.py): the bodies read their
+// grenade reactions from it (body.js falls back to the same numbers) and the summary's reference block shows it
+if (!sim.ctx.behaviour) { try { sim.ctx.behaviour = JSON.parse(await fs.readFile(resolve(root, 'web/data/stats/behaviour.json'), 'utf8')); } catch { sim.ctx.behaviour = null; } }
 await sim.setBrain('T', brainT);
 await sim.setBrain('CT', brainCT);
 const agg = new Aggregator(sim.ctx);
@@ -45,7 +48,7 @@ const summary = agg.summary({
   perf: { ticks, ms_per_tick: Math.round(simMs / ticks * 1000) / 1000, wall_s: Math.round(wall * 10) / 10,
     decide_ms: decideN ? Math.round(decideMs / decideN * 100) / 100 : null, note: 'ms_per_tick includes the recorder (LOS for intent labels at 8 Hz)' },
 });
-summary.reference = proReference(sim.ctx.combat, sim.ctx.proRef, sim.scenario.reference || 'all', sim.ctx.utility);
+summary.reference = proReference(sim.ctx.combat, sim.ctx.proRef, sim.scenario.reference || 'all', sim.ctx.utility, sim.ctx.behaviour);
 if (out) {
   const p = resolve(root, out);
   await fs.mkdir(dirname(p), { recursive: true });
@@ -79,4 +82,25 @@ if (summary.utility) {
   for (const s of ['T', 'CT']) console.log(`grenades/round ${s.padEnd(2)} ${JSON.stringify(u.per_round[s])}` + (ru ? ` (pro ${JSON.stringify(ru.per_round[s])})` : ''));
   console.log(`enemies blinded/flash ${JSON.stringify(u.enemies_blinded_per_flash)} team ${JSON.stringify(u.teammates_blinded_per_flash)}; enemy blind p50 ${u.enemy_blind_s.p50} s` + (ru ? ` (pro ${JSON.stringify(ru.enemies_blinded_per_flash)} team ${JSON.stringify(ru.teammates_blinded_per_flash)}, p50 ${JSON.stringify(ru.enemy_blind_s.p50)})` : ''));
   console.log(`HE dmg/round ${JSON.stringify(u.he_enemy_damage_per_round)}, fire dmg/round ${JSON.stringify(u.fire_enemy_damage_per_round)}` + (ru ? ` (pro ${JSON.stringify(ru.he_enemy_damage_per_round)}, ${JSON.stringify(ru.fire_enemy_damage_per_round)})` : ''));
+}
+if (summary.behaviour) {
+  const b = summary.behaviour, rb = summary.reference.behaviour || {};
+  const m = b.motion, rm = rb.motion || {};
+  const v = (x, y, d = 3) => `${x == null ? '-' : +x.toFixed(d)} (pro ${y == null ? '-' : +y.toFixed(d)})`;
+  console.log(`still ${v(m.still_share, rm.still_share)}; calm view still ${v(m.view_still_share_calm, rm.view_still_share_calm)}; yaw p90 ${v(m.yaw_speed_calm_dps.p90, rm.yaw_speed_calm_dps?.p90, 1)} deg/s; yaw reversals/s ${v(m.yaw_reversals_per_s_calm, rm.yaw_reversals_per_s_calm)}`);
+  console.log(`slow path/net p90 ${v(m.slow_path_over_net.p90, rm.slow_path_over_net?.p90, 2)}, share > 2 ${v(m.slow_path_over_net.share_over_2, rm.slow_path_over_net?.share_over_2)}; move reversals/moving s ${v(m.move_reversals_per_moving_s, rm.move_reversals_per_moving_s)}`);
+  console.log(`big turns/min ${v(m.big_turns_per_min, rm.big_turns_per_min, 2)}, unexplained ${v(m.unexplained_big_turns_per_min, rm.unexplained_big_turns_per_min, 2)}; wall < 150 u ${v(m.wall_150_share, rm.wall_150_share)}, still ${v(m.wall_150_share_still, rm.wall_150_share_still)}`);
+  console.log('big-turn causes', JSON.stringify(m.big_turn_causes), '\n  pro          ', JSON.stringify(rm.big_turn_causes || null));
+  const f = b.flash, rf = rb.flash || {};
+  console.log(`flash turned away (LOS to the pop): team ${v(f.turned_away_share.team.share, rf.turned_away_share?.team?.share)} n ${f.turned_away_share.team.n}, enemy ${v(f.turned_away_share.enemy.share, rf.turned_away_share?.enemy?.share)} n ${f.turned_away_share.enemy.n}`);
+  const cv = (c) => c.map((q) => `${q.bin}: ${q.turned == null ? '-' : q.turned.toFixed(2)} (${q.n})`).join(', ');
+  console.log(`turned away by visible time: ${cv(f.turn_curve.all)}\n  pro                         ${rf.turn_curve ? cv(rf.turn_curve.all) : '-'}`);
+  const th = f.thrower || {}, rth = rf.thrower || {};
+  console.log(`thrower turned away from his own flash (LOS) ${v(th.turned_share, rth.turned_share)} n ${th.n}; thrower blinded per flash ${JSON.stringify(summary.utility?.self_blinded_per_flash ?? null)} (pro ${JSON.stringify(rf.blinded_per_flash?.self ?? null)})`);
+  console.log(`turn ends ${v(f.theta_after_turn_deg.p50, rf.theta_after_turn_deg?.p50, 0)} deg off the pop, turn back after pop p50 ${v(f.turn_back_after_pop_s.p50, rf.turn_back_after_pop_s?.p50)} s, blind p50 not turned ${v(f.blind_s.not_turned.p50, rf.blind_s?.not_turned?.p50, 2)} turned ${v(f.blind_s.turned.p50, rf.blind_s?.turned?.p50, 2)}`);
+  for (const k of ['molotov', 'he']) {
+    const d = b.dodge[k], rd = (rb.dodge || {})[k] || {};
+    console.log(`${k} out of reach by visible time: ${cv(d.out_share_by_vis)}\n  pro ${rb.dodge ? cv(rd.out_share_by_vis) : '-'}`);
+    console.log(`  in reach at the release: moving ${v(d.moving_share, rd.moving_share)}; out of reach if moving ${v(d.out_share_moving, rd.out_share_moving)}, if still ${v(d.out_share_still, rd.out_share_still)}`);
+  }
 }

@@ -15,12 +15,16 @@
 // HE: raw = 99 x exp(-d^2 / (2 (350/3)^2)) (weapons.vdata damage 99, range 350; Gaussian radius falloff as the
 //   C4), d to the body centre, needs LOS from the explosion; armor takes 40% (armor_ratio 1.2 x 0.5 = 60% to
 //   health; measured 39.8%), legs/head do not matter. Teammates x 0.85 (ff_damage_reduction_grenade).
+// Flight: a ballistic arc (gravity 320 u/s^2) from the thrower's eye to the detonation point in the measured flight
+//   time; players perceive it by sight (frustum + LOS + smokes) or, for a flash, by the thrower's call (own team).
 // Fire: lifetime 7 s molotov / 5.5 s incendiary (inferno_flame_lifetime[_incendiary]; measured 7.02 / 5.50 s),
 //   damage every 0.2 s (inferno_damage_timer) ramping 1, 2, ... 8 (= inferno_damage 40 / s; measured ramp), armor
 //   ignored (measured: 0 armor damage in 2,233 burn hurts), radius = measured p90 hurt distance (T 206, CT 170 u),
 //   80% of it at the start growing to 100% in 1.5 s; a smoke detonating within 125 u of the origin puts it out
 //   after 0.28 s (measured: 79% put out within 100 u, 50% at 100-150 u, 3% beyond); a molotov landing in a smoke
 //   goes out at once.
+
+import { inFrustum } from '../brain/knowledge.js';
 
 export const NADE_ID = { flash: 43, he: 44, smoke: 45, molotov: 46, incendiary: 48 };
 export const GRENADE_LIMITS = { total: 4, flash: 2, he: 1, smoke: 1, molotov: 1 };   // gamemode_competitive.cfg
@@ -30,9 +34,16 @@ const D2R = Math.PI / 180;
 export const THROW_PREP = 0.5;        // s with the grenade out before the release (proxy, docs/SIM.md)
 export const BLIND_SEE = 0.3;         // can see again when the remaining blind time < 30% of the total (flash amount < 0.7)
 export const BLIND_MIN_S = 1.2;       // a flash shorter than this never blinds fully (proxy)
-export const WARN_S = 0.45;           // s before the pop when the thrower's team turns away (call; Body.onFlashIncoming)
-export const WARN_ENEMY_S = 0.9;      // s before the pop when enemies who see the grenade / heard the throw react (proxy)
-export const DODGE_S = 0.8;           // s before a molotov / HE lands when players in reach can step away (proxy)
+export const G_NADE = 320;            // u/s^2: grenade gravity, 0.4 x sv_gravity 800 (CS grenade projectiles)
+
+// Flight: a ballistic arc from the thrower's eye at the release to the detonation point, with the flight time of the
+// grenade (the same reconstruction as the pro measurement, cs2bot/stats/build_behaviour.py; bounces are not
+// simulated). Position at time t of a grenade in flight g = { p0, t_rel, T, x, y, z }.
+export function nadePos(g, t) {
+  const T = Math.max(1 / 64, g.T), tau = Math.max(0, Math.min(T, t - g.t_rel)), p0 = g.p0;
+  const vx = (g.x - p0[0]) / T, vy = (g.y - p0[1]) / T, vz = (g.z - p0[2] + 0.5 * G_NADE * T * T) / T;
+  return [p0[0] + vx * tau, p0[1] + vy * tau, p0[2] + vz * tau - 0.5 * G_NADE * tau * tau];
+}
 
 export function grenadeRules(weapons, utility) {
   const U = utility || {};
@@ -106,7 +117,9 @@ export class Grenades {
     const w = this.w, th = p.throwing, R = this.R;
     const d = Math.hypot(th.target.x - p.x, th.target.y - p.y);
     const flight = th.kind === 'molotov' ? R.fire.flight(d) : th.kind === 'flash' ? R.flash.fuse : R.he.fuse;
-    this.pending.push({ kind: th.kind, id: th.id, x: th.target.x, y: th.target.y, z: th.target.z, t_det: w.t + flight, by: p.pid, team: p.team, why: th.why, rx: p.x, ry: p.y, rz: p.z });
+    const ez = p.z + (p.ducking ? EYE_DUCK : EYE);
+    this.pending.push({ kind: th.kind, id: th.id, x: th.target.x, y: th.target.y, z: th.target.z, t_det: w.t + flight, by: p.pid, team: p.team, why: th.why,
+      rx: p.x, ry: p.y, rz: p.z, t_rel: w.t, T: flight, p0: [p.x, p.y, ez], pos: [p.x, p.y, ez], seen: new Map() });
     this.log.thrown.push({ kind: th.kind, team: p.team, t: w.t, by: p.pid, why: th.why });
     this._restoreWeapon(p, th);
   }
@@ -123,10 +136,7 @@ export class Grenades {
     }
     for (let i = 0; i < this.pending.length; i++) {
       const g = this.pending[i];
-      if (g.kind === 'flash' && !g.warnedE && w.t >= g.t_det - WARN_ENEMY_S - 1e-9) { g.warnedE = true; this._warnFlash(g, false); }
-      if (g.kind === 'flash' && !g.warned && w.t >= g.t_det - WARN_S - 1e-9) { g.warned = true; this._warnFlash(g, true); }
-      if (g.kind !== 'flash' && !g.warned && w.t >= g.t_det - DODGE_S - 1e-9) { g.warned = true; this._warnLanding(g); }
-      if (w.t < g.t_det - 1e-9) continue;
+      if (w.t < g.t_det - 1e-9) { this._perceive(g); continue; }
       this.pending.splice(i--, 1);
       if (g.kind === 'flash') this._flash(g);
       else if (g.kind === 'he') this._he(g);
@@ -137,46 +147,45 @@ export class Grenades {
     if (this.fires.length && w.tick % 4 === 0) this._knowledge();
   }
 
-  // Before a flash pops, players who could avoid it get the chance when the flash point is in front of them: the
-  // thrower and his teammates ('flash out' call) WARN_S before, enemies who see the grenade (line of sight) or heard
-  // the throw (within 1100 u) WARN_ENEMY_S before (they turn away and step back). The body decides with the
-  // calibrated chance (Body FLASH_AVOID).
-  _warnFlash(g, ownTeam) {
+  // Perception of a grenade in flight (docs/SIM.md "Grenade reactions"). A player perceives it
+  //  - by sight: the projectile on its arc is inside his view frustum with a clear line of sight (static geometry and
+  //    smokes) and he is not blind;
+  //  - flashes only, the thrower's team: by the call at the release ('flash out'; measured: 85% of the teammates
+  //    who never saw the projectile turned away, docs/SIM.md).
+  // The body reacts after its own measured delay (Body.onNadePerceived); nothing is decided here.
+  _perceive(g) {
     const w = this.w;
+    const pt = g.pos = nadePos(g, w.t);
     for (const p of w.players) {
-      if (!p.alive || (p.team === g.team) !== ownTeam) continue;
+      if (!p.alive || g.seen.has(p.pid)) continue;
+      let how = null;
+      if (g.kind === 'flash' && p.team === g.team) how = 'call';
+      else if (!this.isBlind(p)) {
+        const ez = p.z + (p.ducking ? EYE_DUCK : EYE);
+        if (inFrustum(p.x, p.y, ez, p.yaw, p.pitch, pt[0], pt[1], pt[2]) && w.los(p.x, p.y, ez, pt[0], pt[1], pt[2])) how = 'sight';
+      }
+      if (!how) continue;
+      g.seen.set(p.pid, { t: w.t, how });
       const b = w.bodies.get(p.pid);
-      if (!b || !b.onFlashIncoming) continue;
-      const ez = p.z + (p.ducking ? EYE_DUCK : EYE);
-      const d = Math.hypot(g.x - p.x, g.y - p.y, g.z - ez);
-      if (d > this.R.flash.R * 0.8) continue;
-      const yawTo = Math.atan2(g.y - p.y, g.x - p.x) / D2R;
-      const off = Math.abs(((yawTo - p.yaw + 540) % 360) - 180);
-      const own = p.team === g.team;
-      // the thrower's team knows where it pops (call) and keeps or turns its view away wherever it faces now;
-      // enemies react only to a flash in front of them
-      if (!own && off > 80) continue;
-      // an enemy perceives it by seeing the grenade or by hearing the throw (within the step radius)
-      if (!own && !w.los(p.x, p.y, ez, g.x, g.y, g.z) && !(Math.hypot(p.x - g.rx, p.y - g.ry, p.z - g.rz) <= this.R.hearFire)) continue;
-      b.onFlashIncoming(g, yawTo, own);
+      if (b && b.onNadePerceived) b.onNadePerceived(g, how);
     }
   }
 
-  // DODGE_S before a molotov / HE lands, players within its reach who can perceive it (line of sight to the landing
-  // point, within 600 u: they hear it, or the thrower's own team: 'nade out') may step away (Body.onNadeIncoming).
-  _warnLanding(g) {
-    const w = this.w;
-    const reach = g.kind === 'he' ? this.R.he.radius * 0.7 : this.R.fire.radius[g.team] + 60;
-    for (const p of w.players) {
-      if (!p.alive) continue;
-      const d = Math.hypot(p.x - g.x, p.y - g.y);
-      if (d > reach || Math.abs(p.z - g.z) > 150) continue;
-      const b = w.bodies.get(p.pid);
-      if (!b || !b.onNadeIncoming) continue;
-      const own = p.team === g.team;
-      if (!own && d > 600 && !w.los(p.x, p.y, p.z + (p.ducking ? EYE_DUCK : EYE), g.x, g.y, g.z + 40)) continue;
-      b.onNadeIncoming(g, own);
-    }
+  // the blind time a flash popping at g would give player p with his current view, or with the view (yaw, pitch)
+  // (the formula of _flash)
+  flashDuration(p, g, yawDeg = p.yaw, pitchDeg = p.pitch) {
+    const w = this.w, F = this.R.flash;
+    const ez = p.z + (p.ducking ? EYE_DUCK : EYE);
+    const dx = g.x - p.x, dy = g.y - p.y, dz = g.z - ez;
+    const d = Math.hypot(dx, dy, dz);
+    if (d >= F.R) return 0;
+    const vis = w.los(g.x, g.y, g.z, p.x, p.y, ez) ? 1 : w.los(g.x, g.y, g.z, p.x, p.y, p.z + 40) ? F.partial : 0;
+    if (!vis) return 0;
+    const yaw = yawDeg * D2R, pit = pitchDeg * D2R;
+    const dot = (Math.cos(pit) * Math.cos(yaw) * dx + Math.cos(pit) * Math.sin(yaw) * dy - Math.sin(pit) * dz) / Math.max(d, 1e-6);
+    let k = F.factor.length - 1;
+    for (let b = 0; b < F.bandLo.length; b++) if (dot >= F.bandLo[b]) { k = b; break; }
+    return F.a * F.factor[k] * (1 - d / F.R) * vis;
   }
 
   // blind = cannot see: the flash amount is >= 0.7 (remaining > 30% of the total) and the flash was a full one
@@ -189,17 +198,7 @@ export class Grenades {
     const blinded = [];
     for (const p of w.players) {
       if (!p.alive) continue;
-      const ez = p.z + (p.ducking ? EYE_DUCK : EYE);
-      const dx = g.x - p.x, dy = g.y - p.y, dz = g.z - ez;
-      const d = Math.hypot(dx, dy, dz);
-      if (d >= F.R) continue;
-      let vis = w.los(g.x, g.y, g.z, p.x, p.y, ez) ? 1 : w.los(g.x, g.y, g.z, p.x, p.y, p.z + 40) ? F.partial : 0;
-      if (!vis) continue;
-      const yaw = p.yaw * D2R, pit = p.pitch * D2R;
-      const dot = (Math.cos(pit) * Math.cos(yaw) * dx + Math.cos(pit) * Math.sin(yaw) * dy - Math.sin(pit) * dz) / Math.max(d, 1e-6);
-      let k = F.factor.length - 1;
-      for (let b = 0; b < F.bandLo.length; b++) if (dot >= F.bandLo[b]) { k = b; break; }
-      const dur = F.a * F.factor[k] * (1 - d / F.R) * vis;
+      const dur = this.flashDuration(p, g);
       if (dur < F.minDur) continue;
       if (dur > p.flash) { p.flash = dur; p.flashTotal = dur; }
       blinded.push({ pid: p.pid, dur: Math.round(dur * 100) / 100 });
@@ -365,6 +364,8 @@ export class Grenades {
     return {
       molotovs: this.fires.map((f) => ({ x: f.x, y: f.y, z: f.z, r: Math.round(this.fireRadius(f)), t_left: Math.max(0, Math.min(f.t_end, f.ext ?? Infinity) - w.t), team: f.team })),
       flashes: this.pops.map((f) => ({ x: f.x, y: f.y, z: f.z, r: 110, dur: 0.5, t_left: Math.max(0, 0.5 - (w.t - f.t)) })),
+      // grenades in flight on their arcs (position now, kind, thrower's team, seconds to the detonation)
+      projectiles: this.pending.map((g) => ({ kind: g.kind, x: g.pos[0], y: g.pos[1], z: g.pos[2], team: g.team, t_left: Math.max(0, g.t_det - w.t) })),
     };
   }
 }
