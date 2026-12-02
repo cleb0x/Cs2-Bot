@@ -1,0 +1,31 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>CS2 Bot — Dust2</title>
+<meta name="color-scheme" content="dark">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Ccircle cx='8' cy='8' r='6' fill='%23e8a33d'/%3E%3C/svg%3E">
+<link rel="stylesheet" href="css/app.css">
+</head>
+<body>
+<header class="top">
+  <h1>CS2 Bot <span>Dust2</span></h1>
+  <nav class="tabs" role="tablist">
+    <button role="tab" data-tab="replay" aria-selected="true">Replay</button>
+    <button role="tab" data-tab="heatmaps" aria-selected="false">Heatmaps</button>
+    <button role="tab" data-tab="sandbox" aria-selected="false">Sandbox</button>
+  </nav>
+</header>
+<main>
+  <section id="replay" class="tab" role="tabpanel"></section>
+  <section id="heatmaps" class="tab" role="tabpanel" hidden></section>
+  <!-- SANDBOX MOUNT POINT: the simulator UI mounts here. Reuse js/render.js (createMapView).
+       app.js exposes window.cs2App = { map, radar, weapons, registerTab(name, {onShow}) } -->
+  <section id="sandbox" class="tab" role="tabpanel" hidden>
+    <div class="coming"><h2>Sandbox: coming soon</h2><p>Place players, throw smokes and watch the bot play it out on the simulator.</p></div>
+  </section>
+</main>
+<script type="module" src="js/app.js"></script>
+</body>
+</html>
