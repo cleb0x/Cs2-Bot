@@ -7,7 +7,8 @@ movement and view numbers are the pro reference for the scorecard rows 'Movement
 Matches: the 40 annotated 1k-release matches (train/val/test, never the 'extra' ones), valid rounds only
 (common.valid_rounds), live time (freeze end -> round end), 64 Hz. Per-match samples are cached in
 /home/user/cs2-data/processed/stats/behaviour/<match>.pkl. The definitions are mirrored for the bots in
-web/js/sim/recorder.js (behaviourRecord); docs/SIM.md "Movement and view" lists them.
+web/js/sim/recorder.js (behaviourTracker, behaviourMetrics); docs/SIM.md "Movement, view and grenade reactions"
+lists them.
 
 Perception (what a player could know), the simulator's rules (web/js/brain/knowledge.js):
 - seen: an enemy body point (z + 64/40/12) inside the 106 deg pinhole frustum with clear static LOS from the eye and
@@ -34,7 +35,8 @@ Measures (calm = alive, live, not blind, no enemy seen within +-1 s, no own shot
 - flash look-aways: per flash and per player with LOS from the eye to the pop point within 2000 u: the yaw angle
   between the view and the pop point (theta) over the flight; turned away = theta at the pop minus its minimum in the
   last 1 s >= 60 deg; the turn onset is the first 1/16 s step of theta >= 6 deg (96 deg/s) after that minimum; turn
-  back = the first such step back after the pop; blind = flash_duration set at the pop.
+  back = the first such step back after the pop; blind = flash_duration set at the pop. The thrower (no perception
+  delay: he knows when it pops) gets his own tolerance fit and lead before the pop (flash.thrower).
 - molotov / HE dodges: per grenade and per player within reach of the landing point when the grenade left the hand
   (fire radius T 206 / CT 170 u + 40, HE 250 u): first projectile sighting, the radial speed away from the landing
   point, out of reach at the landing.
@@ -737,6 +739,34 @@ def flash_mechanism(fr):
     return fit
 
 
+def thrower_mechanism(fr):
+    """The thrower of a flash knows when it pops: no perception or reaction delay. He turns away when the blind time
+    he would get with the view he had at the release exceeds his tolerance (logistic, fitted here on the throwers not
+    in a fight with LOS to their own pop point); the turn starts the measured lead before the pop."""
+    from scipy.optimize import minimize
+    s = [r for r in fr if r["rel"] == "self" and r["los"] and not r["engaged"]]
+    b = np.array([r["b_ref"] for r in s], float)
+    T = np.array([r["turned_full"] for r in s], bool)
+
+    def P(x):
+        return np.clip(1 / (1 + np.exp(-(b - x[0]) / np.exp(x[1]))), 1e-9, 1 - 1e-9)
+
+    def nll(x):
+        p = P(x)
+        return -float(np.sum(np.where(T, np.log(p), np.log(1 - p))))
+    best = min((minimize(nll, x0, method="Nelder-Mead", options={"maxiter": 20000, "xatol": 1e-7, "fatol": 1e-7})
+                for x0 in ([3.0, np.log(0.6)], [1.5, np.log(2.0)])), key=lambda r: r.fun)
+    out = {"n": int(len(s)), "turned_share": round(float(T.mean()), 4) if len(s) else None,
+           "tolerance_blind_s": {"dist": "logistic", "a": round(float(best.x[0]), 4), "s": round(float(np.exp(best.x[1])), 4)},
+           "nll": round(float(best.fun), 2)}
+    Pf = P(best.x)
+    out["fit_by_predicted_blind_s"] = fit_table([(f"{lo}-{hi}", (b >= lo) & (b < hi)) for lo, hi in ((0, 2.5), (2.5, 3.25), (3.25, 3.75), (3.75, 4.25), (4.25, 6))], T, Pf)
+    tw = [r for r in s if r["turned_full"] and r.get("onset_s") is not None]
+    out["lead_before_pop_s"] = knots([r["onset_s"] for r in tw])
+    out["blind_s"] = {k: q([r["blind"] for r in s if (r["turned_full"] == (k == "turned")) and r["blind"] > 0]) for k in ("turned", "not_turned")}
+    return out
+
+
 def dodge_mechanism(nr):
     """Molotov / HE: enemies within reach who saw the projectile; 'stepped' = a step away from the landing point
     (radial speed >= 100 u/s for 1/8 s) that starts after the first sighting."""
@@ -810,10 +840,11 @@ def summarize(data):
     F["engaged_share"] = round(float(np.mean([r["engaged"] for r in crit])), 4) if crit else None
     F["flight_s"] = q([g["flight"] for d in data for g in d["flights"] if g["kind"] == "flash"])
     F["mechanism"] = flash_mechanism(fr)
+    F["thrower"] = thrower_mechanism([r for d in data for r in d["flash"] if not r.get("count") and not r.get("far")])
     # players blinded (>= 0.1 s) per flash by the thrower's side, from flash_duration in the states (all 40 matches;
     # utility.json counts player_blind events, which exist in 6 of the 40 matches, so its per-flash rates are ~5x low)
     cr = [r for d in data for r in d["flash"] if r.get("count")]
-    F["blinded_per_flash"] = {rel: {side: round(float(np.mean([r[rel] for r in cr if r["tside"] == side])), 4) for side in SIDES} for rel in ("enemy", "team")}
+    F["blinded_per_flash"] = {rel: {side: round(float(np.mean([r[rel] for r in cr if r["tside"] == side])), 4) for side in SIDES} for rel in ("enemy", "team", "self")}
     F["blinded_per_flash"]["flashes"] = {side: sum(1 for r in cr if r["tside"] == side) for side in SIDES}
     # ---- molotov / HE dodges
     nr = [r for d in data for r in d["nades"] if r["rel"] != "self"]
