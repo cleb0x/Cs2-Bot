@@ -1,11 +1,15 @@
 """Pro round-outcome reference for the simulator scorecard -> web/data/sim/pro_reference.json.
 
     /home/user/cs2-venv/bin/python tools/sim_pro_reference.py      (about 3 minutes; needs /home/user/cs2-data/hf)
+    /home/user/cs2-venv/bin/python tools/sim_pro_reference.py --economy-only   (only refresh the 'economy' block, 10 s)
 
 Rounds: the 40 annotated 1k matches (train/val/test), every round with a winner and end_tick > start_tick
 (799 rounds). 'full_buy' = both teams have at least 4 players with armor and a rifle or sniper in the inventory
 1 s after freeze end (364 rounds); 'other' = the rest (pistol, eco, force, half buys). Durations are live time
 (freeze end -> round_end); live time has no tactical pauses (rounds without a plant end by 115 s; longer rounds had a plant).
+'economy' = the economy reference over ALL rounds of the 40 matches (cs2bot.stats.build_economy.pro_reference: buy class
+mix by round and side, win rate by buy matchup, money, saves, drops, rounds per match, pistol conversion); the match
+runner (tools/simulate_match.mjs) and the scorecard compare simulated matches with it.
 """
 import json
 import sys
@@ -29,7 +33,19 @@ def quant(a):
             "mean": round(float(a.mean()), 1), "n": int(len(a))}
 
 
+def economy_block():
+    from cs2bot.stats import build_economy
+    return build_economy.pro_reference()
+
+
 def main():
+    p = ROOT / "web/data/sim/pro_reference.json"
+    if "--economy-only" in sys.argv:
+        out = json.loads(p.read_text())
+        out["economy"] = economy_block()
+        p.write_text(json.dumps(out, indent=1))
+        print(json.dumps(out["economy"], indent=1)[:2000])
+        return
     weapons = json.loads((ROOT / "web/assets/weapons.json").read_text())
     prim = {int(k) for k, v in weapons.items() if v["category"] in ("rifle", "sniper")}
     ms = load.list_matches()
@@ -69,7 +85,7 @@ def main():
             "duration": quant(G["dur"]), "plant_t": quant(G["plant_t"]),
             "share_over_120s": round(float(np.mean(np.asarray(G["dur"]) > 120)), 3),
         }
-    p = ROOT / "web/data/sim/pro_reference.json"
+    out["economy"] = economy_block()
     p.parent.mkdir(parents=True, exist_ok=True)
     p.write_text(json.dumps(out, indent=1))
     print(json.dumps(out, indent=1))
