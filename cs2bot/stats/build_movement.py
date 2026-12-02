@@ -566,6 +566,18 @@ def post_kill(D):
             out["3s"]["disp_knots"] = knots(disp[m])
             out["3s"]["dir_shares"] = {"toward_lt60": r3(np.mean(ang[mm] < 60)), "side_60_120": r3(np.mean((ang[mm] >= 60) & (ang[mm] < 120))),
                                        "back_ge120": r3(np.mean(ang[mm] >= 120))}
+            # by side and bomb state (an entry fragger pushes on, a holder takes another angle): the bots draw from their
+            # own group (knots of the displacement and of the direction)
+            grp = {}
+            for side, si in (("T", 0), ("CT", 1)):
+                for ph, pm in (("pre", ~D["planted"]), ("post", D["planted"])):
+                    g = m & (D["side"] == si) & pm
+                    gm = g & (disp > 40)
+                    grp[f"{side}_{ph}"] = dict(n=int(g.sum()), disp=quantiles(disp[g], nd=0), share_over_150=r3(np.mean(disp[g] > 150)),
+                                               dir_shares={"toward_lt60": r3(np.mean(ang[gm] < 60)), "side_60_120": r3(np.mean((ang[gm] >= 60) & (ang[gm] < 120))),
+                                                           "back_ge120": r3(np.mean(ang[gm] >= 120))},
+                                               disp_knots=knots(disp[g]), dir_knots=knots(ang[gm]))
+            out["3s"]["by_group"] = grp
     return out
 
 

@@ -168,7 +168,7 @@ export function makeGait(M) {
     let sh = st.sh;
     if (!sh || !sameSpot(sh.goal, goal)) sh = st.sh = { goal: { x: goal.x, y: goal.y }, phase: 'gap', until: w.t + grp.gap(body.rng()), lat: 0, dir: null };
     if (w.t >= sh.until) {
-      if (sh.phase === 'gap') { sh.phase = 'press'; sh.until = w.t + grp.press(body.rng()); newPress(body, sh, grp, goal); }
+      if (sh.phase === 'gap') { sh.phase = 'press'; sh.t0 = w.t; sh.until = w.t + grp.press(body.rng()); newPress(body, sh, grp, goal); }
       else { sh.phase = 'gap'; sh.until = w.t + grp.gap(body.rng()); }
     }
     // a press that carries him out of the held area ends there (he holds this area: the measured radius is around a
@@ -177,6 +177,10 @@ export function makeGait(M) {
     if (sh.phase === 'press' && Math.hypot(p.x - goal.x, p.y - goal.y) > 1.5 * holdR && (p.x - goal.x) * sh.dir[0] + (p.y - goal.y) * sh.dir[1] > 0) {
       sh.phase = 'gap'; sh.until = w.t + grp.gap(body.rng());
     }
+    // a press that does not get him moving ends (in the sim physics a crouch step does not start from standstill with a
+    // gun slower than 222.5 u/s, e.g. the AK-47 or the AWP: sv_accelerate x 0.34 x max speed per tick is below the
+    // sv_stopspeed friction; pros do start, docs/SIM.md "Known gaps")
+    if (sh.phase === 'press' && w.t - sh.t0 > 0.5 && Math.hypot(p.vx, p.vy) < 20) { sh.phase = 'gap'; sh.until = w.t + grp.gap(body.rng()); }
     if (sh.phase === 'press') {
       // nobody keeps walking into a wall: a press that is blocked within 24 u turns around, or ends if that is blocked too
       const nav = w.nav;
@@ -418,11 +422,15 @@ export function makeGait(M) {
   // the measured 3 s displacement after a kill, the direction from the measured angle between that displacement and
   // his view at the kill (he faces his victim; |angle| knots, either side), the walkable direction nearest to it
   const killDir = pk3k && pk3k.dir_knots ? quantileFn(pk3k.dir_knots.map(([q, val]) => [q / 100, val])) : null;
+  // per side and bomb state when measured (T_pre, T_post, CT_pre, CT_post)
+  const killBy = {};
+  if (pk3k && pk3k.by_group) for (const [k, gr] of Object.entries(pk3k.by_group)) if (gr.n >= 100) killBy[k] = { disp: knots(gr.disp_knots), dir: knots(gr.dir_knots) };
   function afterKill(world, killer, victim, rng) {
     if (!killDisp || !killDir || !G.on.afterKill || Math.hypot(killer.vx, killer.vy) >= 60 || world.memory[killer.team].enemiesAlive <= 0) return null;
-    const d = killDisp(rng());
+    const kb = killBy[`${killer.team}_${world.bomb.state === 'planted' ? 'post' : 'pre'}`];
+    const d = (kb ? kb.disp : killDisp)(rng());
     const side = rng() < 0.5 ? -1 : 1;
-    const a0 = killer.yaw / R2D + side * killDir(rng()) / R2D;
+    const a0 = killer.yaw / R2D + side * (kb ? kb.dir : killDir)(rng()) / R2D;
     if (d < 40) return null;
     const nav = world.nav;
     for (const da of [0, 1, -1, 2, -2, 3, -3, 4, -4]) {
