@@ -25,7 +25,7 @@ export function attachRecorder(world, opts = {}) {
   const S = w.ctx.spots;
   const rec = {
     pos: { T: new Map(), CT: new Map() },          // key `${phase}` -> Map(cell -> count)
-    kills: [], shots: [], pulls: [], reactions: [], aims: [], firstArrival: { T: {}, CT: {} },
+    kills: [], shots: [], pulls: [], reactions: [], aims: [], aimShots: [], hurts: [], firstArrival: { T: {}, CT: {} },
     declared: {}, frames: [], firstDamage: new Map(), duels: [],
   };
   const lastFire = new Map();        // shooter pid -> { t, cycle, run }
@@ -139,15 +139,29 @@ export function attachRecorder(world, opts = {}) {
     // per-shot record (only shots at a target)
     if (s.target != null && s.dist != null) {
       const maxSp = wd.maxSpeed(p);
-      rec.shots.push([cat, binOf(s.dist), s.moving ? 1 : 0, s.hit ? 1 : 0, s.speed < 0.34 * maxSp ? 1 : 0]);
+      // hit table population as combat.json: the target within a 10 deg cone of the crosshair (to his feet + 48)
+      rec.shots.push([cat, s.cone == null || s.cone <= 10 ? binOf(s.dist) : -1, s.moving ? 1 : 0, s.hit ? 1 : 0, s.speed < 0.34 * maxSp ? 1 : 0]);
       // reaction: first shot at an enemy after his appearance
+      let first = 0, aimed = 0;
       for (const a of pendingApp) {
-        if (a.o === s.shooter && a.e === s.target && a.shot == null && !a.prefire && wd.t - a.t <= 1.5) a.shot = wd.t - a.t;
+        if (a.o === s.shooter && a.e === s.target && a.shot == null && !a.prefire && wd.t - a.t <= 1.5) { a.shot = wd.t - a.t; first = 1; aimed = a.aimed ? 1 : 0; }
       }
+      // crosshair at the shot (the pro definitions of aim.json shots / aim_point): error to the head centre (deg),
+      // crosshair height above the target's feet, whether the bullet hit an enemy and which hitgroup
+      if (s.errHead != null) rec.aimShots.push([cat, Math.round(s.errHead * 1000) / 1000, first, aimed, Math.round(s.aimH * 10) / 10, s.tduck, s.hit ? 1 : 0, s.hit ? s.hitgroup : null, Math.round(s.dist), Math.round(s.errH * 1000) / 1000, s.shotIndex || 1, s.cone != null && s.cone <= 10 ? 1 : 0]);
     } else rec.shots.push([cat, -1, 0, 0, wd.speed(p) < 0.34 * wd.maxSpeed(p) ? 1 : 0]);
   };
   w.hooks.push(hook);
   const off = w.on((ev) => {
+    if (ev.type === 'hurt' && ev.attacker != null && ev.hitgroup && ev.hitgroup !== 'generic') {
+      const a = w.byPid.get(ev.attacker), v = w.byPid.get(ev.pid);
+      const wd = w.cb.weapon(ev.weapon);
+      if (a && v && a.team !== v.team && wd) rec.hurts.push([wd.category, ev.hitgroup]);
+    }
+    if (ev.type === 'kill' && ev.attacker != null) {
+      // time to kill: first shot of the engagement -> the kill, within the 1.5 s appearance window (aim.json ttk)
+      for (const a of pendingApp) if (a.o === ev.attacker && a.e === ev.pid && a.shot != null && a.ttk == null && w.t - a.t <= 1.5 + 1e-9) a.ttk = w.t - a.t - a.shot;
+    }
     if (ev.type === 'hurt' && ev.attacker != null) {
       const a = w.byPid.get(ev.attacker), v = w.byPid.get(ev.pid);
       if (a && v && a.team !== v.team) {
@@ -183,7 +197,8 @@ export function attachRecorder(world, opts = {}) {
         seed: w.seed, winner: w.winner, reason: w.reason, duration: Math.round(((w.endT ?? w.t) - w.t0) * 1000) / 1000,
         plant_site: plant ? plant.site : null, plant_t: plant ? plant.t : null,
         kills: rec.kills, shots: rec.shots, pulls: rec.pulls,
-        reactions: pendingApp.map((a) => ({ team: a.team, aimed: a.aimed, prefire: a.prefire, shot: a.shot, tAim: a.tAim, dist: Math.round(a.dist), moving: a.oMoving })),
+        reactions: pendingApp.map((a) => ({ team: a.team, aimed: a.aimed, prefire: a.prefire, shot: a.shot, tAim: a.tAim, dist: Math.round(a.dist), moving: a.oMoving, ttk: a.ttk ?? null })),
+        aimShots: rec.aimShots, hurts: rec.hurts,
         pos: { T: mapToObj(rec.pos.T), CT: mapToObj(rec.pos.CT) },
         firstArrival: rec.firstArrival, declared: rec.declared, duels: rec.duels, stuck: rec.stuck,
         labels: opts.labels !== false ? labelIntents(rec.frames, w.events) : null,
@@ -364,6 +379,45 @@ export class Aggregator {
       quantiles_when_not_already_aimed: quants(flick.map((a) => a.tAim), 1000),
       share_not_aimed_within_1_5s: r3(re.filter((a) => !a.aimed && a.tAim == null).length / Math.max(1, re.filter((a) => !a.aimed).length)),
     };
+    // aim: crosshair error and aim height at the shots, hitgroups of bullet hurts, time to kill (aim.json definitions)
+    const as = R.flatMap((r) => r.aimShots || []);
+    if (as.length) {
+      const fs = as.filter((x) => x[2] === 1);
+      // aim height only where the crosshair is horizontally on the body (|h| < 16 u at the target), as aim.json
+      const onBody = (x) => x[9] != null && Math.abs(x[9]) * x[8] / 57.3 < 16;
+      const hgs = R.flatMap((r) => r.hurts || []);
+      const hurtShares = {};
+      for (const c of CATS) {
+        const z = hgs.filter((h) => h[0] === c);
+        if (z.length < 20) continue;
+        const cnt = {};
+        for (const h of z) cnt[h[1]] = (cnt[h[1]] || 0) + 1;
+        hurtShares[c] = { n: z.length, ...Object.fromEntries(Object.entries(cnt).map(([k, v]) => [k, r3(v / z.length)])) };
+      }
+      const ttk = re.filter((a) => a.ttk != null).map((a) => a.ttk);
+      out.aim = {
+        head_error_deg_first_shot: quants(fs.map((x) => x[1])),
+        head_error_deg_first_shot_given_aimed: quants(fs.filter((x) => x[3] === 1).map((x) => x[1])),
+        head_error_deg_first_shot_given_flick: quants(fs.filter((x) => x[3] === 0).map((x) => x[1])),
+        head_error_deg_later_shots: quants(as.filter((x) => x[2] === 0).map((x) => x[1])),
+        head_error_deg_first_shot_hits: quants(fs.filter((x) => x[6] === 1).map((x) => x[1])),
+        aim_height_first_shot_standing_target: quants(fs.filter((x) => !x[5] && onBody(x)).map((x) => x[4])),
+        aim_height_first_shot_crouched_target: quants(fs.filter((x) => x[5] && onBody(x)).map((x) => x[4])),
+        head_error_deg_first_shot_by_distance: [[0, 500], [500, 1000], [1000, 1500], [1500, 2000], [2000, 3000]].map(([lo, hi]) => {
+          const z = fs.filter((x) => x[8] >= lo && x[8] < hi);
+          return { lo, hi, ...quants(z.map((x) => x[1])), hit_rate: z.length ? r3(z.filter((x) => x[6] === 1).length / z.length) : null };
+        }),
+        // rifle hit rate by shot index within the trigger pull, shots with the target in the 10 deg cone (the pro
+        // value is the 'actual' of aim.json ballistics.calibration.by_shot_index)
+        rifle_hit_rate_by_shot_index: [[1, 1], [2, 2], [3, 4], [5, 7], [8, 12], [13, 99]].map(([lo, hi]) => {
+          const z = as.filter((x) => x[0] === 'rifle' && x[11] === 1 && x[10] >= lo && x[10] <= hi);
+          return { shots: `${lo}-${hi}`, n: z.length, hit_rate: z.length ? r3(z.filter((x) => x[6] === 1).length / z.length) : null };
+        }),
+        hurt_hitgroups: hurtShares,
+        ttk_s: quants(ttk),
+        n_shots: as.length, n_first: fs.length,
+      };
+    }
     // shots: hit rate by category / moving / bin, counter-strafe
     const shots = R.flatMap((r) => r.shots);
     out.hit_prob = {};
@@ -470,7 +524,23 @@ export function utilityReference(U, g = 'full_buy') {
 // Pro reference numbers printed next to the simulated ones (docs/SIM.md "Runner output"). Round outcomes come
 // from data/sim/pro_reference.json (tools/sim_pro_reference.py; group 'full_buy', 'other' or 'all'); body and
 // combat numbers from combat.json; intent label frequencies from docs/BRAIN.md.
-export function proReference(combat, proRef, group = 'all', utility = null, behaviour = null) {
+// Pro aim numbers (aim.json, cs2bot/stats/build_aim.py) with the same definitions as the summary's `aim` block.
+export function aimReference(aim) {
+  if (!aim || !aim.shots) return null;
+  const sh = aim.shots, cal = aim.ballistics && aim.ballistics.calibration;
+  return {
+    source: 'aim.json (40 annotated matches; every first shot of an appearance window, all rounds)',
+    head_error_deg_first_shot: sh.head_error_deg_first_shot, head_error_deg_first_shot_given_aimed: sh.head_error_deg_first_shot_given_aimed,
+    head_error_deg_first_shot_given_flick: sh.head_error_deg_first_shot_given_flick, head_error_deg_later_shots: sh.head_error_deg_later_shots,
+    head_error_deg_first_shot_hits: sh.head_error_deg_first_shot_hits, aim_height_first_shot_standing_target: sh.aim_height_first_shot_standing_target,
+    aim_height_first_shot_crouched_target: sh.aim_height_first_shot_crouched_target,
+    head_error_deg_first_shot_by_distance: sh.head_error_deg_first_shot_by_distance || null,
+    rifle_hit_rate_by_shot_index: cal ? cal.by_shot_index.map((r) => ({ shots: r.shots, n: r.n, hit_rate: r.actual })) : null,
+    ttk_s: aim.ttk_s || null, shots_per_kill: aim.shots_per_kill || null,
+  };
+}
+
+export function proReference(combat, proRef, group = 'all', utility = null, behaviour = null, aim = null) {
   const g = proRef && proRef.groups ? (proRef.groups[group] || proRef.groups.all) : null;
   return {
     source: 'data/sim/pro_reference.json (group ' + (g ? group : 'n/a') + '), combat.json, docs/BRAIN.md label distribution',
@@ -489,6 +559,9 @@ export function proReference(combat, proRef, group = 'all', utility = null, beha
     intents_labelled: { hold: 0.688, peek: 0.047, push: 0.046, fall_back: 0.033, rotate: 0.182, plant: 0.0033, defuse: 0.0012 },
     utility: utility ? utilityReference(utility, group === 'full_buy' ? 'full_buy' : 'all') : null,
     behaviour: behaviour ? behaviourReference(behaviour) : null,
+    // hitgroup of bullet hurts: head share of all hurts per category (combat.json hs_detail)
+    hurt_head_share: Object.fromEntries(Object.entries(combat.hs_detail || {}).filter(([, v]) => v.hitgroup_head_share_of_hurts != null).map(([k, v]) => [k, v.hitgroup_head_share_of_hurts])),
+    aim: aimReference(aim),
   };
 }
 

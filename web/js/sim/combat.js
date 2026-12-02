@@ -1,21 +1,18 @@
-// Shooting, hits and damage. Every number comes from weapons.json (game files) or combat.json (measured
-// from pro shots); see docs/SIM.md "Combat" for the derivation of each rule.
+// Weapons and damage. Every number comes from weapons.json (game files) or combat.json (measured from pro shots);
+// see docs/SIM.md "Combat" for the derivation of each rule. Whether a shot hits, and where, is not decided here:
+// bullets are traced through ballistics.js against the hitboxes (world.fire).
 //
 //   const cb = makeCombat(weapons, combat)
 //   cb.weapon(id), cb.category(id)
-//   cb.hitChance({ cat, moving, dist, aimErrDeg, shotIndex })   per-shot P(hit)
-//   cb.sampleHitgroup(rng, cat)                                 'head' | 'chest' | 'stomach' | 'arm' | 'leg'
-//   cb.damage(weaponId, dist, hitgroup, armor, helmet)          -> { health, armor } (CS formula)
+//   cb.damage(weaponId, dist, hitgroup, armor, helmet)          -> { health, armor } (CS formula; hitgroups of ballistics.js)
 //   cb.samplePull(rng, cat, dist)                               -> { kind: 'tap'|'burst'|'spray', shots }
 //   cb.reloadTime(id), cb.recoveryTime(id)
 
 export const GUN_CATEGORIES = ['pistol', 'smg', 'rifle', 'sniper', 'shotgun', 'mg'];
 
-// Hitgroup damage multipliers (CS2: head = weapon HeadshotMultiplier, stomach 1.25, chest/arms 1.0, legs 0.75).
-export const HITGROUP_MULT = { chest: 1.0, arm: 1.0, stomach: 1.25, leg: 0.75 };
-// Split of non-head hits over body parts. Assumption (no measured split in combat.json; CS2 hitbox areas
-// weighted toward the torso because crosshairs sit at chest/head height): chest 45%, stomach 20%, arms 15%, legs 20%.
-export const BODY_SPLIT = [['chest', 0.45], ['stomach', 0.20], ['arm', 0.15], ['leg', 0.20]];
+// Hitgroup damage multipliers (CS2: head = weapon HeadshotMultiplier, stomach 1.25, chest/neck/arms 1.0, legs 0.75;
+// the neck multiplier is checked on pro hurts: an M4A4 neck hit at 520 u does 22 health + 4 armor, as a chest hit).
+export const HITGROUP_MULT = { chest: 1.0, neck: 1.0, arm: 1.0, stomach: 1.25, leg: 0.75 };
 
 // Reload durations in seconds. weapons.json and constants.json have no reload time, so these are community
 // values for CS2 (unverified proxies, see docs/SIM.md). Fallback by category.
@@ -26,40 +23,10 @@ export const RELOAD_S = {
 };
 const RELOAD_CAT = { pistol: 2.2, smg: 2.7, rifle: 2.8, sniper: 3.7, shotgun: 4.0, mg: 5.7 };
 
-// Spray accuracy: relative accuracy of the k-th shot of a trigger pull (k = 1 first shot). Pros control the
-// first shots well; deep into a spray the pattern and recoil reset dominate. The table average is preserved
-// (see normalisation in hitChance), so this only redistributes hits toward the first bullets.
-export function sprayFactor(k) {
-  if (k <= 3) return 1;
-  return Math.max(0.4, 1 - 0.07 * (k - 3));
-}
-
 export function makeCombat(weapons, combat) {
   const W = (id) => weapons[String(id)] || null;
   const cat = (id) => { const w = W(id); return w ? w.category : 'other'; };
-  const hp = combat.hit_prob;
   const burst = combat.burst;
-
-  // nearest non-null bin (moving falls back to standing x 0.6 when a category has no moving data at all)
-  function tableValue(c, moving, dist) {
-    const t = hp[c] || hp.rifle;
-    const bins = t.bins;
-    let bi = bins.length - 2;
-    for (let i = 0; i + 1 < bins.length; i++) if (dist < bins[i + 1]) { bi = i; break; }
-    const pick = (arr) => {
-      if (!arr) return null;
-      if (arr[bi] != null) return arr[bi];
-      for (let d = 1; d < arr.length; d++) {
-        if (bi - d >= 0 && arr[bi - d] != null) return arr[bi - d];
-        if (bi + d < arr.length && arr[bi + d] != null) return arr[bi + d];
-      }
-      return null;
-    };
-    let v = moving ? pick(t.moving) : pick(t.standing);
-    if (v == null && moving) { const s = pick(t.standing); v = s == null ? null : s * 0.6; }
-    if (v == null) v = (hp.rifle.standing[1] || 0.25) * (moving ? 0.5 : 1);
-    return v;
-  }
 
   // pull length distribution per category: tap 1, burst 2-4 (uniform), spray 5 + geometric; the spray tail mean
   // is solved from the measured mean shots per pull: mean = tap + 3 burst + Ls spray.
@@ -80,55 +47,6 @@ export function makeCombat(weapons, combat) {
     if (b.tap[k] == null) { for (let d = 1; d < 5; d++) { if (k - d >= 0 && b.tap[k - d] != null) { k = k - d; break; } } }
     if (b.tap[k] == null) { const o = b.overall || {}; return { tap: o.tap ?? 0.34, burst: o.burst ?? 0.3, spray: o.spray ?? 0.36 }; }
     return { tap: b.tap[k], burst: b.burst[k], spray: b.spray[k] };
-  }
-
-  // Expected spray factor over all shots of the pull distribution at this distance (normaliser).
-  const normCache = new Map();
-  function sprayNorm(c, dist) {
-    const key = c + ':' + Math.floor(dist / 250);
-    let v = normCache.get(key);
-    if (v !== undefined) return v;
-    const s = pullShares(c, dist);
-    let shots = 0, acc = 0;
-    // tap
-    shots += s.tap; acc += s.tap * sprayFactor(1);
-    // burst 2..4 uniform
-    for (let n = 2; n <= 4; n++) { const w = s.burst / 3; for (let k = 1; k <= n; k++) { shots += w; acc += w * sprayFactor(k); } }
-    // spray 5 + geometric(mean Ls-5), truncated at 40
-    const m = sprayMean[c] - 5, q = m / (m + 1);
-    let pn = 1 - q;
-    for (let extra = 0; extra < 36; extra++) {
-      const n = 5 + extra, w = s.spray * pn;
-      for (let k = 1; k <= n; k++) { shots += w; acc += w * sprayFactor(k); }
-      pn *= q;
-    }
-    v = shots > 0 ? acc / shots : 1;
-    normCache.set(key, v);
-    return v;
-  }
-
-  // Aim error factor: full chance while the crosshair is on the body (target half-width + 1.5 deg slack for the
-  // measured population, which had the target within a 10 deg cone), linear falloff to 0 at +6 deg beyond.
-  function aimFactor(aimErrDeg, dist) {
-    const half = Math.atan2(14, Math.max(dist, 1)) * 180 / Math.PI;
-    const ok = half + 1.5;
-    if (aimErrDeg <= ok) return 1;
-    return Math.max(0, 1 - (aimErrDeg - ok) / 6);
-  }
-
-  function hitChance({ cat: c, moving, dist, aimErrDeg = 0, shotIndex = 1 }) {
-    const base = tableValue(c, moving, dist);
-    const spray = sprayFactor(shotIndex) / sprayNorm(c, dist);
-    return Math.max(0, Math.min(0.95, base * spray * aimFactor(aimErrDeg, dist)));
-  }
-
-  function sampleHitgroup(rng, c) {
-    const d = combat.hs_detail && combat.hs_detail[c];
-    const head = d && d.hitgroup_head_share_of_hurts != null ? d.hitgroup_head_share_of_hurts : 0.2;
-    if (rng() < head) return 'head';
-    let u = rng();
-    for (const [g, w] of BODY_SPLIT) { if (u < w) return g; u -= w; }
-    return 'chest';
   }
 
   // CS damage: base x range_mod^(dist/500) x hitgroup; armor absorbs (armor_ratio / 2) with armor bonus 0.5
@@ -180,7 +98,7 @@ export function makeCombat(weapons, combat) {
   }
 
   return {
-    weapon: W, category: cat, tableValue, hitChance, aimFactor, sprayNorm, sampleHitgroup, damage,
+    weapon: W, category: cat, damage,
     samplePull, pullShares, sprayMean, reloadTime, recoveryTime, counterStrafeShare,
     isGun: (id) => GUN_CATEGORIES.includes(cat(id)),
   };

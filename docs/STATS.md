@@ -104,6 +104,10 @@ T: OutsideLong 2.8 (2.2-4.3), TopofMid 1.4, OutsideTunnel 3.4, LongDoors 7.3 (6.
 CT: MidDoors 2.5, UnderA 1.1, LongA 4.1 (4.0-4.6), BDoors 6.5, ExtendedA 7.8, BombsiteB 8.7 (8.0-9.8), ARamp 27.5, BombsiteA 33.4 (22.7-53.2) (A is reached by fewer CTs: 53% of rounds), Catwalk 16.3 (9.0-53.8).
 `reach_share` in the file gives the share of rounds in which the side got there at all.
 
+## Aim mechanism (`web/data/stats/aim.json`)
+
+`python -m cs2bot.stats.build_aim` (about 2.5 min cold on 4 cores, 20 s from its cache in `$CS2BOT_DATA/processed/stats/aim/`) measures the pros' crosshair mechanism from the 64 Hz view angles of the same 40 matches: onset delay, flick durations and endpoints, the pre-aimed adjustment, corrective submovements, tracking noise and lag, the aim point, the crosshair error at the shots, time to kill and shots per kill; it also replays every recorded gun shot through the simulator's ballistics (`tools/aim_ballistics.mjs`). Method and numbers: docs/SIM.md "Aim" and "Ballistics validation". From it: pros fire their first shot with the crosshair p50 1.7° from the enemy's head (1.3° when already aimed, 4.0° after a flick), about 17-26 u at the target at any distance (3.9° at < 500 u, 0.6° at 2,000-3,000 u); time to kill p50 0.30 s; 16.7 gun shots per gun kill (rifles 19.5).
+
 ## Caveats
 
 - Hit probability is conditional on a visible target in a 10 degree cone, and the "visible" flag comes from the dataset's camera-based annotation (stricter than line of sight); hits without such a target are not in the table (5,549 shots).

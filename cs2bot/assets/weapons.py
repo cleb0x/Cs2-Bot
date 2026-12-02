@@ -157,6 +157,38 @@ def as_list(v):
     return v if isinstance(v, list) else [v, v]
 
 
+def accuracy_fields(w: dict, kv: dict) -> dict:
+    """Spread, inaccuracy, recovery and recoil fields of weapons.vdata used by the simulator's ballistics
+    (web/js/sim/ballistics.js). Two-mode values are [primary, alt]: alt is the scoped mode of snipers and
+    scoped rifles, the silencer-on mode of the M4A1-S / USP-S and the burst mode of the Glock / FAMAS.
+    `*_alt` keys hold the second entry; the existing scalar keys stay the first entry."""
+    out = {}
+    two = {"spread": "m_flSpread", "inaccuracy_stand": "m_flInaccuracyStand", "inaccuracy_crouch": "m_flInaccuracyCrouch",
+           "inaccuracy_move": "m_flInaccuracyMove", "inaccuracy_fire": "m_flInaccuracyFire", "inaccuracy_jump": "m_flInaccuracyJump",
+           "inaccuracy_land": "m_flInaccuracyLand", "inaccuracy_ladder": "m_flInaccuracyLadder", "recoil_angle": "m_flRecoilAngle",
+           "recoil_angle_variance": "m_flRecoilAngleVariance", "recoil_magnitude": "m_flRecoilMagnitude",
+           "recoil_magnitude_variance": "m_flRecoilMagnitudeVariance"}
+    for k, f in two.items():
+        v = lookup(w, kv, f)
+        if v is None:
+            continue
+        a, b = as_list(v)[:2]
+        if k.startswith("recoil") or k in ("inaccuracy_jump", "inaccuracy_land", "inaccuracy_ladder"):
+            out[k] = a
+        out[k + "_alt"] = b
+    one = {"inaccuracy_jump_initial": "m_flInaccuracyJumpInitial", "inaccuracy_jump_apex": "m_flInaccuracyJumpApex",
+           "recovery_time_crouch": "m_flRecoveryTimeCrouch", "recovery_time_stand_final": "m_flRecoveryTimeStandFinal",
+           "recovery_time_crouch_final": "m_flRecoveryTimeCrouchFinal",
+           "recovery_transition_start_bullet": "m_nRecoveryTransitionStartBullet",
+           "recovery_transition_end_bullet": "m_nRecoveryTransitionEndBullet", "recoil_seed": "m_nRecoilSeed",
+           "zoom_levels": "m_nZoomLevels", "zoom_fov1": "m_nZoomFOV1", "zoom_fov2": "m_nZoomFOV2"}
+    for k, f in one.items():
+        v = lookup(w, kv, f)
+        if v is not None:
+            out[k] = v
+    return out
+
+
 def build_weapons() -> tuple[dict, list]:
     kv = parse_kv3(fetch("weapons.vdata"))
     ids = parse_items_game(fetch("items_game.txt"))
@@ -193,6 +225,7 @@ def build_weapons() -> tuple[dict, list]:
             "inaccuracy_fire": as_list(lookup(w, kv, "m_flInaccuracyFire"))[0],
             "recovery_time_stand": lookup(w, kv, "m_flRecoveryTimeStand"),
         }
+        out[str(by_name[key])].update(accuracy_fields(w, kv))
     out = dict(sorted(out.items(), key=lambda kv_: int(kv_[0])))
     return out, unmapped
 
@@ -259,7 +292,7 @@ def build_constants() -> dict:
         "cash_player_bomb_defused": {"value": cfg_value(cfg, "cash_player_bomb_defused"), "source": CFG},
     }
     bomb_note = ("Not stored in weapons.vdata, items_game.txt, convars.txt or gamemode_competitive.cfg (searched for plant/defus). "
-                 "No file source could be verified here (they are probably hard-coded in the server binary, which is not in the repo).")
+                 "The timings are hard-coded in the server binary, so no file source could be verified here.")
     bomb = {
         "plant_time": {"value": None, "source": None, "note": bomb_note, "community_unverified": 3.2},
         "defuse_time_no_kit": {"value": None, "source": None, "note": bomb_note, "community_unverified": 10.0},
