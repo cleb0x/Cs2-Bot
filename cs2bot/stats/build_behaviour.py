@@ -2,11 +2,11 @@
 react to grenades they can perceive. The simulator's bodies read the measured grenade-reaction parameters; the
 movement and view numbers are the pro reference for the scorecard rows 'Movement and view'.
 
-    /home/user/cs2-venv/bin/python -m cs2bot.stats.build_behaviour [--limit N] [--no-cache] [--jobs 4]
+    python -m cs2bot.stats.build_behaviour [--limit N] [--no-cache] [--jobs 4]
 
 Matches: the 40 annotated 1k-release matches (train/val/test, never the 'extra' ones), valid rounds only
 (common.valid_rounds), live time (freeze end -> round end), 64 Hz. Per-match samples are cached in
-/home/user/cs2-data/processed/stats/behaviour/<match>.pkl. The definitions are mirrored for the bots in
+$CS2_PROCESSED/stats/behaviour/<match>.pkl (cs2bot/paths.py). The definitions are mirrored for the bots in
 web/js/sim/recorder.js (behaviourTracker, behaviourMetrics); docs/SIM.md "Movement, view and grenade reactions"
 lists them.
 
@@ -52,6 +52,7 @@ from multiprocessing import Pool
 import numpy as np
 import pandas as pd
 
+from cs2bot.attribution import ATTRIBUTION
 from . import common as C
 from cs2bot.brain import knowledge as K
 from cs2bot.brain import constants as BC
@@ -885,6 +886,7 @@ def main():
             print(f"[{k + 1}/{len(jobs)}] {d['match']} {d['split']} rounds={d['rounds']} flashes={len(d['flash'])} {d['sec']:.0f}s ({time.time() - t0:.0f}s)", flush=True)
     out = summarize(data)
     out["meta"] = {"matches": len(data), "rounds": sum(d["rounds"] for d in data)}
+    out.update(ATTRIBUTION)
     if args.records:
         with open(args.records, "w") as f:
             json.dump({"flash": [r for d in data for r in d["flash"]], "nades": [r for d in data for r in d["nades"]]}, f)

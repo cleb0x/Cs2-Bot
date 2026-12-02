@@ -142,7 +142,7 @@ Fit quality (observed share of pros who turned away against the fitted mechanism
 
 By channel: sight 0.174 observed / 0.196 fitted (n 1,615), call 0.552 / 0.504 (n 785). The thrower fit by predicted blind (bins 2.5-3.25 / 3.25-3.75 / 3.75-4.25 / 4.25-6 s): observed 0.68 / 0.69 / 0.80 / 0.82, fitted 0.67 / 0.73 / 0.76 / 0.82. The molotov / HE step: observed 0.01 / 0.08 / 0.19 / 0.31 / 0.47 / 0.48 against fitted 0.01 / 0.09 / 0.22 / 0.32 / 0.43 / 0.52 for 0-0.25 / 0.25-0.5 / 0.5-0.75 / 0.75-1 / 1-1.5 / 1.5-2.5 s visible. The fitted curve is too flat for flashes seen 1.25 s or more (0.47 against 0.59, n 59).
 
-`body.js` `DEFAULT_REACTIONS` holds the same numbers for a context without `behaviour.json` (the Sandbox); `tests/sim_engine.mjs` checks that they are equal.
+`body.js` `DEFAULT_REACTIONS` holds the same numbers for a context without `behaviour.json` (the Sandbox); `tests/sim_engine.mjs` checks that they are equal. `behaviour.json` was built on the 768 valid rounds of the loader before PR #16, the same rounds as `combat.json`, `heatmaps.json` and `utility.json` on main. A `--no-cache` rebuild uses the fixed loader (more recovered rounds) and should be done together with the other stats files.
 
 ### Perception and knowledge (no wallhack)
 
