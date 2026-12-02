@@ -158,7 +158,8 @@ def test_retake_decision_points():
     pts = [q for rd in R.load_match("2762714ec0") for q in BR.round_points(rd)]
     assert len(pts) > 10
     for q in pts:
-        assert q["n_ct"] >= 1 and q["n_t"] >= 1 and 1.0 <= q["left"] <= 40.0 and q["save"] in (0, 1)
+        # left = the time to the explosion (41.0 s after the pro plant event, postplant.json explode_s)
+        assert q["n_ct"] >= 1 and q["n_t"] >= 1 and 1.0 <= q["left"] <= BR.need_setup()[2] and q["save"] in (0, 1)
         assert abs(q["slack"] - (q["left"] - q["need"])) < 1e-2
     tp = [q for rd in R.load_match("2762714ec0") for q in BR.t_round_points(rd)]
     assert len(tp) > 5 and all(q["left"] <= BR.T_WINDOW_S and q["n_t"] >= 1 and q["n_ct"] >= 1 for q in tp)
