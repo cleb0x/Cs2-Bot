@@ -1,0 +1,82 @@
+{
+ "version": 1,
+ "name": "mid_control",
+ "description": "Mid control 2v2 early in the round: two Ts at top of mid (one with the bomb), a CT AWP at mid doors and a CT rifle on short. The Ts take the mid-to-short route toward A.",
+ "t": 5,
+ "bomb": {
+  "state": "carried"
+ },
+ "plan": {
+  "T": {
+   "site": "A",
+   "name": "A short"
+  },
+  "CT": {
+   "zones": [
+    "Mid",
+    "A_site"
+   ]
+  }
+ },
+ "players": [
+  {
+   "pid": 0,
+   "team": "T",
+   "x": -399,
+   "y": -591,
+   "z": 4,
+   "name": "T1",
+   "yaw": 91,
+   "has_bomb": true,
+   "weapon_id": 7,
+   "secondary_id": 4,
+   "hp": 100,
+   "armor": 100,
+   "helmet": true
+  },
+  {
+   "pid": 1,
+   "team": "T",
+   "x": -470,
+   "y": -246,
+   "z": 2,
+   "name": "T2",
+   "yaw": 77,
+   "weapon_id": 7,
+   "secondary_id": 4,
+   "hp": 100,
+   "armor": 100,
+   "helmet": true
+  },
+  {
+   "pid": 2,
+   "team": "CT",
+   "x": -408,
+   "y": 1636,
+   "z": -124,
+   "name": "CT1 (AWP)",
+   "yaw": -90,
+   "weapon_id": 9,
+   "secondary_id": 61,
+   "hp": 100,
+   "armor": 100,
+   "helmet": true,
+   "has_defuser": true
+  },
+  {
+   "pid": 3,
+   "team": "CT",
+   "x": 375,
+   "y": 1655,
+   "z": 27,
+   "name": "CT2",
+   "yaw": -148,
+   "weapon_id": 60,
+   "secondary_id": 61,
+   "hp": 100,
+   "armor": 100,
+   "helmet": true,
+   "has_defuser": true
+  }
+ ]
+}

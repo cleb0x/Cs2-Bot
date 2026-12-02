@@ -1,0 +1,117 @@
+{
+ "version": 1,
+ "source": "tools/sim_pro_reference.py (40 annotated 1k matches, train/val/test)",
+ "definition": [
+  "",
+  "Rounds: the 40 annotated 1k matches (train/val/test), every round with a winner and end_tick > start_tick",
+  "(799 rounds). 'full_buy' = both teams have at least 4 players with armor and a rifle or sniper in the inventory",
+  "1 s after freeze end (364 rounds); 'other' = the rest (pistol, eco, force, half buys). Durations are live time"
+ ],
+ "groups": {
+  "all": {
+   "rounds": 799,
+   "t_win": 0.501,
+   "reasons": {
+    "bomb_defused": 0.123,
+    "bomb_exploded": 0.164,
+    "ct_killed": 0.337,
+    "t_killed": 0.345,
+    "time_ran_out": 0.031
+   },
+   "plant_rate": 0.542,
+   "site_split": {
+    "A": 0.589,
+    "B": 0.411
+   },
+   "duration": {
+    "p10": 42.9,
+    "p25": 63.8,
+    "p50": 85.8,
+    "p75": 106.8,
+    "p90": 122.1,
+    "mean": 84.4,
+    "n": 799
+   },
+   "plant_t": {
+    "p10": 38.0,
+    "p25": 51.2,
+    "p50": 70.9,
+    "p75": 90.6,
+    "p90": 102.6,
+    "mean": 70.6,
+    "n": 433
+   },
+   "share_over_120s": 0.106
+  },
+  "full_buy": {
+   "rounds": 364,
+   "t_win": 0.508,
+   "reasons": {
+    "bomb_defused": 0.113,
+    "bomb_exploded": 0.198,
+    "ct_killed": 0.31,
+    "t_killed": 0.324,
+    "time_ran_out": 0.055
+   },
+   "plant_rate": 0.569,
+   "site_split": {
+    "A": 0.58,
+    "B": 0.42
+   },
+   "duration": {
+    "p10": 58.1,
+    "p25": 77.3,
+    "p50": 97.5,
+    "p75": 115.0,
+    "p90": 129.0,
+    "mean": 95.3,
+    "n": 364
+   },
+   "plant_t": {
+    "p10": 46.9,
+    "p25": 61.3,
+    "p50": 84.3,
+    "p75": 96.9,
+    "p90": 105.9,
+    "mean": 79.1,
+    "n": 207
+   },
+   "share_over_120s": 0.173
+  },
+  "other": {
+   "rounds": 435,
+   "t_win": 0.494,
+   "reasons": {
+    "bomb_defused": 0.131,
+    "bomb_exploded": 0.136,
+    "ct_killed": 0.359,
+    "t_killed": 0.363,
+    "time_ran_out": 0.011
+   },
+   "plant_rate": 0.52,
+   "site_split": {
+    "A": 0.597,
+    "B": 0.403
+   },
+   "duration": {
+    "p10": 36.6,
+    "p25": 55.3,
+    "p50": 74.2,
+    "p75": 96.1,
+    "p90": 113.7,
+    "mean": 75.3,
+    "n": 435
+   },
+   "plant_t": {
+    "p10": 35.6,
+    "p25": 46.1,
+    "p50": 60.3,
+    "p75": 80.0,
+    "p90": 96.1,
+    "mean": 62.8,
+    "n": 226
+   },
+   "share_over_120s": 0.051
+  }
+ }
+}

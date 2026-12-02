@@ -1,0 +1,76 @@
+// Headless simulator runner: many rounds of a scenario -> a compact summary for the scorecard (docs/SIM.md).
+//   node tools/simulate.mjs --scenario full_round_rifles --rounds 100 --brainT rules --brainCT rules --seed 1 \
+//        --out web/data/sim/sim_rules.json [--no-labels] [--quiet]
+// Round i uses seed + i. Prints outcome stats next to the pro reference numbers.
+import fs from 'node:fs/promises';
+import { dirname, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { createSim, makeFileFetch } from '../web/js/sim/index.js';
+import { attachRecorder, Aggregator, proReference } from '../web/js/sim/recorder.js';
+
+const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
+const argv = process.argv.slice(2);
+const arg = (k, d) => { const i = argv.indexOf('--' + k); return i >= 0 && argv[i + 1] && !argv[i + 1].startsWith('--') ? argv[i + 1] : d; };
+const flag = (k) => argv.includes('--' + k);
+const scenario = arg('scenario', 'full_round_rifles');
+const rounds = +arg('rounds', 10);
+const seed0 = +arg('seed', 1);
+const brainT = arg('brainT', 'rules'), brainCT = arg('brainCT', 'rules');
+const out = arg('out', null);
+const quiet = flag('quiet');
+
+const sim = await createSim({ base: root + '/web/', fetch: makeFileFetch((p) => fs.readFile(p)) });
+await sim.setBrain('T', brainT);
+await sim.setBrain('CT', brainCT);
+const agg = new Aggregator(sim.ctx);
+let ticks = 0, simMs = 0;
+const wall0 = performance.now();
+let decideMs = 0, decideN = 0;
+for (let i = 0; i < rounds; i++) {
+  await sim.loadScenarioByName(scenario, { seed: seed0 + i });
+  const rec = attachRecorder(sim.world, { labels: !flag('no-labels') });
+  const t0 = performance.now();
+  sim.run();
+  simMs += performance.now() - t0;
+  ticks += sim.world.tick;
+  for (const b of sim.world.brainList) if (b.ms) { decideMs += b.ms.total; decideN += b.ms.n; }
+  const r = rec.finish();
+  agg.add(r);
+  if (!quiet) console.log(`round ${i + 1}/${rounds} seed ${seed0 + i}: ${r.winner} ${r.reason} ${r.duration.toFixed(1)} s` + (r.plant_site ? ` plant ${r.plant_site} @ ${r.plant_t.toFixed(1)}` : '') + `, ${r.kills.length} kills`);
+}
+const wall = (performance.now() - wall0) / 1000;
+const summary = agg.summary({
+  created: new Date().toISOString().slice(0, 10), scenario, brains: { T: brainT, CT: brainCT }, seed: seed0,
+  smoke_model: brainT === 'learned' || brainCT === 'learned' ? !!(sim.ctx.brainModel && sim.ctx.brainModel.smoke) : null,
+  perf: { ticks, ms_per_tick: Math.round(simMs / ticks * 1000) / 1000, wall_s: Math.round(wall * 10) / 10,
+    decide_ms: decideN ? Math.round(decideMs / decideN * 100) / 100 : null, note: 'ms_per_tick includes the recorder (LOS for intent labels at 8 Hz)' },
+});
+summary.reference = proReference(sim.ctx.combat, sim.ctx.proRef, sim.scenario.reference || 'all');
+if (out) {
+  const p = resolve(root, out);
+  await fs.mkdir(dirname(p), { recursive: true });
+  const s = JSON.stringify(summary);
+  await fs.writeFile(p, s);
+  console.log(`wrote ${out} (${(s.length / 1e6).toFixed(2)} MB)`);
+}
+const o = summary.outcomes, ref = summary.reference.outcomes;
+const pct = (v) => (v == null ? '  -  ' : (v * 100).toFixed(1).padStart(5) + '%');
+console.log(`\n${scenario}: ${rounds} rounds, T=${brainT} CT=${brainCT}, ${summary.perf.ms_per_tick} ms/tick, wall ${summary.perf.wall_s} s`);
+console.log(`                 sim      pro (${summary.reference.group})`);
+console.log(`T win          ${pct(o.t_win)}   ${pct(ref.t_win)}`);
+console.log(`plant rate     ${pct(o.plant_rate)}   ${pct(ref.plant_rate)}`);
+console.log(`site A share   ${pct(o.site_split.A)}   ${pct(ref.site_split.A)}`);
+console.log(`duration mean  ${String(o.duration.mean).padStart(6)}   ${ref.duration.mean}   (p50 ${o.duration.p50} vs ${ref.duration.p50})`);
+console.log(`plant t p50    ${String(o.plant_t.p50).padStart(6)}   ${ref.plant_t.p50}`);
+for (const k of ['ct_killed', 't_killed', 'bomb_exploded', 'bomb_defused', 'time_ran_out']) console.log(`${k.padEnd(14)} ${pct(o.reasons[k] || 0)}   ${pct(ref.reasons[k])}`);
+const dr = summary.deaths_per_round, rd = summary.reference.deaths_per_round;
+console.log(`deaths/round pre-plant T ${dr.pre_plant.T} CT ${dr.pre_plant.CT}, post T ${dr.post_plant.T} CT ${dr.post_plant.CT}` + (rd ? ` (pro pre T ${rd.pre_plant.T} CT ${rd.pre_plant.CT}, post T ${rd.post_plant.T} CT ${rd.post_plant.CT})` : ''));
+console.log(`kills/round ${o.kills_per_round}; reaction p50 ${summary.reaction_ms.p50} ms (pro ${summary.reference.reaction_ms.p50}); already aimed ${pct(summary.time_to_aim_ms.share_already_aimed_at_appearance)} (pro ${pct(summary.reference.share_already_aimed)})`);
+console.log(`time to aim p50 ${summary.time_to_aim_ms.quantiles_when_not_already_aimed.p50} ms (pro ${summary.reference.time_to_aim_ms.p50}); counter-strafe ${pct(summary.counter_strafe.share_under_34pct_max_speed)} (pro ${pct(summary.reference.counter_strafe)})`);
+console.log(`shots/kill ${summary.shots_per_kill}; hs rifle ${summary.hs_rate.rifle ? pct(summary.hs_rate.rifle.rate) : '-'} (pro ${pct(summary.reference.hs_rate.rifle)}); kill dist p50 ${summary.engagement_dist.kills.p50}`);
+if (summary.burst.rifle) console.log(`rifle pulls tap/burst/spray ${pct(summary.burst.rifle.overall.tap)} ${pct(summary.burst.rifle.overall.burst)} ${pct(summary.burst.rifle.overall.spray)} (pro ${pct(summary.reference.burst_rifle_overall.tap)} ${pct(summary.reference.burst_rifle_overall.burst)} ${pct(summary.reference.burst_rifle_overall.spray)})`);
+console.log(`duels still vs moving ${summary.duels.by_motion.me_still__opp_moving.p_win} (pro ${summary.reference.duels_by_motion.me_still__opp_moving.p_win}), n ${summary.duels.n_engagements}`);
+console.log(`stuck episodes ${summary.stuck.episodes} (${summary.stuck.seconds} s) ${JSON.stringify(summary.stuck.where.slice(0, 8))}`);
+console.log('intents labelled', JSON.stringify(summary.intents.labelled));
+console.log('intents declared', JSON.stringify(summary.intents.declared));
+console.log('pro labelled    ', JSON.stringify(summary.reference.intents_labelled));

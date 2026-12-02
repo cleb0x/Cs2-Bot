@@ -1,0 +1,154 @@
+{
+ "version": 1,
+ "name": "ten_hp_corner",
+ "description": "Post-plant A: one CT with 10 HP tucked in the Goose corner of A site, one CT teammate at CT spawn, two Ts holding the post-plant on A ramp (heard 2 s ago, about 330 u away), bomb planted 25 s ago (15 s left with mp_c4timer 40). The CT faces along the wall (yaw 180), so neither side sees the other at the start. The owner's question: hold, peek or fall back? Same positions as the brain's scenario probe (docs/BRAIN.md).",
+ "t": 85,
+ "bomb": {
+  "state": "planted",
+  "x": 1103,
+  "y": 2560,
+  "z": 99,
+  "site": "A",
+  "planted_t": 60
+ },
+ "knowledge": {
+  "CT": [
+   {
+    "pid": 0,
+    "x": 1376,
+    "y": 2675,
+    "z": 97,
+    "age": 2,
+    "source": "heard"
+   },
+   {
+    "pid": 1,
+    "x": 1350,
+    "y": 2560,
+    "z": 97,
+    "age": 2,
+    "source": "heard"
+   }
+  ]
+ },
+ "players": [
+  {
+   "pid": 0,
+   "team": "T",
+   "x": 1376,
+   "y": 2675,
+   "z": 97,
+   "name": "T1",
+   "yaw": 180,
+   "weapon_id": 7,
+   "secondary_id": 4,
+   "hp": 100,
+   "armor": 100,
+   "helmet": true
+  },
+  {
+   "pid": 1,
+   "team": "T",
+   "x": 1350,
+   "y": 2560,
+   "z": 97,
+   "name": "T2",
+   "yaw": 170,
+   "weapon_id": 7,
+   "secondary_id": 4,
+   "hp": 100,
+   "armor": 100,
+   "helmet": true
+  },
+  {
+   "pid": 2,
+   "team": "T",
+   "x": 1290,
+   "y": 2007,
+   "z": 3,
+   "hp": 0,
+   "alive": false,
+   "weapon_id": 7
+  },
+  {
+   "pid": 3,
+   "team": "T",
+   "x": 305,
+   "y": 1585,
+   "z": 7,
+   "hp": 0,
+   "alive": false,
+   "weapon_id": 7
+  },
+  {
+   "pid": 4,
+   "team": "T",
+   "x": -1615,
+   "y": 1644,
+   "z": 6,
+   "hp": 0,
+   "alive": false,
+   "weapon_id": 7
+  },
+  {
+   "pid": 5,
+   "team": "CT",
+   "x": 1216,
+   "y": 2995.5,
+   "z": 132,
+   "name": "CT1 (10 HP)",
+   "yaw": 180,
+   "weapon_id": 60,
+   "secondary_id": 61,
+   "hp": 10,
+   "armor": 100,
+   "helmet": true,
+   "has_defuser": true
+  },
+  {
+   "pid": 6,
+   "team": "CT",
+   "x": 133,
+   "y": 2255,
+   "z": -111,
+   "name": "CT2",
+   "yaw": 0,
+   "weapon_id": 16,
+   "secondary_id": 61,
+   "hp": 100,
+   "armor": 100,
+   "helmet": true,
+   "has_defuser": true
+  },
+  {
+   "pid": 7,
+   "team": "CT",
+   "x": 984,
+   "y": 2500,
+   "z": 100,
+   "hp": 0,
+   "alive": false,
+   "weapon_id": 60
+  },
+  {
+   "pid": 8,
+   "team": "CT",
+   "x": 1361,
+   "y": 2429,
+   "z": 39,
+   "hp": 0,
+   "alive": false,
+   "weapon_id": 16
+  },
+  {
+   "pid": 9,
+   "team": "CT",
+   "x": -1687,
+   "y": 2570,
+   "z": 10,
+   "hp": 0,
+   "alive": false,
+   "weapon_id": 60
+  }
+ ]
+}

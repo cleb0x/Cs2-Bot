@@ -1,0 +1,488 @@
+// Human-like execution of a brain's commands (docs/SIM.md "Body"): steering along nav paths, crosshair
+// placement, reaction to appearing enemies, flicks and tracking, trigger discipline, counter-strafing, peeks.
+// Brains write `body.cmd`; the world calls `body.update(dt)` every tick and reads `body.out`.
+//
+// cmd = { intent, goal: {x,y,z}|null, mode: 'run'|'walk'|'crouch', look: {yaw,pitch}|{at:{x,y,z}}|null,
+//         dir: {deg, mode}|null (direct movement, learned brain), action: null|'plant'|'defuse',
+//         peek: { spot:{x,y,z}, cover:{x,y,z}, kind:'wide'|'jiggle', threat:{x,y,z}, hold:s } | null,
+//         holdFire: bool, scope: bool }
+// out = { wx, wy, mode, fire: pid|null, use: null|'plant'|'defuse', reload, scope, duck }
+
+import { aimError, aimPoint, wrap180 } from './geom.js';
+import { quantileFn } from './rng.js';
+
+const D2R = Math.PI / 180, R2D = 180 / Math.PI;
+const wrap = wrap180;
+const AIMED_DEG = 5;              // 'already aimed' / time-to-aim threshold (combat.json time_to_aim_ms)
+
+// Human timing model from combat.json (reaction_ms, time_to_aim_ms). Quantile knots are linear between the
+// measured p10..p90; the tails go to 0.6 x p10 and to the 99th percentile of the measured samples.
+export function makeHumanModel(combat) {
+  const rm = combat.reaction_ms, ta = combat.time_to_aim_ms;
+  const s = (rm.samples || []).slice().sort((a, b) => a - b);
+  const tail = s.length ? s[Math.min(s.length - 1, Math.floor(0.99 * s.length))] : 1500;
+  const knots = (q, hi) => [[0, 0.6 * q.p10], [0.1, q.p10], [0.25, q.p25], [0.5, q.p50], [0.75, q.p75], [0.9, q.p90], [1, Math.max(hi, q.p90)]];
+  const rtAimed = quantileFn(knots(rm.quantiles_given_aimed_at_appearance || rm.quantiles, tail));
+  const rtFlick = quantileFn(knots(rm.quantiles_given_flick_needed || rm.quantiles, tail));
+  const tAim = quantileFn(knots(ta.quantiles_when_not_already_aimed, 1500));
+  return {
+    rtAimed: (u) => rtAimed(u) / 1000, rtFlick: (u) => rtFlick(u) / 1000, timeToAim: (u) => tAim(u) / 1000,
+    shareAimed: ta.share_already_aimed_at_appearance,
+  };
+}
+
+// minimum-jerk position profile and the fraction s at which the remaining error falls to `err` of `amp`
+const mj = (s) => (s <= 0 ? 0 : s >= 1 ? 1 : s * s * s * (10 + s * (-15 + 6 * s)));
+function crossFrac(amp, err) {
+  if (amp <= err) return 0;
+  const target = 1 - err / amp;
+  let lo = 0, hi = 1;
+  for (let k = 0; k < 30; k++) { const m = (lo + hi) / 2; if (mj(m) < target) lo = m; else hi = m; }
+  return hi;
+}
+// Fitts-style movement duration of a flick of `amp` degrees (s); about 0.18 s for 30 deg, 0.23 s for 90 deg.
+export const flickDuration = (amp) => 0.07 + 0.035 * Math.log2(1 + amp / 4);
+
+export class Body {
+  constructor(world, p) {
+    this.w = world; this.p = p;
+    this.rng = world.rng.body.fork('body' + p.pid);
+    this.hm = world.ctx.human;
+    this.cmd = { intent: 'hold', goal: null, mode: 'run', look: null, dir: null, action: null, peek: null };
+    this.out = { wx: 0, wy: 0, mode: 'run', fire: null, use: null, reload: false, scope: false };
+    // path following
+    this.path = null; this.pathAreas = null; this.pathIdx = 0; this.pathGoal = null; this.arrived = false; this.lastReplan = -1;
+    this.progT = 0; this.progD = Infinity;
+    // aim state: angular velocity per axis, active flick, tremor
+    this.yv = 0; this.pv = 0;
+    this.flick = null;
+    this.tremY = 0; this.tremP = 0;
+    // engagement
+    this.react = new Map();          // enemy pid -> { appear, notice, fire, aimed }
+    this.target = null; this.lost = null;
+    this.pull = null; this.nextPull = 0;
+    this.strafe = null;
+    this.peekState = null;
+    this.hurtBy = null;
+    this.log = { reactions: [] };
+  }
+
+  // ---------------------------------------------------------------- events from the world
+  onAppear(e) {
+    const w = this.w, p = this.p, tg = w.byPid.get(e);
+    if (!tg) return;
+    const [x, y, z] = aimPoint(tg);
+    const yawErr = Math.abs(wrap(Math.atan2(y - p.y, x - p.x) * R2D - p.yaw));
+    const u = this.rng();
+    let r;
+    if (yawErr < AIMED_DEG) {
+      const rt = this.hm.rtAimed(u);
+      r = { appear: w.t, aimed: true, notice: w.t + Math.min(rt * 0.55, 0.16), fire: w.t + rt, tAim: 0, amp: yawErr };
+    } else {
+      const tAim = this.hm.timeToAim(u), rt = this.hm.rtFlick(u);
+      let D = flickDuration(yawErr);
+      const sx = crossFrac(yawErr, AIMED_DEG);
+      let delay = tAim - sx * D;
+      if (delay < 0.03) { delay = 0.03; D = Math.max(0.04, (tAim - delay) / Math.max(sx, 0.2)); }
+      r = { appear: w.t, aimed: false, notice: w.t + delay, fire: w.t + Math.max(rt, tAim), tAim, D, amp: yawErr };
+    }
+    this.react.set(e, r);
+  }
+
+  onHurt(attackerPid) { this.hurtBy = { pid: attackerPid, t: this.w.t }; }
+
+  shotIndexInPull() {
+    if (!this.pull) return 1;
+    this.pull.fired++;
+    return this.pull.fired;
+  }
+
+  // ---------------------------------------------------------------- per tick
+  update(dt) {
+    const w = this.w, p = this.p, out = this.out;
+    out.fire = null; out.use = null; out.reload = false; out.wx = 0; out.wy = 0; out.duck = false;
+    out.mode = this.cmd.mode || 'run';
+    out.scope = !!this.cmd.scope;
+    this._engagement();
+    this._aim(dt);
+    this._movement();
+    this._trigger();
+    this._weaponHousekeeping();
+  }
+
+  // pick the target among enemies this player currently sees (never anything else: no wallhack)
+  _engagement() {
+    const w = this.w, p = this.p;
+    const vis = w.sees.get(p.pid) || new Set();
+    if (this.target != null && !vis.has(this.target)) {
+      const tg = w.byPid.get(this.target);
+      if (tg && tg.alive) this.lost = { pid: this.target, x: tg.x, y: tg.y, z: tg.z, t: w.t };
+      else this.lost = null;
+      this.target = null; this.pull = null; this.flick = null;
+    }
+    if (this.target != null) {
+      const tg = w.byPid.get(this.target);
+      if (!tg || !tg.alive) { this.target = null; this.pull = null; this.flick = null; this.lost = null; }
+    }
+    if (this.target == null && vis.size) {
+      let best = null, bs = Infinity;
+      const ex = p.x, ey = p.y, ez = w.eye(p);
+      for (const e of vis) {
+        let r = this.react.get(e);
+        if (!r) { this.onAppear(e); r = this.react.get(e); }
+        if (w.t < r.notice) continue;          // not perceived yet
+        const tg = w.byPid.get(e);
+        const [x, y, z] = aimPoint(tg);
+        const s = aimError(p, ex, ey, ez, x, y, z) + Math.hypot(x - ex, y - ey) / 150;
+        if (s < bs) { bs = s; best = e; }
+      }
+      if (best != null) {
+        this.target = best; this.lost = null;
+        const r = this.react.get(best);
+        const tg = w.byPid.get(best);
+        const [x, y, z] = aimPoint(tg);
+        const err = aimError(p, ex, ey, ez, x, y, z);
+        if (err > AIMED_DEG) {
+          // flick: min-jerk toward the (moving) target with a small overshoot, then a corrective sub-movement
+          const D = r.D && w.t - r.notice < 0.05 ? r.D : flickDuration(err);
+          const ov = Math.max(-0.08, Math.min(0.2, this.rng.normal(0.04, 0.05)));
+          this.flick = { t0: w.t, D, y0: p.yaw, p0: p.pitch, ov, pid: best };
+          if (w.t > r.fire) r.fire = w.t + D * 0.85;   // late switch: first shot after this flick
+        } else this.flick = null;
+      }
+    }
+  }
+
+  _desiredAngles() {
+    const w = this.w, p = this.p, ez = w.eye(p);
+    const angTo = (x, y, z) => [Math.atan2(y - p.y, x - p.x) * R2D, -Math.atan2(z - ez, Math.hypot(x - p.x, y - p.y)) * R2D];
+    if (this.target != null) {
+      const tg = w.byPid.get(this.target);
+      const [x, y, z] = aimPoint(tg);
+      return { ang: angTo(x, y, z), engage: true };
+    }
+    if (this.lost && w.t - this.lost.t < 1.0) return { ang: angTo(this.lost.x, this.lost.y, this.lost.z + 56), engage: false };
+    // turn toward a hit from an unseen attacker if the team knows where the shot came from (shot sound)
+    if (this.hurtBy && w.t - this.hurtBy.t < 1.2 && this.hurtBy.pid != null) {
+      const e = w.memory[p.team].enemies.get(this.hurtBy.pid);
+      if (e && w.t - e.t < 1.5) return { ang: angTo(e.x, e.y, e.z + 56), engage: false };
+    }
+    const lk = this.cmd.look;
+    if (lk && lk.at) return { ang: angTo(lk.at.x, lk.at.y, (lk.at.z ?? p.z) + 56), engage: false };
+    if (lk && lk.yaw != null) return { ang: [lk.yaw, lk.pitch ?? 0], engage: false };
+    // default: look along the path, ~300 u ahead
+    if (this.path && this.pathIdx < this.path.length) {
+      const q = this._lookAhead(300);
+      if (q) return { ang: angTo(q[0], q[1], q[2] + 56), engage: false };
+    }
+    return { ang: [p.yaw, 0], engage: false };
+  }
+
+  _aim(dt) {
+    const w = this.w, p = this.p;
+    const { ang, engage } = this._desiredAngles();
+    let [ty, tp] = ang;
+    // tremor (Ornstein-Uhlenbeck, sd ~0.3 deg, tau 0.15 s) -> micro-corrections around the target
+    const a = Math.exp(-dt / 0.15), sd = 0.3 * Math.sqrt(1 - a * a);
+    this.tremY = this.tremY * a + this.rng.normal(0, sd);
+    this.tremP = this.tremP * a + this.rng.normal(0, sd * 0.6);
+    if (this.flick && engage) {
+      const f = this.flick;
+      const s = (w.t - f.t0) / f.D;
+      if (s < 1) {
+        const dy = wrap(ty - f.y0), dp = tp - f.p0;
+        const k = mj(s) * (1 + f.ov);
+        p.yaw = wrap(f.y0 + dy * k); p.pitch = f.p0 + dp * k;
+        this.yv = 0; this.pv = 0;
+        return;
+      }
+      this.flick = null;
+    }
+    // critically damped spring: tracking (omega 22) when engaged, crosshair placement (omega 9) otherwise
+    const om = engage ? 22 : 9;
+    const maxRate = engage ? 900 : 540;
+    const ey = wrap(ty + (engage ? this.tremY : 0) - p.yaw), ep = tp + (engage ? this.tremP : 0) - p.pitch;
+    this.yv += (om * om * ey - 2 * om * this.yv) * dt;
+    this.pv += (om * om * ep - 2 * om * this.pv) * dt;
+    this.yv = Math.max(-maxRate, Math.min(maxRate, this.yv));
+    this.pv = Math.max(-maxRate, Math.min(maxRate, this.pv));
+    p.yaw = wrap(p.yaw + this.yv * dt);
+    p.pitch = Math.max(-89, Math.min(89, p.pitch + this.pv * dt));
+  }
+
+  // ---------------------------------------------------------------- movement
+  setGoal(goal) {
+    const g = this.pathGoal;
+    if (!goal) { this.path = null; this.pathAreas = null; this.pathGoal = null; this.arrived = false; return; }
+    if (g && (g.x - goal.x) ** 2 + (g.y - goal.y) ** 2 < 32 * 32 && Math.abs((g.z ?? 0) - (goal.z ?? 0)) < 60 && this.path) return;
+    this._plan(goal);
+  }
+
+  _plan(goal) {
+    const w = this.w, p = this.p;
+    const path = w.nav.findPath({ x: p.x, y: p.y, z: p.z, ai: p.ai }, goal);
+    this.pathGoal = { x: goal.x, y: goal.y, z: goal.z };
+    this.lastReplan = w.t;
+    this.progT = w.t; this.progD = Infinity;
+    if (!path) { this.path = null; this.pathAreas = null; this.arrived = false; return; }
+    this.path = path.pts; this.pathIdx = 1; this.arrived = false; this.pathLen = path.length;
+    this.pathAreas = new Set(path.areas);
+  }
+
+  remainingPath() {
+    if (!this.path) return 0;
+    const p = this.p;
+    let d = 0, x = p.x, y = p.y;
+    for (let i = this.pathIdx; i < this.path.length; i++) { d += Math.hypot(this.path[i][0] - x, this.path[i][1] - y); x = this.path[i][0]; y = this.path[i][1]; }
+    return d;
+  }
+
+  _lookAhead(dist) {
+    const p = this.p;
+    let x = p.x, y = p.y, left = dist;
+    for (let i = this.pathIdx; i < this.path.length; i++) {
+      const q = this.path[i], L = Math.hypot(q[0] - x, q[1] - y);
+      if (L >= left) { const f = left / L; return [x + (q[0] - x) * f, y + (q[1] - y) * f, q[2]]; }
+      left -= L; x = q[0]; y = q[1];
+    }
+    const last = this.path[this.path.length - 1];
+    if (Math.hypot(last[0] - p.x, last[1] - p.y) < 40) return null;
+    return last;
+  }
+
+  // wish direction toward the path (with a gentle corner blend), or null when arrived
+  _steer(stopDist = 8) {
+    const w = this.w, p = this.p;
+    if (!this.path) return null;
+    if (this.pathIdx >= this.path.length) { this.arrived = true; return null; }
+    while (this.pathIdx < this.path.length - 1) {
+      const q = this.path[this.pathIdx];
+      if (Math.hypot(q[0] - p.x, q[1] - p.y) < 22) this.pathIdx++;
+      else break;
+    }
+    const q = this.path[this.pathIdx];
+    const last = this.pathIdx >= this.path.length - 1;
+    const dx = q[0] - p.x, dy = q[1] - p.y, d = Math.hypot(dx, dy);
+    if (last) {
+      // stop: release keys once friction alone stops us at the goal (v^2 / (2 * decel), decel ~ friction * v)
+      const sp = w.speed(p);
+      const brake = sp * sp / (2 * Math.max(80, sp) * w.mv.friction) + 2;
+      if (d <= Math.max(stopDist, brake)) { this.arrived = d <= stopDist + 24; return null; }
+    }
+    // progress watchdog: replan if we have not got closer to the next corner for 1.5 s
+    if (d < this.progD - 4) { this.progD = d; this.progT = w.t; }
+    else if (w.t - this.progT > 1.5 && this.pathGoal) { this._plan(this.pathGoal); return null; }
+    let wx = dx / d, wy = dy / d;
+    if (!last && d < 70) {
+      const n = this.path[this.pathIdx + 1];
+      const nx = n[0] - q[0], ny = n[1] - q[1], nl = Math.hypot(nx, ny) || 1;
+      const k = (1 - d / 70) * 0.6;
+      wx += nx / nl * k; wy += ny / nl * k;
+    }
+    this.arrived = false;
+    return [wx, wy];
+  }
+
+  _movement() {
+    const w = this.w, p = this.p, out = this.out, cmd = this.cmd;
+    let wish = null;
+    if (cmd.action === 'plant' || cmd.action === 'defuse') {
+      const busy = cmd.action === 'plant' ? p.planting : p.defusing;
+      if (busy || this._atActionSpot()) { out.use = cmd.action; wish = this._counterStrafe(0); this._setWish(wish); return; }
+    }
+    if (cmd.peek && !cmd.peek.done) wish = this._peek();
+    else if (cmd.dir) {
+      const r = cmd.dir.deg * D2R;
+      wish = cmd.dir.deg == null ? null : [Math.cos(r), Math.sin(r)];
+      out.mode = cmd.dir.mode || out.mode;
+    } else if (cmd.goal) {
+      this.setGoal(cmd.goal);
+      wish = this._steer(cmd.stopDist ?? 8);
+    }
+    // the trigger layer may override with a counter-strafe (stop to shoot)
+    if (this.pull && this.pull.cs !== Infinity && this.target != null) {
+      wish = this._counterStrafe(this.pull.cs);
+    } else if (this.target != null && !this.pull && this._wantsStrafe()) {
+      wish = this._strafe();
+    } else if (!wish) {
+      wish = this._counterStrafe(0);
+    }
+    this._setWish(wish);
+  }
+
+  _setWish(wish) { if (wish) { this.out.wx = wish[0]; this.out.wy = wish[1]; } }
+
+  // input that brings speed below `thr` fast: press against the velocity, then release
+  _counterStrafe(thr) {
+    const p = this.p, sp = Math.hypot(p.vx, p.vy);
+    if (sp <= Math.max(thr, 0.5) || sp < 25) return null;
+    return [-p.vx / sp, -p.vy / sp];
+  }
+
+  _atActionSpot() {
+    const w = this.w, p = this.p;
+    if (this.cmd.action === 'plant') return p.has_bomb && !!w.ctx.spots.plantSite(p.x, p.y, p.z) && (!this.path || this.arrived || this.remainingPath() < 24);
+    const b = w.bomb;
+    return b.state === 'planted' && (p.x - b.x) ** 2 + (p.y - b.y) ** 2 < 50 * 50;
+  }
+
+  // ADAD between pulls at range when holding: short strafes across the line of fire
+  _wantsStrafe() {
+    const w = this.w;
+    if (this.cmd.intent !== 'hold' && this.cmd.intent !== 'peek') return false;
+    if (this.strafe && w.t < this.strafe.until) return true;
+    if (w.t < this.nextPull - 0.05) {
+      const tg = w.byPid.get(this.target);
+      const d = Math.hypot(tg.x - this.p.x, tg.y - this.p.y);
+      if (d > 600 && !this.strafe && this.rng() < 0.02) {
+        const ang = Math.atan2(tg.y - this.p.y, tg.x - this.p.x) + (this.rng() < 0.5 ? 1 : -1) * Math.PI / 2;
+        this.strafe = { dx: Math.cos(ang), dy: Math.sin(ang), until: w.t + 0.12 + this.rng() * 0.12 };
+        return true;
+      }
+    }
+    if (this.strafe && w.t >= this.strafe.until) this.strafe = null;
+    return false;
+  }
+
+  _strafe() { return this.strafe ? [this.strafe.dx, this.strafe.dy] : null; }
+
+  // peek primitive: out to the spot (wide: run past the edge; jiggle: touch it and come back), hold, back
+  _peek() {
+    const w = this.w, p = this.p, pk = this.cmd.peek;
+    if (!this.peekState || this.peekState.ref !== pk) this.peekState = { ref: pk, phase: 'out', t: w.t };
+    const st = this.peekState;
+    const at = (q, r) => Math.hypot(q.x - p.x, q.y - p.y) < r;
+    if (st.phase === 'out') {
+      this.setGoal(pk.spot);
+      const wish = this._steer(6);
+      if (at(pk.spot, 14) || this.target != null || w.t - st.t > 2.5) { st.phase = 'hold'; st.t = w.t; }
+      this.out.mode = 'run';
+      return wish;
+    }
+    if (st.phase === 'hold') {
+      const hold = pk.kind === 'jiggle' ? 0.06 : (pk.hold ?? 0.9);
+      if (this.target != null) st.t = Math.max(st.t, w.t - hold + 0.4);
+      if (w.t - st.t > hold) { st.phase = pk.cover ? 'back' : 'done'; st.t = w.t; }
+      return null;
+    }
+    if (st.phase === 'back') {
+      this.setGoal(pk.cover);
+      const wish = this._steer(6);
+      if (at(pk.cover, 16) || w.t - st.t > 2.5) { st.phase = 'done'; }
+      return wish;
+    }
+    pk.done = true;
+    return null;
+  }
+
+  // ---------------------------------------------------------------- trigger discipline
+  _trigger() {
+    const w = this.w, p = this.p, out = this.out;
+    if (this.target == null || this.cmd.holdFire || p.planting || p.defusing) { if (this.target == null) this.pull = null; return; }
+    const r = this.react.get(this.target);
+    if (!r || w.t < r.notice) return;
+    const tg = w.byPid.get(this.target);
+    const ex = p.x, ey = p.y, ez = w.eye(p);
+    const [x, y, z] = aimPoint(tg);
+    const dist = Math.hypot(x - ex, y - ey, z - ez);
+    const err = aimError(p, ex, ey, ez, x, y, z);
+    const half = Math.atan2(14, dist) * R2D;
+    const fireThr = Math.max(2.2, half + 1.5);
+    const wpn = w.weapon(p);
+    if (!wpn || !w.cb.isGun(p.weapon_id)) return;
+    const cat = wpn.category;
+    const a = p.ammo[p.weapon_id];
+    if (!a || a.clip <= 0 || p.reloading) return;
+    if (!this.pull && w.t >= this.nextPull && w.t >= r.fire - 0.12 && err < fireThr * 2.5) {
+      const pl = w.cb.samplePull(this.rng, cat, dist);
+      // counter-strafe discipline (combat.json counter_strafe): the measured share of shots fired below 34% of
+      // max speed is reached by letting only shooters who are moving at the start of a pull skip the stop, with
+      // P(skip | moving) = (1 - share) / P(moving at pull start); P(moving) is estimated online per category
+      const csShare = w.cb.counterStrafeShare(cat);
+      const moving = w.speed(p) > 0.34 * w.maxSpeed(p);
+      const est = w.pullMoving[cat] ?? 0.35;
+      w.pullMoving[cat] = est * 0.98 + (moving ? 0.02 : 0);
+      const pSkip = moving ? Math.min(1, (1 - csShare) / Math.max(est, 0.05)) : 0;
+      const cs = this.rng() < pSkip ? Infinity : 0.34 * w.maxSpeed(p) * Math.pow(this.rng(), 0.8);
+      this.pull = { kind: pl.kind, shots: Math.min(pl.shots, a.clip), fired: 0, cs, t0: w.t };
+      if (cat === 'sniper') this.pull.shots = 1;
+    }
+    if (this.pull) {
+      const sp = w.speed(p);
+      const ready = w.t >= r.fire && err <= fireThr && (this.pull.cs === Infinity || sp <= Math.max(this.pull.cs, 2));
+      if (ready && w.t + 1e-9 >= p.next_fire) out.fire = this.target;
+      if (this.pull.fired >= this.pull.shots) {
+        const rec = w.cb.recoveryTime(p.weapon_id);
+        const pause = this.pull.kind === 'spray' ? rec * (0.5 + 0.5 * this.rng()) : rec * (0.7 + 0.6 * this.rng());
+        this.nextPull = w.t + (cat === 'sniper' ? 0 : pause);
+        this.pull = null;
+      } else if (w.t - this.pull.t0 > 2.0 && this.pull.fired === 0) this.pull = null;   // never got a clean shot
+    }
+  }
+
+  _weaponHousekeeping() {
+    const w = this.w, p = this.p, out = this.out;
+    out.switchTo = null;
+    // knife out while running a long way with no known enemy close (pros run with the knife: 250 u/s,
+    // combat.json speeds.by_category.run.knife); the gun comes back on any sign of danger
+    const wantKnife = this._wantKnife();
+    if (p.weapon_id === p.knife_id) {
+      if (!wantKnife) out.switchTo = this._gunToUse();
+      return;
+    }
+    if (wantKnife && !p.reloading) { out.switchTo = p.knife_id; return; }
+    const a = p.ammo[p.weapon_id];
+    if (!a || p.reloading) return;
+    const wpn = w.weapon(p);
+    if (!wpn) return;
+    if (a.clip === 0) {
+      // empty: switch to the pistol in a fight, else reload
+      if (this.target != null && p.secondary_id != null && p.weapon_id !== p.secondary_id && p.ammo[p.secondary_id] && p.ammo[p.secondary_id].clip > 0) out.switchTo = p.secondary_id;
+      else if (a.reserve > 0) out.reload = true;
+      else if (p.secondary_id != null && p.ammo[p.secondary_id]) out.switchTo = p.secondary_id;
+      return;
+    }
+    // back to the primary after a pistol switch, once safe
+    if (p.weapon_id !== p.primary_id && p.ammo[p.primary_id] && this.target == null && (!this.lost || w.t - this.lost.t > 1.5)) {
+      if (p.ammo[p.primary_id].clip > 0 || p.ammo[p.primary_id].reserve > 0) out.switchTo = p.primary_id;
+    }
+    // tactical reload when nothing is visible for 2.5 s and the clip is below 40%
+    if (this.target == null && a.clip < 0.4 * wpn.clip && a.reserve > 0 && (!this.lost || w.t - this.lost.t > 2.5) &&
+        !(w.sees.get(p.pid) || new Set()).size && !this.cmd.noReload) out.reload = true;
+  }
+
+  _gunToUse() {
+    const p = this.p;
+    const ok = (id) => id != null && p.ammo[id] && (p.ammo[id].clip > 0 || p.ammo[id].reserve > 0);
+    return ok(p.primary_id) ? p.primary_id : ok(p.secondary_id) ? p.secondary_id : p.primary_id;
+  }
+
+  _wantKnife() {
+    const w = this.w, p = this.p, cmd = this.cmd;
+    if (p.knife_id == null || this.cmd.noKnife) return false;
+    if (this.target != null || (this.lost && w.t - this.lost.t < 3) || (this.hurtBy && w.t - this.hurtBy.t < 3)) return false;
+    if ((w.sees.get(p.pid) || new Set()).size) return false;
+    if (cmd.mode !== 'run' || cmd.action || cmd.peek || cmd.dir) return false;
+    if (cmd.intent !== 'rotate' && cmd.intent !== 'fall_back') return false;
+    if (!this.path || this.remainingPath() < 500) return false;
+    // no enemy known within 1600 u in the last 6 s (team memory), and not inside the enemy's half of the map early
+    for (const e of w.memory[p.team].enemies.values()) {
+      if (e.dead || e.source === 'none') continue;
+      if (w.t - e.t < 6 && Math.hypot(e.x - p.x, e.y - p.y) < 1600) return false;
+    }
+    return true;
+  }
+
+  debug() {
+    const p = this.p;
+    return {
+      target: this.target, aim: this.flick ? 'flick' : this.target != null ? 'track' : 'free',
+      pull: this.pull ? { kind: this.pull.kind, shots: this.pull.shots, fired: this.pull.fired } : null,
+      path: this.path ? this.path.slice(Math.max(0, this.pathIdx - 1)).map((q) => [Math.round(q[0]), Math.round(q[1])]) : null,
+      arrived: this.arrived, peek: this.peekState ? this.peekState.phase : null,
+      speed: Math.round(Math.hypot(p.vx, p.vy)),
+    };
+  }
+}
+
+export { aimPoint };

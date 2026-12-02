@@ -1,0 +1,335 @@
+// Simulator engine tests (node): physics, nav containment, LOS, damage, bomb timers, determinism,
+// no-wallhack, scenarios, performance.   Run: node tests/sim_engine.mjs [--quick]
+import fs from 'node:fs/promises';
+import path from 'node:path';
+import assert from 'node:assert/strict';
+import { fileURLToPath } from 'node:url';
+import { createSim, loadContext, makeFileFetch, validateScenario } from '../web/js/sim/index.js';
+import { makeMovement } from '../web/js/sim/movement.js';
+import { makeRng } from '../web/js/sim/rng.js';
+import { World, DT } from '../web/js/sim/world.js';
+import { Body } from '../web/js/sim/body.js';
+
+const root = path.join(path.dirname(fileURLToPath(import.meta.url)), '..');
+const quick = process.argv.includes('--quick');
+const fetchFs = makeFileFetch((p) => fs.readFile(p));
+const t00 = performance.now();
+const ctx = await loadContext({ base: root + '/web/', fetch: fetchFs });
+console.log(`context loaded in ${(performance.now() - t00).toFixed(0)} ms`);
+let nTests = 0, nFail = 0;
+const test = async (name, fn) => {
+  nTests++;
+  const t0 = performance.now();
+  try { await fn(); console.log(`ok   ${name} (${(performance.now() - t0).toFixed(0)} ms)`); }
+  catch (e) { nFail++; console.log(`FAIL ${name}\n     ${e.stack.split('\n').slice(0, 4).join('\n     ')}`); }
+};
+const scenario = async (name) => JSON.parse(await fs.readFile(path.join(root, 'web/data/scenarios', name + '.json'), 'utf8'));
+
+// ------------------------------------------------------------------ movement physics
+await test('movement: acceleration to max speed and stop times follow the Source formulas', () => {
+  const mv = makeMovement(ctx.constants, ctx.combat);
+  assert.equal(mv.accel, 5.5); assert.equal(mv.friction, 5.2); assert.equal(mv.stopspeed, 80);
+  const W = mv.wishSpeed(ctx.cb.weapon(7), 'run', false);
+  assert.equal(W, 215);
+  assert.ok(Math.abs(mv.wishSpeed(ctx.cb.weapon(7), 'walk', false) - 111.8) < 0.01);
+  assert.ok(Math.abs(mv.wishSpeed(ctx.cb.weapon(7), 'crouch', false) - 73.1) < 0.01);
+  assert.equal(mv.wishSpeed(ctx.cb.weapon(9), 'run', true), 100);    // AWP scoped: max_speed_alt
+  // closed form: below sv_stopspeed friction removes stop*k per tick, above it multiplies by (1 - k)
+  const k = 5.2 * DT, c = 5.5 * DT * W;
+  const n1 = Math.ceil(80 / (c - 80 * k));
+  const v1 = n1 * (c - 80 * k);
+  const vStar = c / k;                                  // fixed point a*W/f = 227.4 > W, so W is reached
+  const n2 = Math.ceil(Math.log((vStar - W) / (vStar - v1)) / Math.log(1 - k));
+  let v = 0, n = 0;
+  while (v < W - 1e-6 && n < 500) { [v] = mv.step(v, 0, 1, 0, W, DT); n++; }
+  assert.ok(Math.abs(n - (n1 + n2)) <= 1, `accel ticks ${n} vs formula ${n1 + n2}`);
+  console.log(`     0 -> ${W} u/s: ${n} ticks = ${(n / 64 * 1000).toFixed(0)} ms (formula ${n1 + n2})`);
+  // stop with no input
+  const m1 = Math.ceil(Math.log(80 / W) / Math.log(1 - k));
+  const vm = W * Math.pow(1 - k, m1);
+  const m2 = Math.ceil(vm / (80 * k));
+  v = W; n = 0;
+  while (v > 0 && n < 500) { [v] = mv.step(v, 0, 0, 0, W, DT); n++; }
+  assert.ok(Math.abs(n - (m1 + m2)) <= 1, `stop ticks ${n} vs formula ${m1 + m2}`);
+  // counter-strafe (opposite input) gets below 34% of max speed much faster than releasing
+  const below = (input) => { let u = W, j = 0; while (u > 0.34 * W && j < 200) { [u] = mv.step(u, 0, input, 0, W, DT); j++; } return j; };
+  const cs = below(-1), rel = below(0);
+  assert.ok(cs < rel && cs <= 5, `counter-strafe ${cs} ticks vs release ${rel}`);
+  console.log(`     stop ${W} -> 0: ${n} ticks (${(n / 64 * 1000).toFixed(0)} ms); < 34% max: counter-strafe ${cs} ticks (${(cs / 64 * 1000).toFixed(0)} ms), release ${rel} ticks`);
+});
+
+// ------------------------------------------------------------------ nav
+await test('nav: 10k random movement steps never leave the walkable mesh nor cross a wall (knee-height LOS)', () => {
+  const nav = ctx.nav, rng = makeRng(42);
+  let steps = 0, blockedLos = 0, maxOff = 0;
+  for (let a = 0; a < 20; a++) {
+    let q = nav.randomPoint(rng, (ar) => nav.reach[ar.i]);
+    let dir = rng() * Math.PI * 2;
+    for (let s = 0; s < 500; s++) {
+      if (rng() < 0.05) dir = rng() * Math.PI * 2;
+      const L = 2 + rng() * 6;
+      const r = nav.move(q.ai, q.x, q.y, q.x + Math.cos(dir) * L, q.y + Math.sin(dir) * L, q.z);
+      // must be inside the area it reports (tiny tolerance) and on its floor
+      assert.ok(nav.contains(r.ai, r.x, r.y, 0.6), `left the mesh at ${r.x},${r.y}`);
+      maxOff = Math.max(maxOff, Math.abs(nav.heightAt(r.ai, r.x, r.y) - r.z));
+      if (Math.abs(r.z - q.z) < 18 && !ctx.los.visible(q.x, q.y, q.z + 24, r.x, r.y, r.z + 24)) blockedLos++;
+      q = { ai: r.ai, x: r.x, y: r.y, z: r.z };
+      steps++;
+    }
+  }
+  assert.equal(steps, 10000);
+  assert.ok(maxOff < 1e-6);
+  assert.ok(blockedLos === 0, `${blockedLos} steps crossed geometry at knee height`);
+});
+
+await test('nav: A* + funnel paths are valid, walkable and short', () => {
+  const nav = ctx.nav, rng = makeRng(7);
+  const T = ctx.map.spawns.T[0], CT = ctx.map.spawns.CT[0];
+  const p = nav.findPath({ x: T[0], y: T[1], z: T[2] }, { x: CT[0], y: CT[1], z: CT[2] });
+  assert.ok(p && p.pts.length >= 2);
+  const straight = Math.hypot(CT[0] - T[0], CT[1] - T[1]);
+  assert.ok(p.length > straight && p.length < straight * 1.6, `T->CT spawn ${p.length.toFixed(0)} u (straight ${straight.toFixed(0)})`);
+  let ok = 0, n = 0, tms = 0;
+  for (let i = 0; i < 200; i++) {
+    const a = nav.randomPoint(rng, (ar) => nav.reach2[ar.i]), b = nav.randomPoint(rng, (ar) => nav.reach2[ar.i]);
+    const t0 = performance.now();
+    const q = nav.findPath(a, b);
+    tms += performance.now() - t0;
+    n++;
+    if (q) ok++;
+  }
+  assert.ok(ok / n > 0.97, `${ok}/${n} paths found`);
+  console.log(`     T->CT spawn ${p.length.toFixed(0)} u, ${p.pts.length} corners; 200 random paths ${(tms / n).toFixed(2)} ms each, ${ok} found`);
+});
+
+await test('nav: every spawn, plant spot and scenario player position is on the mesh', async () => {
+  for (const [team, sp] of Object.entries(ctx.map.spawns)) for (const s of sp) {
+    const q = ctx.nav.nearest(s[0], s[1], s[2], 50);
+    assert.ok(q && q.d < 2, `${team} spawn ${s} off nav`);
+  }
+  for (const site of ['A', 'B']) {
+    assert.ok(ctx.spots.plantSpots[site].length >= 5, `plant spots ${site}`);
+    for (const s of ctx.spots.plantSpots[site]) assert.equal(ctx.spots.plantSite(s.x, s.y, s.z), site);
+  }
+  const idx = JSON.parse(await fs.readFile(path.join(root, 'web/data/scenarios/index.json'), 'utf8'));
+  for (const e of idx.scenarios) {
+    const sc = await scenario(e.name);
+    validateScenario(sc);
+    for (const p of sc.players) {
+      if (p.spawn === 'random') continue;
+      const q = ctx.nav.nearest(p.x, p.y, p.z, 100);
+      assert.ok(q && q.d < 2 && Math.abs(q.z - p.z) < 32, `${e.name} pid ${p.pid} at ${p.x},${p.y},${p.z} is ${q ? q.d.toFixed(1) : '?'} u from nav (dz ${q ? (q.z - p.z).toFixed(0) : '?'})`);
+    }
+    if (sc.bomb && sc.bomb.state === 'planted') assert.equal(ctx.spots.plantSite(sc.bomb.x, sc.bomb.y, sc.bomb.z), sc.bomb.site, `${e.name} bomb not in the plant zone`);
+  }
+});
+
+// ------------------------------------------------------------------ LOS
+await test('LOS integration: walls, Long A, smokes, field of view', async () => {
+  const T = ctx.map.spawns.T[0], CT = ctx.map.spawns.CT[0];
+  assert.equal(ctx.los.visible(T[0], T[1], T[2] + 64, CT[0], CT[1], CT[2] + 64), false);
+  const sim = await createSim({ ctx });
+  sim.loadScenario(await scenario('long_a_duel'), { seed: 1 });
+  const w = sim.world;
+  const [t, c] = w.players;
+  // put both on Long A facing each other
+  Object.assign(t, { x: 1290, y: 1233, z: 2, yaw: 90 }); t.ai = ctx.nav.findArea(t.x, t.y, t.z);
+  Object.assign(c, { x: 1290, y: 2007, z: 3, yaw: -90 }); c.ai = ctx.nav.findArea(c.x, c.y, c.z);
+  assert.ok(w.los(t.x, t.y, t.z + 64, c.x, c.y, c.z + 64), 'Long A should be open');
+  w.tick = 1; w._perception();
+  assert.ok(w.playerSees(t.pid, c.pid) && w.playerSees(c.pid, t.pid), 'facing players see each other');
+  c.yaw = 90; w.tick = 2; w._perception();
+  assert.ok(!w.playerSees(c.pid, t.pid), 'a player looking away does not see');
+  assert.ok(w.playerSees(t.pid, c.pid));
+  w.smokes.push({ x: 1290, y: 1620, z: 2, t_end: 999 });
+  w.tick = 4; w._perception();
+  assert.ok(!w.playerSees(t.pid, c.pid), 'a smoke on the line blocks vision');
+  assert.equal(w.los(t.x, t.y, t.z + 64, c.x, c.y, c.z + 64), false);
+});
+
+// ------------------------------------------------------------------ damage
+await test('damage: CS armor formula, hitgroups, range falloff', () => {
+  const cb = ctx.cb;
+  // AK-47 headshot through a helmet kills from full HP at any rifle range
+  for (const d of [100, 1000, 2500]) assert.ok(cb.damage(7, d, 'head', 100, true).health >= 100, `AK HS at ${d}`);
+  // M4A1-S headshot through a helmet does not (38 x 3.475 x 0.7 = 92): a real CS asymmetry
+  const m4 = cb.damage(60, 200, 'head', 100, true).health;
+  assert.ok(m4 < 100 && m4 > 85, `M4A1-S HS ${m4}`);
+  // AWP body shot kills an armored player
+  for (const d of [200, 1500, 3000]) assert.ok(cb.damage(9, d, 'chest', 100, true).health >= 100, `AWP chest at ${d}`);
+  // USP-S vs armor at 500 u: 35 x 0.91 = 31.85; health 31.85 x 1.01 / 2 = 16.08 -> 16, armor (31.85 - 16.08) x 0.5 -> 7
+  assert.deepEqual(cb.damage(61, 500, 'chest', 100, true), { health: 16, armor: 7 });
+  // no armor: full damage; legs ignore armor; stomach x 1.25
+  assert.equal(cb.damage(61, 0, 'chest', 0, false).health, 35);
+  assert.equal(cb.damage(7, 0, 'leg', 100, true).health, 27);
+  assert.equal(cb.damage(7, 0, 'stomach', 0, false).health, 45);
+  // headshot without helmet bypasses armor
+  assert.equal(cb.damage(4, 0, 'head', 100, false).health, 120);
+  // armor exhausted: rest goes to health (1 armor point absorbs 2 damage)
+  const low = cb.damage(7, 0, 'chest', 2, true);
+  assert.equal(low.armor, 2); assert.equal(low.health, Math.floor(36 - 2 / 0.5));
+  // hit chance: table value for a first shot, aim error falloff, spray normalisation keeps the table mean
+  const base = ctx.combat.hit_prob.rifle.standing[1];
+  const h1 = cb.hitChance({ cat: 'rifle', moving: false, dist: 700, aimErrDeg: 0, shotIndex: 1 });
+  assert.ok(h1 >= base && h1 < base * 1.3, `first-shot ${h1} vs table ${base}`);
+  assert.ok(cb.hitChance({ cat: 'rifle', moving: false, dist: 700, aimErrDeg: 12 }) === 0);
+  assert.ok(cb.hitChance({ cat: 'rifle', moving: true, dist: 700 }) < h1);
+  // null bins fall back to the nearest non-null bin (SMG 2000-3000 u is null)
+  assert.ok(cb.tableValue('smg', false, 2500) === ctx.combat.hit_prob.smg.standing[3]);
+});
+
+// ------------------------------------------------------------------ bomb timers (scripted brain)
+const scripted = (fn) => ({ team: 'T', kind: 'script', pids: [], tick: fn, debug: () => null, teamDebug: () => ({}) });
+await test('bomb: plant 3.125 s, explosion at mp_c4timer 40 s, defuse 5 s with kit / 10 s without, interrupted by moving', async () => {
+  const site = ctx.spots.plantSpots.A[0];
+  const sc = { name: 'timers', t: 10, bomb: { state: 'carried' }, players: [
+    { pid: 0, team: 'T', x: site.x, y: site.y, z: site.z, weapon_id: 7, has_bomb: true },
+    { pid: 1, team: 'CT', x: -1600, y: 2400, z: 0, weapon_id: 60, has_defuser: true },
+    { pid: 2, team: 'CT', x: -1650, y: 2400, z: 0, weapon_id: 60 }] };
+  const w = new World(ctx, sc, { seed: 1 });
+  for (const p of w.players) w.bodies.set(p.pid, new Body(w, p));
+  w.brainList = [scripted((wd) => { wd.bodies.get(0).cmd = { action: 'plant', look: { yaw: 0 } }; })];
+  const evs = []; w.on((e) => evs.push(e));
+  while (!evs.some((e) => e.type === 'plant') && w.tick < 600) w.step();
+  const plant = evs.find((e) => e.type === 'plant');
+  assert.ok(plant, 'planted');
+  const ticks = plant.tick - 1;   // planting starts on the first tick
+  assert.ok(Math.abs(ticks - 200) <= 1, `plant took ${ticks} ticks`);
+  assert.equal(plant.site, 'A');
+  // no defuse: explosion after 40 s
+  while (!w.over && w.tick < 64 * 60) w.step();
+  const ex = evs.find((e) => e.type === 'explode');
+  assert.ok(ex && Math.abs(ex.t - plant.t - 40) < 0.02, `exploded after ${ex && (ex.t - plant.t)}`);
+  assert.equal(w.winner, 'T'); assert.equal(w.reason, 'bomb_exploded');
+  // defuse with and without kit
+  for (const [pid, need] of [[1, 5.0], [2, 10.0]]) {
+    const sc2 = { name: 'defuse', t: 60, bomb: { state: 'planted', x: site.x, y: site.y, z: site.z, site: 'A', planted_t: 55 }, players: [
+      { pid: 0, team: 'T', x: -760, y: -800, z: 117, weapon_id: 7 },
+      { pid, team: 'CT', x: site.x + 10, y: site.y, z: site.z, weapon_id: 60, has_defuser: pid === 1 }] };
+    const w2 = new World(ctx, sc2, { seed: 1 });
+    for (const p of w2.players) w2.bodies.set(p.pid, new Body(w2, p));
+    let moveAt = pid === 2 ? 64 * 3 : -1;   // the no-kit defuser steps off once at 3 s: the defuse restarts
+    w2.brainList = [scripted((wd) => {
+      const b = wd.bodies.get(pid);
+      b.cmd = wd.tick === moveAt ? { goal: { x: site.x + 200, y: site.y, z: site.z } } : { action: 'defuse', look: { yaw: 0 } };
+      if (wd.tick === moveAt) { const p = wd.byPid.get(pid); p.vx = 200; }
+    })];
+    const ev2 = []; w2.on((e) => ev2.push(e));
+    while (!w2.over && w2.tick < 64 * 30) w2.step();
+    const d = ev2.find((e) => e.type === 'defuse');
+    assert.ok(d, `defused (pid ${pid})`);
+    const expect = need + (moveAt > 0 ? moveAt / 64 : 0);
+    assert.ok(Math.abs(d.t - 60 - expect) < 0.1, `defuse at +${(d.t - 60).toFixed(3)} s, expected about ${expect}`);
+    assert.equal(w2.reason, 'bomb_defused');
+  }
+});
+
+// ------------------------------------------------------------------ determinism
+await test('determinism: same seed -> identical round; other seed -> different round', async () => {
+  const run = async (seed) => {
+    const sim = await createSim({ ctx });
+    sim.loadScenario(await scenario('full_round_rifles'), { seed });
+    sim.run();
+    const w = sim.world;
+    return JSON.stringify({ ev: w.events, p: w.players.map((p) => [p.x, p.y, p.hp, p.yaw]) });
+  };
+  const a = await run(7), b = await run(7), c = await run(8);
+  assert.equal(a, b);
+  assert.notEqual(a, c);
+});
+
+// ------------------------------------------------------------------ no wallhack
+// (1) a body only ever targets / shoots an enemy it sees right now; (2) during every rule-brain decision, the
+// kinematics (x, y, z, velocity, yaw, hp, weapon) of an enemy are read only while that enemy is seen by the team.
+await test('no wallhack: targets and fire only at seen enemies; the rule brain reads enemies only through memory', async () => {
+  const SENSITIVE = new Set(['x', 'y', 'z', 'vx', 'vy', 'vz', 'yaw', 'pitch', 'hp', 'armor', 'weapon_id', 'ai', 'has_bomb', 'has_defuser']);
+  let checks = 0, reads = 0;
+  const violations = [];
+  for (const seed of quick ? [1, 2] : [1, 2, 3, 4, 5, 6]) {
+    const sim = await createSim({ ctx });
+    sim.loadScenario(await scenario('full_round_rifles'), { seed });
+    const w = sim.world;
+    for (const b of w.brainList) {
+      const orig = b.tick.bind(b);
+      b.tick = (wd, team) => {
+        const mem = wd.memory[b.team];
+        const realPlayers = wd.players, realById = wd.byPid;
+        const wrap = (p) => (p.team === b.team ? p : new Proxy(p, { get(o, k) {
+          if (SENSITIVE.has(k)) {
+            reads++;
+            const e = mem.enemies.get(o.pid);
+            if (!e || !e.seen_by.length) violations.push(`seed ${seed} t ${wd.t.toFixed(2)}: ${b.team} brain read ${String(k)} of unseen enemy ${o.pid}`);
+          }
+          return o[k];
+        } }));
+        const proxied = realPlayers.map(wrap);
+        wd.players = proxied; wd.byPid = new Map(proxied.map((p) => [p.pid, p]));
+        try { orig(wd, team); } finally { wd.players = realPlayers; wd.byPid = realById; }
+      };
+    }
+    w.hooks.push((wd) => {
+      for (const p of wd.players) {
+        if (!p.alive) continue;
+        const body = wd.bodies.get(p.pid);
+        if (body.target != null) {
+          checks++;
+          if (!wd.playerSees(p.pid, body.target)) violations.push(`seed ${seed} t ${wd.t.toFixed(2)}: ${p.pid} targets unseen ${body.target}`);
+          const e = wd.memory[p.team].enemies.get(body.target);
+          if (!e || e.source === 'none') violations.push(`seed ${seed}: target ${body.target} unknown to the team`);
+        }
+      }
+    });
+    w.hooks.push(Object.assign(() => {}, { onShot: (wd, s) => { if (s.target != null && !wd.playerSees(s.shooter, s.target)) violations.push(`seed ${seed}: shot at unseen ${s.target}`); } }));
+    sim.run();
+  }
+  console.log(`     ${checks} target checks, ${reads} enemy-state reads by the rule brain (all while seen)`);
+  assert.ok(checks > 1000 && reads > 0);
+  assert.deepEqual(violations.slice(0, 5), []);
+});
+
+// ------------------------------------------------------------------ scenarios + API
+await test('scenarios: every scenario loads, runs 15 s and produces renderer-ready state', async () => {
+  const sim = await createSim({ ctx });
+  const idx = await sim.listScenarios();
+  assert.ok(idx.scenarios.length >= 6);
+  for (const e of idx.scenarios) {
+    await sim.loadScenarioByName(e.name, { seed: 3 });
+    sim.run({ until: 15 });
+    const st = sim.state({ belief: true });
+    assert.ok(st.players.length >= 2 && st.players.every((p) => typeof p.x === 'number' && typeof p.flags === 'number'));
+    for (const team of ['T', 'CT']) {
+      const b = st.debug.teams[team].enemy_belief;
+      assert.ok(b && b.length === 4096);
+      const s = b.reduce((a, v) => a + v, 0);
+      assert.ok(Math.abs(s - 1) < 1e-3 || st.debug.teams[team].memory.enemies_alive === 0, `${e.name} ${team} belief sums to ${s}`);
+    }
+    for (const p of st.players.filter((q) => q.alive)) {
+      const d = st.debug.players[p.pid];
+      assert.ok(d && d.intent && d.intent_probs, `${e.name}: debug for ${p.pid}`);
+      const s = Object.values(d.intent_probs).reduce((a, v) => a + (v || 0), 0);
+      assert.ok(Math.abs(s - 1) < 0.01);
+    }
+  }
+});
+
+// ------------------------------------------------------------------ performance
+await test('performance: ms per tick, 10 rule-brain bots (target < 1 ms) and the learned brain', async () => {
+  const sim = await createSim({ ctx });
+  let ticks = 0, ms = 0;
+  for (const seed of [11, 12, 13]) {
+    sim.loadScenario(await scenario('full_round_rifles'), { seed });
+    const t0 = performance.now(); sim.run(); ms += performance.now() - t0; ticks += sim.world.tick;
+  }
+  const rules = ms / ticks;
+  console.log(`     rules: ${rules.toFixed(3)} ms/tick over ${ticks} ticks (${(64 * rules / 1000 * 100).toFixed(1)}% of real time)`);
+  assert.ok(rules < 1, `rules ${rules} ms/tick`);
+  await sim.setBrain('T', 'learned'); await sim.setBrain('CT', 'learned');
+  sim.loadScenario(await scenario('full_round_rifles'), { seed: 11 });
+  const t0 = performance.now(); sim.run({ until: quick ? 10 : 30 }); const lms = (performance.now() - t0) / sim.world.tick;
+  const dec = sim.world.brainList.map((b) => b.ms.total / Math.max(1, b.ms.n));
+  console.log(`     learned (both teams, staggered 8 Hz): ${lms.toFixed(2)} ms/tick, decide ${dec.map((v) => v.toFixed(1)).join(' / ')} ms per call (smoke model: ${sim.ctx.brainModel.smoke})`);
+  assert.ok(lms < 15.6, 'learned brain must stay faster than real time');
+});
+
+console.log(`\n${nTests - nFail}/${nTests} tests passed`);
+process.exit(nFail ? 1 : 0);

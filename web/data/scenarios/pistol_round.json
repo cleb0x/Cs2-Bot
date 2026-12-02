@@ -1,0 +1,147 @@
+{
+ "version": 1,
+ "name": "pistol_round",
+ "description": "Pistol round 5v5 from the spawns: Ts with Glock-18, CTs with USP-S; two players per side with kevlar (no helmet), one CT defuse kit, a few smokes. Compare with the 'other' (non full-buy) pro rounds.",
+ "reference": "other",
+ "t": 0,
+ "bomb": {
+  "state": "carried"
+ },
+ "players": [
+  {
+   "pid": 0,
+   "team": "T",
+   "spawn": "random",
+   "name": "T1",
+   "weapon_id": 4,
+   "hp": 100,
+   "armor": 100,
+   "helmet": false,
+   "utility": {
+    "smoke": 0
+   }
+  },
+  {
+   "pid": 1,
+   "team": "T",
+   "spawn": "random",
+   "name": "T2",
+   "weapon_id": 4,
+   "hp": 100,
+   "armor": 100,
+   "helmet": false,
+   "utility": {
+    "smoke": 0
+   }
+  },
+  {
+   "pid": 2,
+   "team": "T",
+   "spawn": "random",
+   "name": "T3",
+   "weapon_id": 4,
+   "hp": 100,
+   "armor": 0,
+   "helmet": false,
+   "utility": {
+    "smoke": 1
+   }
+  },
+  {
+   "pid": 3,
+   "team": "T",
+   "spawn": "random",
+   "name": "T4",
+   "weapon_id": 4,
+   "hp": 100,
+   "armor": 0,
+   "helmet": false,
+   "utility": {
+    "smoke": 1
+   }
+  },
+  {
+   "pid": 4,
+   "team": "T",
+   "spawn": "random",
+   "name": "T5",
+   "weapon_id": 4,
+   "hp": 100,
+   "armor": 0,
+   "helmet": false,
+   "utility": {
+    "smoke": 0
+   }
+  },
+  {
+   "pid": 5,
+   "team": "CT",
+   "spawn": "random",
+   "name": "CT1",
+   "weapon_id": 61,
+   "hp": 100,
+   "armor": 100,
+   "helmet": false,
+   "has_defuser": false,
+   "utility": {
+    "smoke": 1
+   }
+  },
+  {
+   "pid": 6,
+   "team": "CT",
+   "spawn": "random",
+   "name": "CT2",
+   "weapon_id": 61,
+   "hp": 100,
+   "armor": 100,
+   "helmet": false,
+   "has_defuser": false,
+   "utility": {
+    "smoke": 0
+   }
+  },
+  {
+   "pid": 7,
+   "team": "CT",
+   "spawn": "random",
+   "name": "CT3",
+   "weapon_id": 61,
+   "hp": 100,
+   "armor": 0,
+   "helmet": false,
+   "has_defuser": true,
+   "utility": {
+    "smoke": 0
+   }
+  },
+  {
+   "pid": 8,
+   "team": "CT",
+   "spawn": "random",
+   "name": "CT4",
+   "weapon_id": 61,
+   "hp": 100,
+   "armor": 0,
+   "helmet": false,
+   "has_defuser": false,
+   "utility": {
+    "smoke": 0
+   }
+  },
+  {
+   "pid": 9,
+   "team": "CT",
+   "spawn": "random",
+   "name": "CT5",
+   "weapon_id": 61,
+   "hp": 100,
+   "armor": 0,
+   "helmet": false,
+   "has_defuser": false,
+   "utility": {
+    "smoke": 1
+   }
+  }
+ ]
+}

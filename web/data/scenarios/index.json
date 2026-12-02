@@ -1,0 +1,35 @@
+{
+ "version": 1,
+ "scenarios": [
+  {
+   "name": "full_round_rifles",
+   "file": "full_round_rifles.json",
+   "label": "Full round, rifles (5v5)"
+  },
+  {
+   "name": "pistol_round",
+   "file": "pistol_round.json",
+   "label": "Pistol round (5v5)"
+  },
+  {
+   "name": "ten_hp_corner",
+   "file": "ten_hp_corner.json",
+   "label": "10 HP in a corner (post-plant A, 2v2)"
+  },
+  {
+   "name": "b_retake_2v3",
+   "file": "b_retake_2v3.json",
+   "label": "B retake (2 CT v 3 T)"
+  },
+  {
+   "name": "long_a_duel",
+   "file": "long_a_duel.json",
+   "label": "Long A duel (1v1)"
+  },
+  {
+   "name": "mid_control",
+   "file": "mid_control.json",
+   "label": "Mid control (2v2)"
+  }
+ ]
+}

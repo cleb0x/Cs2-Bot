@@ -135,3 +135,53 @@ const out = brain.decide(world, memory)                  // ~8 times per second;
 Outputs: `move.dir_deg` is an absolute world direction (CS2 yaw convention, `null` for `stop`), `move.speed` a nominal speed (weapon max speed x 1 / 0.52 / 0.34 for run / walk / crouch, 0 for stop), `move.probs` the 49 class probabilities (class `dir * 3 + mode`, dir k = k * 22.5 deg, mode run/walk/crouch; 48 = stop). `look_yaw` is the chosen 11.25-deg bin centre in [-180, 180). `survive` = P(alive in 5 s). `enemy_belief` is a probability distribution over the 64x64 heatmap cells (sums to 1; 32x32 model output spread evenly over 2x2 fine cells).
 
 `model.json`: `{ format: "cs2bot-brain", version: 1, smoke, created, feature_version, config, constants, vocab, feature_names, norm, weapons, intent_calibrated, training, metrics, probes, weights: { <torch state_dict name>: { shape, dtype: "f32"|"f16", data: base64 little-endian } } }`. A model whose `feature_version` differs from `web/js/brain/features.js` is rejected by `loadBrain`.
+
+## Simulator: `web/js/sim/`, `web/data/scenarios/`, `web/data/sim/`
+Owned by the simulator part; the full description (rules, sources, numbers) is in `docs/SIM.md`. Pure ES modules, no DOM, no dependencies; browser and Node 22.
+
+**API** (`web/js/sim/index.js`):
+```js
+const sim = await createSim({ base: '' });            // Node: createSim({ base: '/abs/web/', fetch: makeFileFetch(readFile) })
+await sim.loadScenarioByName(name, { seed });        // or sim.loadScenario(json, { seed }); seed = integer, same seed -> same round
+await sim.setBrain('T' | 'CT', 'rules' | 'learned'); // learned loads data/brain/model.json; rebuilds the round unless { keepRound: true }
+sim.step(n); sim.advance(dtSeconds, { budgetMs }); sim.run({ until: 'end' | seconds });
+sim.state({ belief, sightLines, paths }); sim.summary(); sim.events(); sim.on('event' | 'tick' | 'round_end', cb); sim.reset(seed);
+```
+- Time: 64 ticks/s; `state().t` is the round time in seconds since freeze end (as in CONTRACTS "Time").
+- `state()` fields `players` (with the replay `flags` bitmask and `weapon` short name), `smokes`, `bomb`, `events` (render effects with `age`/`ttl`) and `overlays.paths` are directly drawable with `render.js` `view.draw(state)`.
+- `state().debug.players[pid]` = `{ intent, intent_pick, intent_probs: { hold, peek, push, fall_back, rotate, plant, defuse }, move_target, look_yaw, survive, sees: [pids], heard: [pids], path, brain, body }`.
+- `state().debug.teams[T|CT]` = `{ brain, plan, win_prob, enemy_belief (Float32Array(4096) on the heatmap grid, sums to 1; only with { belief: true } for the rule brain), memory (TeamMemory snapshot), smoke (learned brain: true for a smoke-test model) }`.
+- **Events** (`sim.on('event')`, `sim.events()`): the replay vocabulary `kill, hurt, fire, smoke, smoke_end, plant, defuse, explode, bomb_drop, bomb_pickup`, plus `round_end { winner: 'T'|'CT', reason }`.
+  - Every event carries `t` (round time, s), `tick` and `f = t × 16` (fractional 16 Hz replay frame).
+  - Fields as in replays: `pid, attacker, weapon, hs, dmg, x, y, z, site`.
+  - `hurt` also has `hitgroup`.
+  - `reason` is one of `t_killed, ct_killed, bomb_exploded, bomb_defused, time_ran_out`.
+  - The C4 blast is a `hurt`/`kill` with `attacker: null`, `weapon: 49`.
+
+**Scenarios** (`web/data/scenarios/index.json` = `{ version, scenarios: [{ name, file, label }] }`, one JSON per scenario):
+```json
+{ "version": 1, "name": "...", "description": "...", "reference": "full_buy|other|all", "t": 0, "round_time": 115,
+  "bomb": { "state": "none|carried|dropped|planted", "x": 0, "y": 0, "z": 0, "site": "A|B", "planted_t": 0, "carrier": 0 },
+  "smokes": [{ "x": 0, "y": 0, "z": 0, "t_left": 18 }],
+  "knowledge": { "T|CT": [{ "pid": 0, "x": 0, "y": 0, "z": 0, "age": 2, "source": "heard|seen" }] },
+  "plan": { "T": { "site": "A|B", "name": "<plan name>" }, "CT": { "zones": ["A_long", "A_site", "Mid", "B"] } },
+  "brains": { "T": "rules|learned", "CT": "rules|learned" },
+  "players": [{ "pid": 0, "team": "T|CT", "name": "", "x": 0, "y": 0, "z": 0, "spawn": "random", "yaw": 0, "hp": 100,
+                "armor": 100, "helmet": true, "weapon_id": 7, "secondary_id": 4, "knife_id": 59, "has_bomb": false,
+                "has_defuser": false, "utility": { "smoke": 1 }, "brain": "rules|learned", "alive": true }] }
+```
+- Required: `players[]` with a unique `pid` (0-63), `team`, `weapon_id`, and `x, y` or `"spawn": "random"`. Everything else is optional.
+- Positions are world units and are projected onto the nav mesh.
+- `knowledge` seeds the team memories at `t`: `age` is the number of seconds since the information.
+
+**Runner summaries** (`web/data/sim/*.json`, written by `tools/simulate.mjs`, each < 3 MB):
+- `{ version: 1, kind: 'cs2bot-sim-summary', scenario, brains, seed, rounds, perf, outcomes, deaths_per_round, rounds_list, heatmaps, kills, kills_columns, engagement_dist, reaction_ms, time_to_aim_ms, hit_prob, counter_strafe, shots_per_kill, hs_rate, burst, duels, times, intents, stuck, reference }`.
+- `heatmaps` uses the grid, keys (`{T,CT}_pos_{0_20,20_45,45_75,75_plus,post}`, `{T,CT}_{deaths,kills}`), smoothing and normalisation of `heatmaps.json`.
+- `reaction_ms`, `time_to_aim_ms`, `hit_prob`, `burst`, `counter_strafe`, `duels` and `times` follow the definitions and layouts of `combat.json`.
+- `intents.labelled` uses the label rules of docs/BRAIN.md.
+- The field-by-field list is in docs/SIM.md "Runner output".
+
+**Pro outcome reference** (`web/data/sim/pro_reference.json`, written by `tools/sim_pro_reference.py`):
+- `{ version, source, definition, groups: { all | full_buy | other: { rounds, t_win, reasons, plant_rate, site_split, duration, plant_t, share_over_120s } } }`.
+- `duration` and `plant_t` are quantile dicts in seconds of live time (freeze end → event).
+- The rule brain reads `full_buy.plant_t` / `other.plant_t` to time T executes; if the file is missing it falls back to `combat.json` `times`.
