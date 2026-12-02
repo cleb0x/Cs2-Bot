@@ -6,7 +6,7 @@ For every 32 Hz frame with a known camera, every living POV player and every liv
 Also reports the two parts separately: in-camera (listed) vs our frustum test, and their line_of_sight vs
 our clear segment, both restricted to pairs listed by the dataset.
 
-  python -m cs2bot.brain.validate_seen --matches 2762714ec0 41bcd2c602 --out /home/user/cs2-data/processed/brain/seen_validation.json
+  python -m cs2bot.brain.validate_seen --matches 2762714ec0 41bcd2c602 --out "$CS2_BRAIN_DIR/seen_validation.json"
 """
 from __future__ import annotations
 
@@ -17,6 +17,7 @@ from pathlib import Path
 
 import numpy as np
 
+from cs2bot import paths
 from cs2bot.data import load as L
 
 from . import constants as C
@@ -97,7 +98,7 @@ def main(argv=None) -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--matches", nargs="*", default=None, help="match ids (default: first 3 val matches)")
     ap.add_argument("--max-rounds", type=int, default=None)
-    ap.add_argument("--out", default="/home/user/cs2-data/processed/brain/seen_validation.json")
+    ap.add_argument("--out", default=str(paths.BRAIN_DIR / "seen_validation.json"))
     args = ap.parse_args(argv)
     mids = args.matches or L.list_matches("val").match_id.tolist()[:3]
     t0 = time.time()

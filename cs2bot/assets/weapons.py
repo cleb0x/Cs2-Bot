@@ -3,7 +3,7 @@ mirrored in SteamDatabase/GameTracking-CS2 (raw.githubusercontent.com).
 
     python -m cs2bot.assets.weapons
 
-Raw copies are cached in /home/user/cs2-data/gt/.
+Raw copies are cached in $CS2BOT_DATA/gt/.
 """
 from __future__ import annotations
 
@@ -13,9 +13,11 @@ import sys
 import urllib.request
 from pathlib import Path
 
+from cs2bot import paths
+
 ROOT = Path(__file__).resolve().parents[2]
 OUT = ROOT / "web" / "assets"
-GT = Path("/home/user/cs2-data/gt")
+GT = paths.GT_DIR
 SD = "https://raw.githubusercontent.com/SteamDatabase/GameTracking-CS2/master/"
 FILES = {
     "weapons.vdata": SD + "game/csgo/pak01_dir/scripts/weapons.vdata",
@@ -308,10 +310,15 @@ def build_constants() -> dict:
         "sources": {"repo": "SteamDatabase/GameTracking-CS2 (raw.githubusercontent.com, master)", "files": FILES},
         "movement": movement, "round": rounds, "bomb": bomb, "player": player,
         "notes": "value null = could not be verified from a game file; see note / community_unverified.",
+        "attribution": "Valve game files via SteamDatabase/GameTracking-CS2; Counter-Strike 2 is Valve's; see NOTICE",
     }
 
 
-def main() -> int:
+def main(argv=None) -> int:
+    import argparse
+    argparse.ArgumentParser(
+        description="Download Valve game files (cached in $CS2BOT_DATA/gt) and write web/assets/weapons.json and constants.json."
+    ).parse_args(argv)
     OUT.mkdir(parents=True, exist_ok=True)
     weapons, unmapped = build_weapons()
     (OUT / "weapons.json").write_text(json.dumps(weapons, indent=1) + "\n")

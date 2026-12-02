@@ -1,6 +1,6 @@
 # Asset pack: de_dust2
 
-Everything here is built by scripts under `cs2bot/assets/`; nothing is edited by hand. Raw inputs live outside git in `/home/user/cs2-data/`.
+Everything here is built by scripts under `cs2bot/assets/`; nothing is edited by hand. Raw inputs live outside git in `$CS2BOT_DATA/`.
 
 | Asset | Path | Built by |
 |---|---|---|
@@ -16,17 +16,18 @@ Everything here is built by scripts under `cs2bot/assets/`; nothing is edited by
 Rebuild:
 
 ```
-export AWPY_DATA_DIR=/home/user/cs2-data/awpy-data
+export CS2BOT_DATA=~/cs2-data               # default root outside git (cs2bot/paths.py)
+export AWPY_DATA_DIR=$CS2BOT_DATA/awpy-data # default
 python -m cs2bot.assets.build_map_pack     # needs awpy-data release 2000951; downloads a 5-match sample on first run
-python -m cs2bot.assets.weapons            # downloads Valve game files via raw.githubusercontent.com (cached in /home/user/cs2-data/gt/)
-python -m cs2bot.assets.make_los_cases     # writes /home/user/cs2-data/los_cases.json (20,000 cases + awpy answers)
-node tests/los_parity.mjs; node tests/los_basic.mjs; pytest tests/test_assets_pack.py
+python -m cs2bot.assets.weapons            # downloads Valve game files via raw.githubusercontent.com (cached in $CS2BOT_DATA/gt/)
+python -m cs2bot.assets.make_los_cases     # writes $CS2BOT_DATA/los_cases.json (20,000 cases + awpy answers)
+node tests/los_parity.mjs; node tests/los_basic.mjs; pytest tests/test_assets_pack.py   # parity needs los_cases.json; without it the node test exits 2 (LOS_SKIP_OK=1 skips) and pytest generates the cases
 ```
 
 ## Map pack
 
 - Radar transform is checked against awpy `map_data.json` (`pos_x -2476, pos_y 3239, scale 4.4`); the build asserts it.
-- **Player sample.** Five Dust2 matches (sorted match-folder indices 0, 400, 800, 1200, 1600 of `labels/map=de_dust2/`: `001cd2419a`, `296334dd19`, `5073878b5b`, `7689aec629`, `9e4c21ed44`) are downloaded to `/home/user/cs2-data/hf-sample/` (`states.parquet` only). Alive players at every 8th tick with a non-empty `last_place_name` give 590,454 position samples.
+- **Player sample.** Five Dust2 matches (sorted match-folder indices 0, 400, 800, 1200, 1600 of `labels/map=de_dust2/`: `001cd2419a`, `296334dd19`, `5073878b5b`, `7689aec629`, `9e4c21ed44`) are downloaded to `$CS2BOT_DATA/hf-sample/` (`states.parquet` only). Alive players at every 8th tick with a non-empty `last_place_name` give 590,454 position samples.
 - **Area place.** A sample point belongs to an area when it is inside the area polygon in 2D and within 25 units of the area's z range; if several areas qualify the one whose mean corner z is closest wins. The area `place` is the majority `last_place_name` of its points. 1,819 of 2,242 areas were hit by the sample. The remaining 423 are filled by up to three rounds of majority vote over connected, already-labelled neighbours (these carry an extra key `"inferred": true`; 388 of them got a label, 35 stay `""`). Contract fields are unchanged; `inferred` is an optional extra.
 - **Place anchors** (`places`): median position of all samples per place name (24 names; empty names are dropped).
 - **Spawns:** positions of alive players at the first tick of each round, per team and match, clustered greedily (radius 20 u, at least 3 sightings): 15 T spots, 5 CT spots from 355 first-tick positions per team. The sample only ever shows these spots, so CT has fewer distinct spots than the 10 slots the game has; use them as spawn spots, not as the full slot list.
@@ -54,8 +55,8 @@ node tests/los_parity.mjs; node tests/los_basic.mjs; pytest tests/test_assets_pa
 |---|---|
 | Agreement | 20,000 / 20,000 = 100.000% (near 11,043/11,043, far 8,957/8,957) |
 | Disagreements | none (no pattern to report) |
-| BVH build (Node 22, includes parsing) | about 200 ms (131,071 nodes) |
-| Throughput (Node 22, one core) | about 315,000 segments/s steady state (273,000 including JIT warm-up in the test run) |
+| BVH build (Node 22, includes parsing) | about 200 to 250 ms (131,071 nodes) |
+| Throughput (Node 22, one core) | about 270,000 segments/s in the test run (up to about 315,000 steady state); machine dependent, the test only fails below 50,000 |
 | T spawn to CT spawn | blocked |
 | Along Long A (1,451 u, between two LongA areas) | visible |
 

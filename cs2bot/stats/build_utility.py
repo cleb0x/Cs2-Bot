@@ -1,9 +1,9 @@
 """Build web/data/stats/utility.json: how pros use grenades on Dust2 (the simulator's grenade rules and rule brain read it).
 
-    /home/user/cs2-venv/bin/python -m cs2bot.stats.build_utility [--limit N] [--no-cache]
+    python -m cs2bot.stats.build_utility [--limit N] [--no-cache]
 
 Matches: the 40 annotated 1k-release matches (train/val/test, never the 'extra' ones), valid rounds only
-(common.valid_rounds). Raw per-match samples are cached in /home/user/cs2-data/processed/stats/utility/<match>.json.
+(common.valid_rounds). Raw per-match samples are cached in $CS2_PROCESSED/ (default $CS2BOT_DATA/processed/)stats/utility/<match>.json.
 Schema and method: docs/SIM.md "Pro utility (utility.json)". Every number below comes from these events:
 
 - detonations: smokegrenade_detonate, flashbang_detonate, hegrenade_detonate, inferno_startburn (molotov and
@@ -29,6 +29,7 @@ import numpy as np
 import pandas as pd
 import polars as pl
 
+from cs2bot.attribution import ATTRIBUTION
 from . import common as C
 from cs2bot.data import load as L
 
@@ -566,6 +567,7 @@ def main():
         print(f"[{k + 1}/{len(ms)}] {row.match_id} {row.split} rounds={len(d['rounds'])} throws={len(d['throws'])} {time.time() - t0:.0f}s", flush=True)
     out = summarize(data, Places())
     out["meta"] = {"matches": len(ms), "rounds_by_split": dict(Counter(d["split"] for d in data for _ in d["rounds"]))}
+    out.update(ATTRIBUTION)
     with open(args.out, "w") as f:
         json.dump(out, f, separators=(",", ":"))
     import os

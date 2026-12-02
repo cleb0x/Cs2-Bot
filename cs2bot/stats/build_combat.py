@@ -2,7 +2,7 @@
 
     python -m cs2bot.stats.build_combat [--extra] [--limit N] [--no-cache]
 
-Per match the raw samples are extracted into /home/user/cs2-data/processed/stats/combat/<match>.pkl and
+Per match the raw samples are extracted into $CS2_PROCESSED/ (default $CS2BOT_DATA/processed/)stats/combat/<match>.pkl and
 then aggregated. Matches without visibility.parquet (the 'extra' ones) skip the visibility-based parts.
 """
 from __future__ import annotations
@@ -16,6 +16,7 @@ import time
 import numpy as np
 import polars as pl
 
+from cs2bot.attribution import ATTRIBUTION
 from cs2bot.data import load as L
 from . import common as C
 from . import measure as Ms
@@ -621,6 +622,7 @@ def main():
         print(f"[{k + 1}/{len(ms)}] {row.match_id} {row.split} shots={len(d['shots']['tick'])} {time.time() - t0:.0f}s", flush=True)
     out = aggregate(ds)
     out["notes"] = NOTES
+    out.update(ATTRIBUTION)
     os.makedirs(os.path.dirname(args.out), exist_ok=True)
     with open(args.out, "w") as f:
         json.dump(out, f, separators=(",", ":"))

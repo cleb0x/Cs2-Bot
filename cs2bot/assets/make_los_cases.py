@@ -1,6 +1,6 @@
 """Generate LOS parity cases (random nav-area point pairs at eye height) and awpy's answers.
 
-    python -m cs2bot.assets.make_los_cases [n=20000] [out=/home/user/cs2-data/los_cases.json]
+    python -m cs2bot.assets.make_los_cases [n=20000] [out=$CS2BOT_DATA/los_cases.json]
 """
 from __future__ import annotations
 
@@ -11,7 +11,9 @@ from pathlib import Path
 
 import numpy as np
 
-os.environ.setdefault("AWPY_DATA_DIR", "/home/user/cs2-data/awpy-data")
+from cs2bot import paths
+
+paths.set_awpy_env()
 ROOT = Path(__file__).resolve().parents[2]
 VERSION = 2000951
 
@@ -37,10 +39,15 @@ def sample_points(areas, area_idx, rng):
     return np.round(pts * 4) / 4
 
 
-def main() -> int:
+def main(argv=None) -> int:
+    import argparse
+    ap = argparse.ArgumentParser(description="Generate LOS parity cases (random nav points + awpy answers) for tests/los_parity.mjs.")
+    ap.add_argument("n", nargs="?", type=int, default=20000, help="number of cases (default 20000)")
+    ap.add_argument("out", nargs="?", default=str(paths.LOS_CASES), help="output file (default $CS2BOT_DATA/los_cases.json)")
+    args = ap.parse_args(argv)
     from awpy import VisibilityChecker
-    n = int(sys.argv[1]) if len(sys.argv) > 1 else 20000
-    out = Path(sys.argv[2]) if len(sys.argv) > 2 else Path("/home/user/cs2-data/los_cases.json")
+    n, out = args.n, Path(args.out)
+    out.parent.mkdir(parents=True, exist_ok=True)
     rng = np.random.default_rng(12345)
     areas = json.loads((ROOT / "web/assets/de_dust2/nav.json").read_text())["areas"]
     cen = np.array([a["c"] for a in areas])
