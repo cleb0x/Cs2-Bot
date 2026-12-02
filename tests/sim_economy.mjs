@@ -195,6 +195,46 @@ await test('in-round saves read only own team, scoreboard, the bomb as the team 
   if (!sim.world.events.some((e) => e.type === 'kill' || e.type === 'plant')) assert.equal(sim.world.econ.decisions, 0);
 });
 
+await test('pickups: measured choice on entering the reach of a gun on the ground; recorded pros never pick up', async () => {
+  const sc = JSON.parse(await fs.readFile(path.join(root, 'web/data/scenarios/full_round_rifles.json'), 'utf8'));
+  const PK = ctx.economy.pickups;
+  assert.ok(PK && PK.radius_u === 128 && PK.sample_hz === 8, 'economy.json pickups block');
+  // the fitted model: a player without a primary takes a rifle far more often than a rifler takes another rifle
+  const run = (mutate, seed, steps = 16) => {
+    sim.loadScenario(JSON.parse(JSON.stringify(sc)), { seed });
+    const w = sim.world;
+    mutate(w);
+    sim.step(steps);
+    return w;
+  };
+  const p0 = (w) => w.players.find((p) => p.team === 'T');
+  let taken = 0, takenRifler = 0, n = 40;
+  for (let k = 0; k < n; k++) {
+    const w1 = run((w) => { const p = p0(w); p.primary_id = 4; p.weapon_id = 4; w.econ.ground.push({ id: 60, x: p.x + 40, y: p.y, z: p.z, clip: 20, reserve: 80, t: -1, from: 99 }); }, 100 + k);
+    taken += w1.econ.pickups.some((q) => q.pid === p0(w1).pid);
+    const w2 = run((w) => { const p = p0(w); w.econ.ground.push({ id: 60, x: p.x + 40, y: p.y, z: p.z, clip: 20, reserve: 80, t: -1, from: 99 }); }, 100 + k);
+    takenRifler += w2.econ.pickups.filter((q) => q.pid === p0(w2).pid).length > 0;
+  }
+  console.log(`     pistol-only T took the M4A1-S ${taken}/${n}, an AK T ${takenRifler}/${n}`);
+  assert.ok(taken > takenRifler, 'no primary -> picks up more often');
+  // a picked-up gun becomes the primary with its own ammo, the pistol stays
+  let checked = false;
+  for (let k = 0; k < 30 && !checked; k++) {
+    const w = run((w) => { const p = p0(w); p.primary_id = 4; p.weapon_id = 4; p.secondary_id = null; w.econ.ground.push({ id: 9, x: p.x + 30, y: p.y, z: p.z, clip: 3, reserve: 20, t: -1, from: 99 }); }, 200 + k);
+    const p = p0(w);
+    if (w.econ.pickups.some((q) => q.pid === p.pid)) {
+      assert.equal(p.primary_id, 9); assert.deepEqual(p.ammo[9], { clip: 3, reserve: 20 }); assert.equal(p.secondary_id, 4);
+      checked = true;
+    }
+  }
+  assert.ok(checked, 'a pistol-only player picked up the AWP in one of 30 rounds');
+  // a driven player (Pros vs bots recording) is skipped
+  for (let k = 0; k < 10; k++) {
+    const w3 = run((w) => { const p = p0(w); p.driver = { move() {}, act() {} }; p.primary_id = 4; w.econ.ground.push({ id: 60, x: p.x + 20, y: p.y, z: p.z, clip: 20, reserve: 80, t: -1, from: 99 }); }, 300 + k);
+    assert.ok(!w3.econ.pickups.some((q) => q.pid === p0(w3).pid));
+  }
+});
+
 await test('match: same seed -> same rounds, money and buys; another seed differs', () => {
   const rounds = quick ? 2 : 3;
   const play = (seed) => { const m = new Match(sim, { seed }); const out = []; for (let i = 0; i < rounds; i++) out.push(m.playRound()); return out; };

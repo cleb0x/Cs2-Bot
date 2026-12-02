@@ -349,7 +349,8 @@ export function attachRoundEconomy(w, ctx, info = null) {
   const money = new Map();
   for (const p of w.players) money.set(p.pid, info && info.money && info.money[p.pid] != null ? info.money[p.pid] : defaults.money);
   const ctl = {
-    saves: [], pickups: [], ground: [], decisions: 0, pick_decisions: 0, pending: false,
+    // a scenario that starts mid-round (t > 0) starts right after its last kill or plant: one decision point at once
+    saves: [], pickups: [], ground: [], decisions: 0, pick_decisions: 0, pending: w.t > 0,
     saving: (pid) => !!(w.byPid.get(pid) || {}).econSave,
     money: (pid) => money.get(pid),
   };
