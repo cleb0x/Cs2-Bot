@@ -3,7 +3,7 @@ validation of the simulator's ballistics (web/js/sim/ballistics.js) on real pro 
 
     python -m cs2bot.stats.build_aim [--limit N] [--no-cache] [--no-node]
 
-1. Per match (40 annotated matches, cached in /home/user/cs2-data/processed/stats/aim/<match>.pkl):
+1. Per match (40 annotated matches, cached in $CS2_PROCESSED/stats/aim/<match>.pkl, cs2bot/paths.py):
    - every gun shot with the shooter's eye, view angles around the shot tick, movement state, the shot history
      (recoil / accuracy state) and every player near the line of fire, plus the hurts it caused (victim, hitgroup);
    - every appearance (an enemy becomes visible after >= 0.5 s unseen, the visibility rule of build_combat.py)
@@ -12,7 +12,7 @@ validation of the simulator's ballistics (web/js/sim/ballistics.js) on real pro 
 2. The aim mechanism is measured on the appearances (reaction delay before the crosshair moves, flick amplitude,
    duration, peak speed and endpoint error, corrective submovements, tracking lag, hold noise, crosshair error
    and aim height at the shots, spray pull-down) and fitted to a compact controller.
-3. The shots are written to /home/user/cs2-data/processed/stats/aim/shots.json and replayed through the
+3. The shots are written to $CS2_PROCESSED/stats/aim/shots.json and replayed through the
    canonical ballistics.js by `node tools/aim_ballistics.mjs` (Monte Carlo over the spread); its calibration
    (predicted vs actual hit rate) and the measured recoil compensation are merged into aim.json.
 Method of every number: docs/SIM.md "Aim" and the `notes` block of aim.json.
@@ -34,6 +34,7 @@ from . import measure as Ms
 from . import aim_measure as A
 from .build_combat import load_vis, pick_targets, active_max_speed, GAP_FRAMES, PREFIRE_TICKS
 from .common import CATS, GUN_CATS, WEAPONS, TPS
+from cs2bot.attribution import ATTRIBUTION
 
 # Geometry shared with web/js/sim/ballistics.js (the Node validation checks that they agree).
 EYE_STAND, EYE_DUCK = 64.06, 46.04       # view offset standing / fully crouched (duck_amount 1)
@@ -626,9 +627,9 @@ def count_shots_kills(args):
     return match_id, out
 
 
-def shots_per_kill(ms, workers):
+def shots_per_kill(ms, workers, no_cache=False):
     f = CACHE / "shots_kills.json"
-    cache = json.load(open(f)) if f.exists() else {}
+    cache = json.load(open(f)) if f.exists() and not no_cache else {}
     todo = [(r.match_id, r.split) for _, r in ms.iterrows() if r.match_id not in cache]
     if todo:
         with Pool(min(workers, len(todo))) as pool:
@@ -707,7 +708,7 @@ def main():
     out = dict(version=1, kind="cs2bot-aim", matches=len(ds), rounds=int(sum(d["n_rounds"] for d in ds)),
                geometry=dict(eye_stand=EYE_STAND, eye_duck=EYE_DUCK, head_z=HEAD_Z, chest_z=CHEST_Z, crouch_drop=CROUCH_DROP))
     out.update(fit_controller(R))
-    out["shots_per_kill"] = shots_per_kill(ms, args.workers)
+    out["shots_per_kill"] = shots_per_kill(ms, args.workers, args.no_cache)
     shots_path = CACHE / "shots.json"
     n = export_shots(ds, shots_path)
     print(f"exported {n} shots -> {shots_path} {time.time() - t0:.0f}s", flush=True)
@@ -724,6 +725,7 @@ def main():
     elif "ballistics" in prev:
         out["ballistics"] = prev["ballistics"]
     out["notes"] = NOTES
+    out.update(ATTRIBUTION)
     with open(args.out, "w") as f:
         json.dump(out, f, separators=(",", ":"))
     print("wrote", args.out, os.path.getsize(args.out), "bytes", f"{time.time() - t0:.0f}s")

@@ -3,7 +3,7 @@
 // cast from the recorded eye along the recorded view (plus the reconstructed aim punch of the shot sequence) with
 // the CS spread model (Monte Carlo), and the predicted hit / hitgroup is compared with the player_hurt events.
 //
-//   node tools/aim_ballistics.mjs --shots /home/user/cs2-data/processed/stats/aim/shots.json --out <ballistics.json>
+//   node tools/aim_ballistics.mjs [--shots $CS2_PROCESSED/stats/aim/shots.json] --out <ballistics.json>
 //        [--samples 48] [--fit]             (run by `python -m cs2bot.stats.build_aim`, merged into aim.json)
 // --fit re-runs the search of the replay settings and the hitbox-geometry variants (about 2 min) and reports them;
 // without it the settings below (the result of --fit) are used and only the calibration is computed.
@@ -13,6 +13,7 @@
 // the measured recoil compensation of pro sprays, and a few example shots for tests/sim_aim.mjs.
 import fs from 'node:fs/promises';
 import path from 'node:path';
+import os from 'node:os';
 import { fileURLToPath } from 'node:url';
 import { loadLOS } from '../web/js/los.js';
 import { makeRng } from '../web/js/sim/rng.js';
@@ -21,7 +22,9 @@ import * as BL from '../web/js/sim/ballistics.js';
 const root = path.join(path.dirname(fileURLToPath(import.meta.url)), '..');
 const argv = process.argv.slice(2);
 const arg = (k, d) => { const i = argv.indexOf('--' + k); return i >= 0 ? argv[i + 1] : d; };
-const shotsPath = arg('shots', '/home/user/cs2-data/processed/stats/aim/shots.json');
+// default: $CS2_PROCESSED/stats/aim/shots.json ($CS2BOT_DATA/processed, ~/cs2-data/processed; cs2bot/paths.py)
+const processed = process.env.CS2_PROCESSED || path.join(process.env.CS2BOT_DATA || path.join(os.homedir(), 'cs2-data'), 'processed');
+const shotsPath = arg('shots', path.join(processed, 'stats', 'aim', 'shots.json'));
 const outPath = arg('out', null);
 const NS = +arg('samples', 48);
 
