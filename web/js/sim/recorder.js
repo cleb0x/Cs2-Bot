@@ -329,6 +329,16 @@ export class Aggregator {
     for (const r of R) for (const k of r.kills) dpr[r.plant_t != null && k.t >= r.plant_t ? 'post_plant' : 'pre_plant'][k.vteam]++;
     for (const ph of ['pre_plant', 'post_plant']) for (const s of ['T', 'CT']) dpr[ph][s] = r3(dpr[ph][s] / n);
     out.deaths_per_round = dpr;
+    // [team-decisions] trades: a death whose killer is killed by a teammate of the victim within 5 s (the definition of
+    // cs2bot/stats/build_comms.py pro_trades; opposite-team kills only)
+    const tr = { T: [0, 0], CT: [0, 0] };
+    for (const r of R) for (const k of r.kills) {
+      if (k.a == null || k.ateam === k.vteam || !tr[k.vteam]) continue;
+      tr[k.vteam][0]++;
+      if (r.kills.some((q) => q.v === k.a && q.t > k.t && q.t - k.t <= 5 && q.ateam === k.vteam)) tr[k.vteam][1]++;
+    }
+    out.trades = { window_s: 5, T: { deaths: tr.T[0], traded: tr.T[1], rate: tr.T[0] ? r3(tr.T[1] / tr.T[0]) : null },
+      CT: { deaths: tr.CT[0], traded: tr.CT[1], rate: tr.CT[0] ? r3(tr.CT[1] / tr.CT[0]) : null } };
     out.rounds_list = R.map((r) => ({ seed: r.seed, winner: r.winner, reason: r.reason, duration: r.duration, plant_site: r.plant_site, plant_t: r.plant_t, kills: r.kills.length }));
     // heatmaps: positions by phase and side, kills / deaths
     const maps = [];
