@@ -3,7 +3,7 @@
 // cast from the recorded eye along the recorded view (plus the reconstructed aim punch of the shot sequence) with
 // the CS spread model (Monte Carlo), and the predicted hit / hitgroup is compared with the player_hurt events.
 //
-//   node tools/aim_ballistics.mjs [--shots $CS2_PROCESSED/stats/aim/shots.json] --out <ballistics.json>
+//   node tools/aim_ballistics.mjs [--shots $CS2_PROCESSED/stats/aim_v2/shots.json] --out <ballistics.json>
 //        [--samples 48] [--fit]             (run by `python -m cs2bot.stats.build_aim`, merged into aim.json)
 // --fit re-runs the search of the replay settings and the hitbox-geometry variants (about 2 min) and reports them;
 // without it the settings below (the result of --fit) are used and only the calibration is computed.
@@ -22,9 +22,9 @@ import * as BL from '../web/js/sim/ballistics.js';
 const root = path.join(path.dirname(fileURLToPath(import.meta.url)), '..');
 const argv = process.argv.slice(2);
 const arg = (k, d) => { const i = argv.indexOf('--' + k); return i >= 0 ? argv[i + 1] : d; };
-// default: $CS2_PROCESSED/stats/aim/shots.json ($CS2BOT_DATA/processed, ~/cs2-data/processed; cs2bot/paths.py)
+// default: $CS2_PROCESSED/stats/aim_v2/shots.json ($CS2BOT_DATA/processed, ~/cs2-data/processed; cs2bot/paths.py)
 const processed = process.env.CS2_PROCESSED || path.join(process.env.CS2BOT_DATA || path.join(os.homedir(), 'cs2-data'), 'processed');
-const shotsPath = arg('shots', path.join(processed, 'stats', 'aim', 'shots.json'));
+const shotsPath = arg('shots', path.join(processed, 'stats', 'aim_v2', 'shots.json'));
 const outPath = arg('out', null);
 const NS = +arg('samples', 48);
 
@@ -128,6 +128,7 @@ function replay(s, o = {}) {
 const clampP = (p) => Math.min(0.995, Math.max(0.005, p));
 const ll = (arr) => arr.reduce((a, [p, y]) => a + Math.log(y ? clampP(p) : 1 - clampP(p)), 0) / Math.max(1, arr.length);
 const r4 = (v) => (v == null || !Number.isFinite(v) ? null : Math.round(v * 1e4) / 1e4);
+const r5 = (v) => (v == null || !Number.isFinite(v) ? null : Math.round(v * 1e5) / 1e5);
 
 // Population: an alive enemy within 10 deg of the view (to his head or chest reference point), no wallbang hurt.
 // Occlusion is left to the replay (map mesh), so head-only exposures count: the camera annotation of the dataset
@@ -163,9 +164,10 @@ console.log(`population (enemy within 10 deg of the view, no penetration): ${pop
 // which tick's view angles the shot used, the sub-tick moment between two ticks, and an extra angular noise for
 // what the 64 Hz record cannot show (sub-tick view, lag compensation, animation). Model variants change
 // ballistics.js itself (hitbox geometry, recoil). Every variant is scored by the mean log-likelihood of the
-// real outcomes on a third of the population (hit: miss / hit; group: miss / head / neck / chest / stomach / arm / leg).
+// real outcomes on a third of the train matches' population (hit: miss / hit; group: miss / head / neck / chest /
+// stomach / arm / leg); the val + test matches are the held-out check (`calibration.val_test`).
 const variants = {};
-const sub = pop.filter((_, i) => i % 3 === 0);
+const sub = pop.filter((s, i) => s.split === 'train' && i % 3 === 0);
 const evalCfg = (name, cfg, set = sub) => {
   let llh = 0, llg = 0, pr = 0, ph = 0, ah = 0, nh = 0;
   for (const s of set) {
@@ -181,7 +183,7 @@ const evalCfg = (name, cfg, set = sub) => {
   console.log(`variant ${name}: ${JSON.stringify(v)}`);
   return v;
 };
-// default replay settings (chosen by --fit on the 40 matches; see docs/SIM.md "Ballistics validation")
+// default replay settings (chosen by --fit on the train matches; see docs/SIM.md "Ballistics validation")
 let REPLAY = { offset: 0, subtick: true, sigma: 0, sigmaPos: 8, shift: 4 / 64 };
 const fit = argv.includes('--fit');
 const bestOf = (names, key = 'll_hit') => names.reduce((a, b) => (variants[b][key] > variants[a][key] ? b : a));
@@ -254,7 +256,8 @@ if (fit) {
 // Shots fired while the view turns fast (>= 4 deg between the previous and the shot tick, 256 deg/s): where in the
 // tick was the bullet fired? The moment u (0 = shot tick, 1 = previous tick) is scored by the replay log-likelihood
 // of the recorded hurts: uniform (no timing), the recorded tick view, the moment of closest approach of the view
-// to the nearest enemy (head or chest point; u*), and u* + a timing jitter (Gaussian, ms).
+// to the nearest enemy (head or chest point; u*), and u* + a timing jitter (Gaussian, ms; grid 2-32 ms). The variant
+// is chosen on the train matches' shots; the val + test shots are the held-out check.
 function flickShots() {
   const angTo = (s, yawDeg, pitchDeg, q, hz) => {
     const dx = q.x - s.eye.x, dy = q.y - s.eye.y, dz = q.z + hz - s.eye.z;
@@ -286,26 +289,29 @@ function flickShots() {
   }
   const reflect = (u) => { u = Math.abs(u); u = u % 2; return u > 1 ? 2 - u : u; };
   const cfgs = [['uniform', { ...REPLAY, uFn: (rng) => rng() }], ['tick_view', { ...REPLAY, uFn: () => 0 }], ['closest_approach', { ...REPLAY, uFn: (rng, s) => s.uStar }]];
-  for (const ms of [2, 4, 8, 16]) cfgs.push([`closest_approach_jitter_${ms}ms`, { ...REPLAY, uFn: (rng, s) => reflect(s.uStar + rng.normal(0, ms / 1000 * 64)) }]);
-  const res = {};
+  for (const ms of [2, 4, 8, 16, 32]) cfgs.push([`closest_approach_jitter_${ms}ms`, { ...REPLAY, uFn: (rng, s) => reflect(s.uStar + rng.normal(0, ms / 1000 * 64)) }]);
+  const res = {}, resCheck = {};
   const hurts = all.filter((s) => s.hit);
   const hurtsFast = fast.filter((s) => s.hit);
+  const fastTrain = fast.filter((s) => s.split === 'train'), fastCheck = fast.filter((s) => s.split !== 'train');
   for (const [name, cfg] of cfgs) {
-    let llh = 0, pr = 0, ph = 0, prOut = 0, nOut = 0;
-    for (const s of fast) {
-      const r = replay(s, { ...cfg, samples: 32, seed: s.r[col.tick] * 31 + s.r[col.pid] + 7 });
-      llh += Math.log(s.hit ? clampP(r.p) : 1 - clampP(r.p));
-      pr += r.p; ph += r.groups.head || 0;
-      if (s.aTick > 10) { prOut += r.p; nOut++; }
+    for (const [set, dst] of [[fastTrain, res], [fastCheck, resCheck]]) {
+      let llh = 0, pr = 0, ph = 0, prOut = 0;
+      for (const s of set) {
+        const r = replay(s, { ...cfg, samples: 32, seed: s.r[col.tick] * 31 + s.r[col.pid] + 7 });
+        llh += Math.log(s.hit ? clampP(r.p) : 1 - clampP(r.p));
+        pr += r.p; ph += r.groups.head || 0;
+        if (s.aTick > 10) prOut += r.p;
+      }
+      dst[name] = { n: set.length, ll_hit: r5(llh / set.length), pred_hits: Math.round(pr), actual_hits: set.filter((s) => s.hit).length, pred_head_share: r4(ph / Math.max(1e-9, pr)), pred_hits_no_enemy_within_10deg_of_tick_view: Math.round(prOut) };
     }
-    res[name] = { ll_hit: r4(llh / fast.length), pred_hits: Math.round(pr), pred_head_share: r4(ph / Math.max(1e-9, pr)), pred_hits_no_enemy_within_10deg_of_tick_view: Math.round(prOut) };
-    console.log(`flick shots ${name}: ${JSON.stringify(res[name])}`);
+    console.log(`flick shots ${name}: train ${JSON.stringify(res[name])} val+test ${JSON.stringify(resCheck[name])}`);
   }
   const q = (a) => { const x = a.slice().sort((p, r) => p - r); const at = (f) => r4(x[Math.min(x.length - 1, Math.floor(f * x.length))]); return x.length ? { p10: at(0.1), p25: at(0.25), p50: at(0.5), p75: at(0.75), p90: at(0.9), n: x.length } : null; };
   const outTick = (s) => s.aTick > 10;
   const best = Object.entries(res).reduce((a, b) => (b[1].ll_hit > a[1].ll_hit ? b : a))[0];
   return {
-    note: 'gun shots (no wallbang) with the view turning >= 4 deg between the previous and the shot tick (>= 256 deg/s); u = moment of the shot between the shot tick (0) and the previous tick (1); variants scored by the replay log-likelihood of the recorded hurts (32 bullets per shot)',
+    note: 'gun shots (no wallbang) with the view turning >= 4 deg between the previous and the shot tick (>= 256 deg/s); u = moment of the shot between the shot tick (0) and the previous tick (1); variants scored by the replay log-likelihood of the recorded hurts (32 bullets per shot): variants = the train matches (the choice, best), variants_val_test = the held-out check',
     n_shots: fast.length, share_of_gun_shots: r4(fast.length / all.length),
     hurts: hurtsFast.length, share_of_gun_hurts: r4(hurtsFast.length / Math.max(1, hurts.length)),
     head_share_of_their_hurts: r4(hurtsFast.filter((s) => s.hitGroup === 'head').length / Math.max(1, hurtsFast.length)),
@@ -315,7 +321,7 @@ function flickShots() {
     closest_approach_deg: q(fast.map((s) => s.aMin)), closest_approach_deg_hurts: q(hurtsFast.map((s) => s.aMin)),
     u_star: q(fast.map((s) => s.uStar)), u_star_hurts: q(hurtsFast.map((s) => s.uStar)),
     view_past_target_at_tick_deg_hurts: q(hurtsFast.map((s) => s.aTick)),
-    variants: res, best,
+    variants: res, variants_val_test: resCheck, best, best_val_test: Object.entries(resCheck).reduce((a, b) => (b[1].ll_hit > a[1].ll_hit ? b : a))[0], fitted_on: 'train',
   };
 }
 const flickRes = argv.includes('--flick') || !argv.includes('--no-flick') ? flickShots() : null;
@@ -323,7 +329,7 @@ if (argv.includes('--flick-only')) { console.log(JSON.stringify(flickRes, null, 
 if (fit || argv.includes('--recoil-check')) {
   // recoil of rifle sprays (shots 2+ of a pull): the reconstructed recoil table (a PROXY, see ballistics.js) scaled
   // per axis; x0 horizontal = the modelled sideways kick carries no information about where pro bullets went
-  const sp2 = pop.filter((s, i) => i % 2 === 0 && s.cat === 'rifle' && s.hist.length && s.hist[0] <= 1.5 * s.w.cycle_time * 64 + 1);
+  const sp2 = pop.filter((s, i) => s.split === 'train' && i % 2 === 0 && s.cat === 'rifle' && s.hist.length && s.hist[0] <= 1.5 * s.w.cycle_time * 64 + 1);
   // multipliers relative to ballistics.js RECOIL.pitchScale / yawScale (the chosen grid point is x1 / x1)
   for (const ry of [2, 1, 0]) for (const rp of [0.8, 0.9, 1, 1.1, 1.2]) evalCfg(`spray_recoil_pitch_x${rp}_yaw_x${ry}`, { ...REPLAY, recoilYaw: ry, recoilPitch: rp }, sp2);
 }
@@ -346,7 +352,9 @@ const agg = (arr) => {
   const pred = arr.reduce((a, s) => a + s.pred.p, 0) / n, act = arr.filter((s) => s.hit).length / n;
   const ph = arr.reduce((a, s) => a + (s.pred.groups.head || 0), 0), ah = arr.filter((s) => s.hit && s.hitGroup === 'head').length;
   const pHits = arr.reduce((a, s) => a + s.pred.p, 0), aHits = arr.filter((s) => s.hit).length;
-  return { n, pred: r4(pred), actual: r4(act), pred_head_share_of_hits: r4(pHits ? ph / pHits : null), actual_head_share_of_hits: r4(aHits ? ah / aHits : null), loglik: r4(ll(arr.map((s) => [s.pred.p, s.hit]))) };
+  // loglik: hit / miss; loglik_group: miss / the recorded hitgroup (the criterion of the hitbox fit), per shot
+  const llg = arr.reduce((a, s) => a + Math.log(Math.max(0.003, s.hit ? (s.pred.groups[s.hitGroup] || 0) : 1 - s.pred.p)), 0) / n;
+  return { n, pred: r4(pred), actual: r4(act), pred_head_share_of_hits: r4(pHits ? ph / pHits : null), actual_head_share_of_hits: r4(aHits ? ah / aHits : null), loglik: r4(ll(arr.map((s) => [s.pred.p, s.hit]))), loglik_group: r4(llg) };
 };
 cal.overall = agg(pop);
 cal.annotated_visible = agg(popVis);
@@ -392,8 +400,9 @@ for (const [lo, hi] of [[0, 0.02], [0.02, 0.1], [0.1, 0.25], [0.25, 0.5], [0.5, 
 // killing shots are where most pro headshots are
 const killShot = (s) => s.hits.some((h) => h[4] === 1 && !s.players.find((q) => q.pid === h[0] && q.mate));
 cal.by_kill = { killing_shots: agg(pop.filter(killShot)), other_shots: agg(pop.filter((s) => !killShot(s))) };
-// split check: the same numbers on the val + test matches only
+// split check: the same numbers on the val + test matches only (held out from every fit above), and on train
 cal.val_test = agg(pop.filter((s) => s.split === 'val' || s.split === 'test'));
+cal.train = agg(pop.filter((s) => s.split === 'train'));
 
 // hits outside the population (no visible enemy in the cone): how many does the replay explain
 const outside = shots.filter((s) => s.near < 0 && s.hit && !s.pen);

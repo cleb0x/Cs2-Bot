@@ -45,6 +45,7 @@ CONE_EXPORT_DEG = 25.0                   # shots exported for the ballistic repl
 HIST_TICKS = 128                         # shot history kept for the accuracy / recoil state (2 s)
 HG = ["generic", "head", "neck", "chest", "stomach", "left_arm", "right_arm", "left_leg", "right_leg"]
 HG_CODE = {g: i for i, g in enumerate(HG)}
+SPLIT_CODE = {"train": 0, "val": 1, "test": 2}
 ROOT = C.ROOT
 # v2: the victim of a killing shot is kept (he is dead in the state of the shot tick), hits carry a killed flag and the
 # appearance windows carry the own velocity, keys and fire button (aim_engaged.py)
@@ -319,7 +320,8 @@ def measure(ds):
                             first_gap = (on2 - en) / TPS
                         ncor += 1
                         k = max(en2, on2 + 1)
-                    R["corr_trigger"].append((float(ec[en]), ncor > 0, first_gap if ncor else None, float(g["dist"][en]), first_shot is not None))
+                    R["corr_trigger"].append((float(ec[en]), ncor > 0, first_gap if ncor else None, float(g["dist"][en]), first_shot is not None,
+                                              d["split"]))
             # ---- tracking: target visible and moving sideways, crosshair close (error to chest < 4 deg),
             #      no submovement in progress (|s| < V_ON)
             rng_k = np.arange(k0 + 8, nk)
@@ -360,7 +362,7 @@ def measure(ds):
                 idx_in = int((g["shot"][k0:k + 1] > 0).sum())
                 R["shots"].append((float(ehh[k]), float(evh[k]), float(ehc[k]), float(evc[k]), dist, int(g["shot"][k] == 2),
                                    int(g["hg"][k]), idx_in, kk / TPS, bool(aimed), g["cat"], float(g["spd"][k]),
-                                   float(aim_h), float(g["tduck"][k]), float(abs(th[k]))))
+                                   float(aim_h), float(g["tduck"][k]), float(abs(th[k])), SPLIT_CODE[d["split"]]))
     return R
 
 
@@ -503,14 +505,16 @@ def fit_controller(R):
             break
     out["corrections"]["trigger_by_end_error"] = trig
     # the same among the flicks followed by a shot within the window: a player who means to shoot this target (the
-    # simulated body always does) corrects more often; the controller draws its threshold from this curve
-    cs_ = np.array([(c[0], c[1]) for c in R["corr_trigger"] if c[4]], dtype=float)
+    # simulated body always does) corrects more often; the controller draws its threshold from this curve, so it is
+    # measured on the train matches only
+    cs_ = np.array([(c[0], c[1]) for c in R["corr_trigger"] if c[4] and c[5] == "train"], dtype=float)
     trig_s = []
     for lo, hi in ((0, 1), (1, 2), (2, 3), (3, 5), (5, 8), (8, 12), (12, 20), (20, 40), (40, 180)):
         m = (cs_[:, 0] >= lo) & (cs_[:, 0] < hi)
         if m.sum() >= 30:
             trig_s.append(dict(lo=lo, hi=hi, n=int(m.sum()), share_corrected=round(float(cs_[m, 1].mean()), 4)))
     out["corrections"]["trigger_by_end_error_given_shot"] = trig_s
+    out["corrections"]["trigger_by_end_error_given_shot_fitted_on"] = "train"
     out["corrections"]["threshold_deg_50pct"] = round(float(thr), 3) if thr is not None else None
     out["corrections"]["gap_after_flick_s"] = _q([c[2] for c in R["corr_trigger"] if c[2] is not None])
     # tracking OU: lag-1 autocorrelation of the error deviations pooled over runs; run means = aim-point offsets
@@ -564,7 +568,8 @@ def fit_controller(R):
         )
     # shots: crosshair error and aim height
     sh = np.array(R["shots"], dtype=float)
-    # columns: ehh, evh, ehc, evc, dist, hit, hg, idx, t, aimed, cat, spd, aim_h, tduck, tw
+    # columns: ehh, evh, ehc, evc, dist, hit, hg, idx, t, aimed, cat, spd, aim_h, tduck, tw, split (SPLIT_CODE)
+    train = sh[:, 15] == SPLIT_CODE["train"]
     rifle = sh[:, 10] == CATS.index("rifle")
     first = sh[:, 7] == 1
     e_head = np.hypot(sh[:, 0], sh[:, 1])
@@ -585,10 +590,16 @@ def fit_controller(R):
     # body (|h| < 16 u at the target); offset from the head centre as a fraction of the target's height
     on = first & (np.abs(sh[:, 0]) * sh[:, 4] / 57.3 < 16) & (sh[:, 4] > 150)
     off = sh[on, 12] - (HEAD_Z - CROUCH_DROP * sh[on, 13])
+    # the aim point the simulated crosshair goes to, and the reference of the trigger, re-pull and continuation fits:
+    # standing / crouched offsets on the train matches only (the pooled distribution is kept for description)
+    on_tr = on & train
+    off_tr = sh[on_tr, 12] - (HEAD_Z - CROUCH_DROP * sh[on_tr, 13])
     out["aim_point"] = dict(
-        note="crosshair height minus head-centre height (units) at the first shot of an engagement when the crosshair is horizontally on the body",
+        note="crosshair height minus head-centre height (units) at the first shot of an engagement when the crosshair is horizontally on the body; "
+             "offset_units (all 40 matches) describes the distribution, the standing / crouched offsets the simulator aims at are measured on the train matches",
         offset_units=_q(off, nd=2), offset_mean=round(float(np.mean(off)), 3), offset_robust_sd=round(float(A.robust_sd(off)), 3),
-        offset_units_standing_target=_q(off[sh[on, 13] < 0.1], nd=2), offset_units_crouched_target=_q(off[sh[on, 13] > 0.9], nd=2),
+        offset_units_standing_target=_q(off_tr[sh[on_tr, 13] < 0.1], nd=2), offset_units_crouched_target=_q(off_tr[sh[on_tr, 13] > 0.9], nd=2),
+        offset_fitted_on="train",
         samples=[round(float(v), 2) for v in np.random.default_rng(1).choice(off, min(500, len(off)), replace=False)],
     )
     out["ttk_s"] = dict(note="appearance windows that end with the enemy's death by this observer's bullet: first shot of the engagement -> the killing hit (s)",

@@ -27,28 +27,28 @@ export const HEAD_Z = 66.0, CHEST_Z = 48.0, CROUCH_DROP = 18.0;
 // 691.15, pelvis 693.66, leg_upper 791.94, leg_lower 626.05, ankle 232.77, arm_upper 369.07, arm_lower 301.71,
 // hand 117.78 / 119.81, left/right as listed. Radii, centres and axes are PROXIES (no public CS2 dump): body
 // proportions of the 72-unit player in a rifle-holding pose; each capsule's segment length is solved from its cited
-// area, L = (A - 4 pi r^2) / (2 pi r), so every capsule keeps the CS2 surface area. These placements were FITTED to
-// 63,310 recorded pro shots with an enemy within 10 deg of the crosshair, killing shots included
-// (tools/aim_ballistics.mjs --fit, greedy search on the hitgroup log-likelihood, docs/SIM.md "Ballistics
-// validation"): the head capsule centre at 67.5 (reference point HEAD_Z 66) with radius 4.8, the upper chest
-// (spine_3) at 57 and spine_2 at 48, the arms 6 u further back and 4 u lower than the rifle-pose guess, spine_1
-// counted as chest (CS:GO's hitgroup of that bone is not documented). Head share of the pro hits: 16.8% predicted,
-// 23.6% measured (11.8% with the previous fit, made on a population that had lost the killing shots).
+// area, L = (A - 4 pi r^2) / (2 pi r), so every capsule keeps the CS2 surface area. These placements were FITTED on
+// the train matches: a third of their recorded pro shots with an enemy within 10 deg of the crosshair, killing shots
+// included (16,440 shots; tools/aim_ballistics.mjs --fit, greedy search on the hitgroup log-likelihood; the val +
+// test shots are the held-out check, docs/SIM.md "Ballistics validation"): the head capsule centre at 66 (= the
+// reference point HEAD_Z) with radius 5.3, the upper chest (spine_3) at 57 and spine_2 at 46, the arms 9 u further
+// back and 4 u lower than the rifle-pose guess, spine_1 counted as stomach (CS:GO's hitgroup of that bone is not
+// documented; the train likelihood prefers stomach, the earlier fit on all 40 matches chest).
 // Local frame: x forward (yaw), y left, z up, origin at the feet. [bone, group, area, r, standCentre, standAxis, crouchCentre, crouchAxis]
 const B = [
-  ['head_0', 'head', 361.39, 4.8, [-0.5, 0, 67.5], [0.1, 0, 1], [-0.5, 0, 49.5], [0.1, 0, 1]],
+  ['head_0', 'head', 361.39, 5.3, [-0.5, 0, 66.0], [0.1, 0, 1], [-0.5, 0, 48.0], [0.1, 0, 1]],
   ['neck_0', 'neck', 185.04, 3.0, [-0.9, 0, 58.4], [0.05, 0, 1], [-0.4, 0, 40.4], [0.2, 0, 1]],
   ['spine_3', 'chest', 691.15, 5.8, [-0.8, 0, 57.0], [0, 1, 0], [1.2, 0, 39.0], [0, 1, 0]],
-  ['spine_2', 'chest', 802.49, 6.3, [-0.4, 0, 48.0], [0, 1, 0], [1.6, 0, 30.0], [0, 1, 0]],
-  ['spine_1', 'chest', 727.64, 6.0, [0, 0, 43.5], [0, 1, 0], [1.5, 0, 26.5], [0, 1, 0]],
+  ['spine_2', 'chest', 802.49, 6.3, [-0.4, 0, 46.0], [0, 1, 0], [1.6, 0, 28.0], [0, 1, 0]],
+  ['spine_1', 'stomach', 727.64, 6.0, [0, 0, 43.5], [0, 1, 0], [1.5, 0, 26.5], [0, 1, 0]],
   ['spine_0', 'stomach', 686.12, 5.8, [0, 0, 39.5], [0, 1, 0], [0.8, 0, 23.5], [0, 1, 0]],
   ['pelvis', 'stomach', 693.66, 5.8, [-0.5, 0, 35.5], [0, 1, 0], [-0.5, 0, 20.5], [0, 1, 0]],
-  ['arm_upper_R', 'arm', 369.07, 3.3, [-5, -8.5, 48.25], [5, -2, -9.5], [-3, -8.5, 30.25], [5, -2, -9.5]],
-  ['arm_lower_R', 'arm', 301.83, 2.8, [2.25, -6.75, 43.25], [9.5, 5.5, -0.5], [4.25, -6.75, 25.25], [9.5, 5.5, -0.5]],
-  ['hand_R', 'arm', 117.78, 2.0, [9.5, -3.75, 43.25], [5, 0.5, 0.5], [11.5, -3.75, 25.25], [5, 0.5, 0.5]],
-  ['arm_upper_L', 'arm', 369.07, 3.3, [-4.25, 7.5, 48.25], [6.5, 0, -9.5], [-2.25, 7.5, 30.25], [6.5, 0, -9.5]],
-  ['arm_lower_L', 'arm', 301.59, 2.8, [4.5, 4.75, 45], [11, -5.5, 3], [6.5, 4.75, 27], [11, -5.5, 3]],
-  ['hand_L', 'arm', 119.81, 2.0, [12.5, 1.75, 46.75], [5, -0.5, 0.5], [14.5, 1.75, 28.75], [5, -0.5, 0.5]],
+  ['arm_upper_R', 'arm', 369.07, 3.3, [-8, -8.5, 48.25], [5, -2, -9.5], [-6, -8.5, 30.25], [5, -2, -9.5]],
+  ['arm_lower_R', 'arm', 301.83, 2.8, [-0.75, -6.75, 43.25], [9.5, 5.5, -0.5], [1.25, -6.75, 25.25], [9.5, 5.5, -0.5]],
+  ['hand_R', 'arm', 117.78, 2.0, [6.5, -3.75, 43.25], [5, 0.5, 0.5], [8.5, -3.75, 25.25], [5, 0.5, 0.5]],
+  ['arm_upper_L', 'arm', 369.07, 3.3, [-7.25, 7.5, 48.25], [6.5, 0, -9.5], [-5.25, 7.5, 30.25], [6.5, 0, -9.5]],
+  ['arm_lower_L', 'arm', 301.59, 2.8, [1.5, 4.75, 45], [11, -5.5, 3], [3.5, 4.75, 27], [11, -5.5, 3]],
+  ['hand_L', 'arm', 119.81, 2.0, [9.5, 1.75, 46.75], [5, -0.5, 0.5], [11.5, 1.75, 28.75], [5, -0.5, 0.5]],
   ['leg_upper_L', 'leg', 791.94, 5.0, [0.5, 4.75, 26.0], [1, 0.5, -15], [7.5, 5.0, 18.75], [15, 1, -2.5]],
   ['leg_upper_R', 'leg', 791.69, 5.0, [0.5, -4.75, 26.0], [1, -0.5, -15], [7.5, -5.0, 18.75], [15, -1, -2.5]],
   ['leg_lower_L', 'leg', 625.99, 4.3, [0, 5.25, 11.25], [-2, 0.5, -14.5], [11.0, 5.75, 11.25], [-8, 0.5, -12.5]],
