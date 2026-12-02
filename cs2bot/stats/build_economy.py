@@ -787,11 +787,11 @@ def fit_drops(prows, teamrows):
                     donor_rank[("rank_" + str(givers.index(g) + 1)) if pay else "kept_weapon"] += 1
                 else:
                     donor_rank["unknown"] += 1
-            if p["prim0"] == 0 and p["m0"] < need:
+            if p["prim0"] == 0:
                 others = [q["m0"] for q in ps if q is not p]
                 rec_rows.append((p["split"], [1.0 if side == "T" else 0.0, 1.0 if t["cls"] == "full" else 0.0, p["m0"] / 1000.0,
-                                              max(others) / 1000.0, float(p["awper"])], int(bool(p["received"]))))
-    feats = ["side_T", "full", "money", "richest_teammate_money", "awper"]
+                                              ((p["m0"] - need) / 1000.0) ** 2, max(others) / 1000.0, float(p["awper"])], int(bool(p["received"]))))
+    feats = ["side_T", "full", "money", "money_vs_rifle_sq", "richest_teammate_money", "awper"]
     X = {s: np.array([r[1] for r in rec_rows if r[0] == s]) for s in ("train", "val", "test")}
     y = {s: np.array([r[2] for r in rec_rows if r[0] == s]) for s in ("train", "val", "test")}
     mu, sd, (Xtr, Xva, Xte) = standardize(X["train"], X["val"], X["test"])
@@ -808,13 +808,13 @@ def fit_drops(prows, teamrows):
     tot_dr = sum(donor_rank.values())
     return {"features": feats, "mean": [r3(v) for v in mu], "std": [r3(v) for v in sd],
             "logit_weights": [round(float(v), 4) for v in wlog[:-1]], "logit_bias": round(float(wlog[-1]), 4), "l2": lam,
-            "needy_rule": "no kept primary and money < price(AK-47 for T, M4A1-S for CT) + 1000 (kevlar+helmet), in a force or full round",
+            "candidates": "every player without a kept primary in a force or full round (pros: 636 of the 695 primaries received went to them)",
             "weapons": {k: {str(i): c for i, c in v.most_common()} for k, v in weapons.items()},
             "donor": {k: {"n": v, "share": r3(v / max(1, tot_dr))} for k, v in sorted(donor_rank.items())},
             "rate": {f"{k[0]}_{k[1]}": {"received_per_team_round": r3(v[0] / max(1, v[1])), "team_rounds": v[1]} for k, v in sorted(rate.items())},
             "n_train": int(len(Xtr)), "eval": ev,
-            "note": "P(a needy player receives a primary from a teammate) = sigmoid(logit_weights . z + logit_bias), z standardised "
-                    "with mean/std; received = he holds a primary at freeze end that his own money did not pay for (money spent "
+            "note": "P(a player without a kept primary receives a primary from a teammate) = sigmoid(logit_weights . z + logit_bias), z "
+                    "standardised with mean/std; money_vs_rifle_sq = ((money - price of the side's main rifle - 1000) / 1000)^2; received = he holds a primary at freeze end that his own money did not pay for (money spent "
                     "minus the price of what he got <= -price + 150); the giver is the teammate whose spending exceeds his own "
                     "items by the weapon's price (donor ranks by money: rank_1 = the richest), or who lost that weapon."}
 

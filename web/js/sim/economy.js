@@ -265,14 +265,17 @@ export function makeEconomy(ctx) {
     }
     const money = new Map(players.map((p) => [p.pid, p.money]));
     const inv = new Map(players.map((p) => [p.pid, { ...p.inv, nades: { ...p.inv.nades } }]));
-    // drops first (a player who cannot buy the team's rifle asks for one): measured P(receive), donor rank and weapon
+    // drops first: every player without a kept primary may get one from a teammate with the measured P(receive | his money,
+    // the richest teammate's money, side, class, AWPer); then the weapon, and the giver by the measured donor money rank
     if (res.cls === 'force' || res.cls === 'full') {
       const need = price(MAIN_RIFLE[side]) + VESTHELM;
-      const needy = players.filter((p) => !isPrimary(inv.get(p.pid).primary) && money.get(p.pid) < need).sort((a, b) => money.get(a.pid) - money.get(b.pid) || a.pid - b.pid);
-      for (const p of needy) {
+      const cands = players.filter((p) => !isPrimary(inv.get(p.pid).primary)).sort((a, b) => money.get(a.pid) - money.get(b.pid) || a.pid - b.pid);
+      for (const p of cands) {
         const others = players.filter((q) => q.pid !== p.pid);
         const richest = Math.max(...others.map((q) => money.get(q.pid)));
-        const pr = dropProb({ side_T: side === 'T' ? 1 : 0, full: res.cls === 'full' ? 1 : 0, money: money.get(p.pid) / 1000, richest_teammate_money: richest / 1000, awper: p.awper ? 1 : 0 });
+        const m = money.get(p.pid) / 1000;
+        const pr = dropProb({ side_T: side === 'T' ? 1 : 0, full: res.cls === 'full' ? 1 : 0, money: m, money_vs_rifle_sq: (m - need / 1000) ** 2,
+          richest_teammate_money: richest / 1000, awper: p.awper ? 1 : 0 });
         if (!(rng() < pr)) continue;
         // weapon: the measured mix of dropped primaries for this side and receiver role
         const wk = `${side}_${p.awper ? 'awper' : 'other'}`;
