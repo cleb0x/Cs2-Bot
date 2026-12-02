@@ -440,6 +440,7 @@ export class Aggregator {
         per_round: per,
         enemies_blinded_per_flash: { T: r3(bl.filter((b) => b[0] === 'T' && b[1] === 0).length / Math.max(1, nFl('T'))), CT: r3(bl.filter((b) => b[0] === 'CT' && b[1] === 0).length / Math.max(1, nFl('CT'))) },
         teammates_blinded_per_flash: { T: r3(bl.filter((b) => b[0] === 'T' && b[1] === 1).length / Math.max(1, nFl('T'))), CT: r3(bl.filter((b) => b[0] === 'CT' && b[1] === 1).length / Math.max(1, nFl('CT'))) },
+        self_blinded_per_flash: { T: r3(bl.filter((b) => b[0] === 'T' && b[1] === 2).length / Math.max(1, nFl('T'))), CT: r3(bl.filter((b) => b[0] === 'CT' && b[1] === 2).length / Math.max(1, nFl('CT'))) },
         enemy_blind_s: quants(bl.filter((b) => b[1] === 0).map((b) => b[2])),
         team_blind_s: quants(bl.filter((b) => b[1] === 1).map((b) => b[2])),
         he_enemy_damage_per_round: { T: r3(U.reduce((a, u) => a + u.dmg.he.T, 0) / U.length), CT: r3(U.reduce((a, u) => a + u.dmg.he.CT, 0) / U.length) },
@@ -456,9 +457,11 @@ export class Aggregator {
 export function utilityReference(U, g = 'full_buy') {
   const per = { T: {}, CT: {} };
   for (const s of ['T', 'CT']) for (const k of ['smoke', 'flash', 'he', 'molotov']) per[s][k] = U.usage[g][s][k].per_round;
+  // blinded per flash: player_blind exists in 6 of the 40 matches, so the rates of those matches (flash.per_flash, PR #14)
+  const pf = U.flash.per_flash ? (U.flash.per_flash[g] || U.flash.per_flash.all) : U.flash;
   return {
     group: g, per_round: per,
-    enemies_blinded_per_flash: U.flash.enemies_blinded_per_flash, teammates_blinded_per_flash: U.flash.teammates_blinded_per_flash,
+    enemies_blinded_per_flash: pf.enemies_blinded_per_flash, teammates_blinded_per_flash: pf.teammates_blinded_per_flash,
     enemy_blind_s: { p50: { T: U.flash.enemy_blind_s.T.p50, CT: U.flash.enemy_blind_s.CT.p50 } }, team_blind_s: U.flash.team_blind_s,
     he_enemy_damage_per_round: U.he.enemy_damage_per_round[g], fire_enemy_damage_per_round: U.molotov.enemy_damage_per_round[g],
   };
@@ -879,6 +882,10 @@ export function summarizeBehaviour(recs) {
     blind_s: { turned: bq(crit.filter((r) => r.turned_full && r.blind > 0).map((r) => r.blind)), not_turned: bq(crit.filter((r) => !r.turned_full && r.blind > 0).map((r) => r.blind)) },
     engaged_share: share(crit, (r) => r.engaged),
   };
+  // the thrower and his own flash (LOS to the pop, not in a fight): flash.thrower of behaviour.json
+  const own = recs.flatMap((r) => r.flash).filter((r) => r.rel === 'self' && r.los && !r.engaged);
+  flash.thrower = { n: own.length, turned_share: share(own, (r) => r.turned_full),
+    blind_s: { turned: bq(own.filter((r) => r.turned_full && r.blind > 0).map((r) => r.blind)), not_turned: bq(own.filter((r) => !r.turned_full && r.blind > 0).map((r) => r.blind)) } };
   const nr = recs.flatMap((r) => r.nades).filter((r) => r.rel !== 'self');
   const dodge = {};
   for (const kind of ['molotov', 'he']) {

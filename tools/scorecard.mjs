@@ -244,6 +244,9 @@ function buildRun(file, S, proHeat, combat) {
       `pop point in LOS and in view when perceived; 'never' = projectile never in view (bot n ${cb.map((q) => q.n).join('/')})`, null);
     rows.quantiles(MV, 'Flash: angle between the view and the pop after the turn (deg)', f.theta_after_turn_deg, rf.theta_after_turn_deg, 'players who turned away', 'deg');
     rows.quantiles(MV, 'Flash: turn back after the pop (s)', f.turn_back_after_pop_s, rf.turn_back_after_pop_s, 'first step back toward the pop point', 's');
+    rows.share(MV, 'Flash: throwers with LOS to their own pop who turned away', get(f, 'thrower.turned_share'), get(rf, 'thrower.turned_share'),
+      `no perception delay, measured thrower lead and tolerance (bot n ${get(f, 'thrower.n') ?? '-'}, pro n ${get(rf, 'thrower.n') ?? '-'})`, { n: get(f, 'thrower.n') });
+    for (const side of ['T', 'CT']) rows.value(MV, `${side} flash: the thrower blinded per flash`, get(S, `utility.self_blinded_per_flash.${side}`), get(rf, `blinded_per_flash.self.${side}`), 'blind >= 0.1 s; pro from flash_duration in the states (all rounds)', 'per flash');
     rows.quantiles(MV, 'Flash: blind time of players who did not turn away (s)', get(f, 'blind_s.not_turned'), get(rf, 'blind_s.not_turned'), 'pop point in LOS and in view when perceived', 's');
     for (const k of ['molotov', 'he']) {
       const ob = get(B, `dodge.${k}.out_share_by_vis`), op = get(RB, `dodge.${k}.out_share_by_vis`);

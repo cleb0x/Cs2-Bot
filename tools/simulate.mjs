@@ -95,6 +95,8 @@ if (summary.behaviour) {
   console.log(`flash turned away (LOS to the pop): team ${v(f.turned_away_share.team.share, rf.turned_away_share?.team?.share)} n ${f.turned_away_share.team.n}, enemy ${v(f.turned_away_share.enemy.share, rf.turned_away_share?.enemy?.share)} n ${f.turned_away_share.enemy.n}`);
   const cv = (c) => c.map((q) => `${q.bin}: ${q.turned == null ? '-' : q.turned.toFixed(2)} (${q.n})`).join(', ');
   console.log(`turned away by visible time: ${cv(f.turn_curve.all)}\n  pro                         ${rf.turn_curve ? cv(rf.turn_curve.all) : '-'}`);
+  const th = f.thrower || {}, rth = rf.thrower || {};
+  console.log(`thrower turned away from his own flash (LOS) ${v(th.turned_share, rth.turned_share)} n ${th.n}; thrower blinded per flash ${JSON.stringify(summary.utility?.self_blinded_per_flash ?? null)} (pro ${JSON.stringify(rf.blinded_per_flash?.self ?? null)})`);
   console.log(`turn ends ${v(f.theta_after_turn_deg.p50, rf.theta_after_turn_deg?.p50, 0)} deg off the pop, turn back after pop p50 ${v(f.turn_back_after_pop_s.p50, rf.turn_back_after_pop_s?.p50)} s, blind p50 not turned ${v(f.blind_s.not_turned.p50, rf.blind_s?.not_turned?.p50, 2)} turned ${v(f.blind_s.turned.p50, rf.blind_s?.turned?.p50, 2)}`);
   for (const k of ['molotov', 'he']) console.log(`${k} out of reach by visible time: ${cv(b.dodge[k].out_share_by_vis)}\n  pro ${rb.dodge ? cv(rb.dodge[k].out_share_by_vis) : '-'}`);
 }
