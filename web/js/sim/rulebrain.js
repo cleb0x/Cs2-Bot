@@ -612,7 +612,7 @@ export class RuleBrain {
   }
 
   _saveSpot(p, info) {
-    const w = this.w, b = w.bomb;
+    const w = this.w, b = info.bomb;   // the bomb as the team knows it (world.bombView), not the true bomb
     const anchors = this.team === 'CT'
       ? [[-473, 2061], [-1131, 2291], [258, 2408], [786, 2238], [-354, 1330], [1365, 1545]]
       : [[-760, -806], [-1609, 388], [327, 42], [-382, 321], [-1720, 1141], [719, 807], [-764, 1403], [1365, 1545]];
@@ -620,7 +620,7 @@ export class RuleBrain {
     for (const [x, y] of anchors) {
       const q = w.nav.nearest(x, y, null, 300, { twoWay: true });
       if (!q) continue;
-      const dB = Math.hypot(q.x - b.x, q.y - b.y);
+      const dB = b && b.x != null ? Math.hypot(q.x - b.x, q.y - b.y) : 2600;
       let s = Math.min(dB, 2600) - Math.hypot(q.x - p.x, q.y - p.y) * 0.4;
       for (const e of info.fresh) s -= 1200 / (1 + Math.hypot(e.x - q.x, e.y - q.y) / 300);
       if (dB < 1800) s -= 2000;

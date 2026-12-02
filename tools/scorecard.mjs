@@ -210,8 +210,8 @@ function buildRun(file, S, proHeat, combat) {
   const il = get(S, 'intents.labelled'), id = get(S, 'intents.declared'), ip = R.intents_labelled;
   if (ip) {
     const keys = Object.keys(ip);
-    if (il) rows.vector('Intent mix', 'Intent mix, labelled (like for like)', keys, keys.map((k) => il[k] ?? 0), keys.map((k) => ip[k]), 'tv', 'pro label rules of docs/BRAIN.md applied to bot trajectories at 2 Hz', null);
-    if (id) rows.vector('Intent mix', 'Intent mix, declared by the brain', keys, keys.map((k) => id[k] ?? 0), keys.map((k) => ip[k]), 'tv', 'the brain\'s own picks at 8 Hz against pro labels; not like for like, shown for reference', null);
+    if (il && Object.keys(il).length) rows.vector('Intent mix', 'Intent mix, labelled (like for like)', keys, keys.map((k) => il[k] ?? 0), keys.map((k) => ip[k]), 'tv', 'pro label rules of docs/BRAIN.md applied to bot trajectories at 2 Hz', null);
+    if (id && Object.keys(id).length) rows.vector('Intent mix', 'Intent mix, declared by the brain', keys, keys.map((k) => id[k] ?? 0), keys.map((k) => ip[k]), 'tv', 'the brain\'s own picks at 8 Hz against pro labels; not like for like, shown for reference', null);
   }
 
   // [team-decisions] trades (pro: every round of the 40 annotated matches, web/data/stats/comms.json 'trades')
@@ -330,6 +330,32 @@ function buildRun(file, S, proHeat, combat) {
       rows.vector(G, `${side}: callout of the first contact (share of rounds)`, places, places.map((k) => (bp[k] ? bp[k].share : 0)), places.map((k) => pp[k].share), 'pts', 'place of that side\'s player in the first damage', null, { side });
     }
   }
+  // economy (full matches, tools/simulate_match.mjs; pro: economy reference over all rounds of the 40 matches)
+  const EC = S.economy, RE = R.economy;
+  if (EC && RE) {
+    const EG = 'Economy', CL = ['eco', 'force', 'full'];
+    const BK = { second: 'round 2 of a half', third: 'round 3 of a half', later: 'rounds 4-12 of a half' };
+    for (const side of ['T', 'CT']) for (const b of Object.keys(BK)) {
+      const sb = get(EC, `class_mix.${side}.${b}`), pb = get(RE, `class_mix.${side}.${b}`);
+      if (sb && pb && sb.n) rows.vector(EG, `${side} buy class mix, ${BK[b]} (eco / force / full)`, CL, CL.map((c) => sb[c]), CL.map((c) => pb[c]), 'tv',
+        `team equipment value at freeze end against the pro class borders (bot n ${sb.n}, pro n ${pb.n})`, null, { side, n: sb.n });
+    }
+    for (const [k, label] of [['eco_vs_full', 'Eco against a full buy: win rate'], ['force_vs_full', 'Force buy against a full buy: win rate'], ['full_vs_full', 'Full buy against a full buy: win rate']]) {
+      const b = get(EC, `matchup.${k}`), p = get(RE, `matchup.${k}`);
+      if (b && p && b.n >= 5) rows.share(EG, label, b.win, p.win, `team-rounds of that matchup, both sides pooled (bot n ${b.n}, pro n ${p.n})`, { n: b.n });
+    }
+    rows.share(EG, 'Pistol round: T win', get(EC, 'pistol_t_win.share'), get(RE, 'pistol_t_win.share'), `first round of each half (bot n ${get(EC, 'pistol_t_win.n')}, pro n ${get(RE, 'pistol_t_win.n')})`);
+    rows.share(EG, 'Pistol conversion: the pistol winner wins round 2', get(EC, 'pistol_conversion.share'), get(RE, 'pistol_conversion.share'), `(bot n ${get(EC, 'pistol_conversion.n')}, pro n ${get(RE, 'pistol_conversion.n')})`);
+    rows.quantiles(EG, 'Money at the buy start ($)', EC.money_start, RE.money_start, 'per player, rounds 2-12 of a half and overtime', '$');
+    rows.quantiles(EG, 'Money left at freeze end ($)', EC.money_freeze_end, RE.money_freeze_end, 'per player, after buys and drops', '$');
+    for (const c of CL) rows.quantiles(EG, `Team equipment value, ${c} rounds ($)`, get(EC, `equipment_value.${c}`), get(RE, `equipment_value.${c}`), 'sum over the five players at freeze end', '$');
+    for (const side of ['T', 'CT']) rows.value(EG, `${side} survivors per lost round (saves)`, get(EC, `save.by_side.${side}`), get(RE, `save.by_side.${side}`), 'players of the losing team alive at the round end', 'players');
+    rows.value(EG, 'Drops per force / full team-round', EC.drops_per_team_round, RE.drops_per_team_round, 'primaries a player got from a teammate in the buy phase', 'drops');
+    rows.value(EG, 'Weapon pickups per round', EC.pickups_per_round, RE.pickups_per_round, 'primaries picked up from the ground during the round (both teams)', 'pickups');
+    rows.value(EG, 'Kill awards per team-round ($)', get(EC, 'kill_awards_per_team_round.mean'), get(RE, 'kill_awards_per_team_round.mean'), 'weapons.json kill_award of every kill', '$');
+    rows.value(EG, 'Rounds per match', get(EC, 'rounds_per_match.mean'), get(RE, 'rounds_per_match.mean'), `mean (bot n ${get(EC, 'rounds_per_match.n')} matches, pro n ${get(RE, 'rounds_per_match.n')}); bots play bots of equal strength`, 'rounds');
+    for (const [h, label] of [['first', 'first half'], ['second', 'second half']]) rows.share(EG, `T win rate, ${label}`, get(EC, `t_win_by_half.${h}.t_win`), get(RE, `t_win_by_half.${h}.t_win`), 'all buy classes');
+  }
   // other optional blocks a newer simulator may add: compared leaf by leaf when both sides have them
   for (const k of ['grenades', 'util']) {
     if (S[k] && R[k]) walk('Other', k, S[k], R[k], rows);
@@ -340,10 +366,11 @@ function buildRun(file, S, proHeat, combat) {
   for (const m of metrics) if (counts[m.status] !== undefined) { counts[m.status]++; counts.total++; }
   const groups = [...new Set(metrics.map((m) => m.group))];
   const b = S.brains || {};
-  const label = b.T === 'rules' && b.CT === 'rules' ? 'Rule brains (T and CT)' : b.T === 'learned' && b.CT === 'learned' ? 'Learned brains (T and CT)' :
+  const label = S.match ? 'Rule brains, full matches with the economy' : b.T === 'rules' && b.CT === 'rules' ? 'Rule brains (T and CT)' : b.T === 'learned' && b.CT === 'learned' ? 'Learned brains (T and CT)' :
     b.T === 'learned' ? 'Learned T vs rule CT' : `${b.T} T vs ${b.CT} CT`;
   return { id: file.replace(/^sim_/, '').replace(/\.json$/, ''), file: 'data/sim/' + file, label, scenario: S.scenario, brains: b, rounds, seed: S.seed ?? null, created: S.created ?? null,
-    smoke_model: S.smoke_model ?? null, reference_group: R.group ?? null, counts, groups, metrics };
+    smoke_model: S.smoke_model ?? null, reference_group: R.group ?? null, match: S.match ? { matches: S.match.matches, rounds: S.match.rounds, full_buy_rounds: S.match.full_buy_rounds } : null,
+    counts, groups, metrics };
 }
 
 function walk(group, path, bot, pro, rows) {
@@ -412,21 +439,32 @@ function runMarkdown(run, detail) {
 
 function blindTestSection(simIdx, proIdx) {
   const nSim = simIdx ? simIdx.length : 0, nPro = proIdx ? proIdx.length : 0;
+  const fromMatch = nSim && simIdx.every((m) => m.source === 'match');
+  const rnd = (idx) => (idx || []).map((m) => m.round_idx);
+  const pistolShare = (a) => (a.length ? Math.round((100 * a.filter((n) => n === 0 || n === 12).length) / a.length) : 0);
+  const buyCount = {};
+  if (fromMatch) for (const m of simIdx) for (const side of ['T', 'CT']) { const k = `${side} ${m.buy[side]}`; buyCount[k] = (buyCount[k] || 0) + 1; }
+  const buyText = Object.entries(buyCount).sort().map(([k, v]) => `${k} ${v}`).join(', ');
+  const source = fromMatch
+    ? `made by \`tools/export_sim_replays.mjs\` from simulated full matches with the economy (rule brains; clip i is a round of match seed 1001 + i, at the round number of a pro clip, so the round numbers of both sources are the same set: pistol rounds ${pistolShare(rnd(simIdx))}% of bot clips and ${pistolShare(rnd(proIdx))}% of pro clips; team buys in the bot clips: ${buyText}). The export stops at a 7.8 MB budget.`
+    : 'made by `tools/export_sim_replays.mjs` (rule brains, one scenario; the export stops at a 7.8 MB budget).';
   return `## "Pro or bot?" blind test
 
 The **Pro or bot?** tab plays a ${'25-40'} s clip, drawn with the same \`render.js\` view and the same overlays for both sources (dots, view cones, tracers, smokes, kill feed with weapons only; no weapon or hp labels, no round info), and asks the viewer to guess. After the guess it reveals the source (pro match id and round, or simulator seed) and keeps a running score.
 
-- Pro clips: ${nPro} rounds in \`web/data/replays/\`. Bot clips: ${nSim} rounds in \`web/data/sim_replays/\`, made by \`tools/export_sim_replays.mjs\` (rule brains, \`full_round_rifles\`, seeds from 1001; the export stops at a 7.8 MB budget, which is why it is not 24 rounds).
+- Pro clips: ${nPro} rounds in \`web/data/replays/\`. Bot clips: ${nSim} rounds in \`web/data/sim_replays/\`, ${source}
 - Both sources are in replay format v1 and were checked against each other in \`tests/scorecard_smoke.mjs\`: 16 Hz, same track and event fields, flag bits, weapon ids in \`weapons.json\`, place names from the pro vocabulary, events limited to the pro vocabulary and pro field sets, 3 s tail after the round end, pids shuffled (pro pids are not grouped by team), random knife skins drawn from the pro knife distribution, dead players with hp 0 / armor 0 / weapon 0, yaw in [-180, 180].
 - Clip windows: length 25-40 s (same rule for both), start drawn uniformly from the round without the first 5 s, at least 6 fire/hurt/kill events inside, and the window never leaves the live part of the round.
 
 ### Tells that remain (do not read the blind-test score as a realism score without them)
 
-- **No economy.** The simulator rounds are all full buys: rifles, armor and helmets for everyone. Pro rounds include pistols, SMGs, AWPs and unarmored players (the pro replay set was not filtered).
-- **Grenades.** Both sides now throw smokes, flashes, HE and molotovs from measured pro lineups at close to pro rates per round, but bots throw fewer flashes and smokes than pros, their flashes are short back-flashes more often, and throws fly in straight lines to lineup points (no arcs). See the Utility rows above.
-- **Round outcomes.** The rule brain plants more often than pros, so bomb-site scenes with a planted bomb are over-represented in bot clips (see the scorecard, Outcomes).
+${fromMatch
+    ? '- **Economy.** The bot rounds now have the round types of a real match: pistol rounds, ecos, force buys and full buys with the measured pro buys (pistols, SMGs, AWPs, unarmored players), drops, saves and pickups (docs/SIM.md "Economy"). What remains: the two bot teams are equally strong, so lopsided pro matches have no counterpart; bots in a pistol round win as T far more often than pros (see the Economy rows), so pistol-round bot clips show more T executes and plants.'
+    : '- **No economy.** The simulator rounds are all full buys: rifles, armor and helmets for everyone. Pro rounds include pistols, SMGs, AWPs and unarmored players (the pro replay set was not filtered).'}
+- **Grenades.** Both sides throw smokes, flashes, HE and molotovs from measured pro lineups on ballistic arcs, but bot flashes reach fewer players than pro flashes (see the Utility rows), and bots throw fewer flashes and smokes in eco and force rounds than in full buys only because they buy fewer.
+- **Round outcomes.** Bot rounds end on time far more often than pro rounds and plant a little less (see the scorecard, Outcomes, and the match run), so long rounds without a plant, with Ts hiding until the clock runs out, are over-represented in bot clips.
 - **Movement.** Bots follow nav-mesh paths with the measured corner line, walk / run, key taps and ducking at holds (see the Movement rows), but hold an area for more of the round than pros, never jump and rarely jiggle-peek; dead players keep an exactly constant yaw (pro corpses jitter slightly; invisible in the renderer).
-- **Weapons.** Every bot holds the same full-buy rifle kit (no AWPs, SMGs or eco rounds), and switches only to the knife at spawn, grenades to throw and the pistol when the rifle is empty; pros show a wider per-player weapon mix and more switching.
+- **Weapons.** Bots switch only to the knife at spawn, grenades to throw and the pistol when the primary is empty; pros switch more. Picked-up weapons follow the measured pickup choice, but a dropped gun lies exactly where its owner died (pro guns fly about 95 u).
 `;
 }
 
@@ -436,7 +474,7 @@ const files = (await fs.readdir(simDir)).filter((f) => /^sim_.*\.json$/.test(f))
 const proHeat = await readJSON('web/data/stats/heatmaps.json');
 COMMS = await readJSON('web/data/stats/comms.json').catch(() => null);   // [team-decisions] pro trades
 const combat = await readJSON('web/data/stats/combat.json');
-const order = (r) => (r.brains.T === 'rules' && r.brains.CT === 'rules' ? 0 : r.brains.T === 'learned' && r.brains.CT === 'learned' ? 1 : 2);
+const order = (r) => (r.match ? 0.5 : r.brains.T === 'rules' && r.brains.CT === 'rules' ? 0 : r.brains.T === 'learned' && r.brains.CT === 'learned' ? 1 : 2);
 const runs = [];
 for (const f of files) {
   const S = await readJSON('web/data/sim/' + f);
@@ -466,7 +504,7 @@ md.push('', 'Details:', '',
   '- The thresholds are judgement calls, chosen so that two halves of the pro data would be "close" for most metrics; they are not statistical tests. Small runs (the learned ones have a few rounds) are far too noisy for the status to mean much.',
   '');
 
-const rules = runs.find((r) => order(r) === 0) || runs[0];
+const rules = runs.find((r) => order(r) === 0) || runs.find((r) => !r.match) || runs[0];
 if (rules) {
   md.push(`## ${rules.label}: \`${rules.id}\``, '', ...runMarkdown(rules, true));
   const gaps = rules.metrics.filter((m) => m.status === 'off' || m.status === 'far').sort((a, b) => b.sev - a.sev);
@@ -475,7 +513,22 @@ if (rules) {
   gaps.slice(0, 15).forEach((m, i) => md.push(`| ${i + 1} | ${m.sev.toFixed(1)} | ${BADGE[m.status]} | ${esc(m.group)}: ${esc(gapText(m))} |`));
   md.push('');
 }
-const others = runs.filter((r) => r !== rules);
+const matchRun = runs.find((r) => r.match);
+if (matchRun) {
+  const mm = matchRun.match;
+  md.push(`## ${matchRun.label}: \`${matchRun.id}\``, '',
+    `${mm.matches} simulated MR12 matches (${mm.rounds} rounds) between rule brains with the economy of docs/SIM.md "Economy" (\`tools/simulate_match.mjs\`). The **Economy** rows compare the whole matches with the pro economy reference over all rounds of the 40 matches; the other groups use only the ${mm.full_buy_rounds} rounds in which both teams bought full, against the pro full-buy group, so they check that the single-round full-buy results hold inside matches.`, '');
+  const c = matchRun.counts;
+  md.push(`${c.close} close, ${c.off} off, ${c.far} far of ${c.total} metrics.`, '');
+  const ems = matchRun.metrics.filter((m) => m.group === 'Economy');
+  md.push('### Economy', '', '| Metric | Bot | Pro | Diff | Status | Note |', '|---|---|---|---|---|---|');
+  for (const m of ems) md.push(`| ${esc(m.name)} | ${cell(m, 'bot')} | ${cell(m, 'pro')} | ${diffText(m)} | ${BADGE[m.status]} | ${esc(m.note)} |`);
+  md.push('', '### Full-buy rounds inside matches: rows that are not close', '');
+  const bad = matchRun.metrics.filter((m) => m.group !== 'Economy' && (m.status === 'off' || m.status === 'far')).sort((a, b) => b.sev - a.sev);
+  for (const m of bad.slice(0, 12)) md.push(`- ${BADGE[m.status]}: ${m.group}: ${gapText(m)}`);
+  md.push('');
+}
+const others = runs.filter((r) => r !== rules && r !== matchRun);
 if (others.length) {
   md.push('## Learned runs (smoke model)', '', 'The learned brain in `web/data/brain/model.json` is a smoke-test model, so these runs only show that the learned path runs end to end. Summary of the rows that are not "close":', '');
   for (const r of others) {
