@@ -126,6 +126,33 @@ await test('hand-over: the bots start from the real players\' state (position, h
   assert.ok(w.brainList.some((b) => b.team === 'T' && b.kind === 'rules') && w.brainList.some((b) => b.team === 'CT' && b.kind === 'recorded'));
 });
 
+await test('hand-over: the new brain\'s recent events (decide.js RecentEvents) hold the kills and hits of the replayed part', async () => {
+  const rec = await shipped('16d22dd71d_r00');
+  const t45 = windowStarts(rec).find((x) => x.key === 't45');
+  for (const side of ['T', 'CT']) {
+    const { w, pvb } = await run(rec, { botSide: side, start: t45.t, brain: 'rules' });
+    const br = w.brainList.find((b) => b.team === side && b.kind === 'rules');
+    assert.ok(br && br.recent, 'the rule brain has its recent events');
+    const kills = w.events.filter((e) => e.type === 'kill');
+    const last10 = kills.filter((e) => e.t >= w.t - 10);
+    const deaths = [...br.recent.deaths.T, ...br.recent.deaths.CT];
+    assert.ok(last10.length > 0, 'the window has kills in its last 10 s');
+    assert.equal(deaths.length, kills.length);
+    for (const k of kills) assert.ok(deaths.some((d) => d.pid === k.pid && Math.abs(d.t - k.t) < 1e-9), `death of P${k.pid} at ${k.t}`);
+    const team = new Map(w.players.map((p) => [p.pid, p.team]));
+    const hits = rec.events.filter((e) => e.type === 'hurt' && e.t <= pvb.t0 && e.attacker != null && e.dmg > 0 && team.get(e.attacker) && team.get(e.attacker) !== team.get(e.pid));
+    const got = [...br.recent.hurts.values()].reduce((s, a) => s + a.length, 0);
+    assert.ok(hits.length > 0);
+    assert.equal(got, hits.length, 'every recorded hit before the hand-over, both sides');
+    // a victim's hurt_age is measured from the recorded time of his last hit
+    const v = hits[hits.length - 1];
+    const pv = w.byPid.get(v.pid);
+    const lastT = Math.max(...hits.filter((h) => h.pid === v.pid).map((h) => h.t));
+    assert.ok(Math.abs(br.recent.of(pv, pv.team, w).hurt_age - (w.t - lastT)) < 1e-9);
+    console.log(`     ${side} bots at ${pvb.t0.toFixed(1)} s: ${deaths.length} deaths (${last10.length} in the last 10 s), ${got} recorded hits replayed`);
+  }
+});
+
 // ------------------------------------------------------------------ recorded grenades
 await test('recorded grenades: every grenade of a living thrower detonates in the sim at the recorded time and point, with the sim\'s effects', async () => {
   const rec = await shipped('16d22dd71d_r02');

@@ -275,13 +275,17 @@ export class PvbRound {
       this._loadout(p);
       w.bodies.set(p.pid, new Body(w, p));
     }
-    // hit feedback the real team had before the hand-over (damage it dealt to each enemy)
+    // the real round's hits before the hand-over (recorded hp is not simulated, so no hurt was emitted):
+    //  - hit feedback of the real team: the damage it dealt to each enemy, in its team memory (known enemy HP)
+    //  - every hit between the sides, for the events a new brain replays (decide.js RecentEvents: hurt_age and
+    //    hurt_dmg3 describe the victim, so both sides); kept apart from world.events (not in the event log or exports)
+    w.recHurts = [];
     for (const e of this.rec.events) {
-      if (e.t > this.t0 || e.type !== 'hurt' || e.attacker == null || !e.dmg) continue;
+      if (e.t > this.t0 || e.type !== 'hurt' || e.attacker == null || !(e.dmg > 0)) continue;
       const a = w.byPid.get(e.attacker), v = w.byPid.get(e.pid);
-      if (!a || !v || a.team !== this.botSide || v.team === a.team) continue;
-      const kd = w.knownDamage[this.botSide];
-      kd.set(v.pid, (kd.get(v.pid) || 0) + e.dmg);
+      if (!a || !v || v.team === a.team) continue;
+      w.recHurts.push({ type: 'hurt', t: e.t, pid: v.pid, attacker: a.pid, dmg: e.dmg, rec: true });
+      if (a.team !== this.botSide) continue;
       // [team-decisions] known enemy HP is read from the team memory (damage called before the hand-over)
       const me = w.memory[this.botSide].enemies.get(v.pid);
       if (me) me.dmg += e.dmg;

@@ -206,6 +206,9 @@ export function makeDecider(doc, ctx = {}) {
 // Teammates' deaths (kill feed + radar: where and when), his own kills, the damage he took (opposite team), the
 // smokes near him, the fires his team knows (grenades.js knownFires) and enemy flash / HE detonations his team
 // perceived (grenades.js heardNades), with the radii of cs2bot/brain/decisions.py RECENT.
+// A brain built mid-round (Pros vs bots hand-over, the Sandbox's brain switch) first replays what happened before it:
+// the world's event log (kills, and hurts once damage is simulated) and the recorded hurts of the real round before a
+// hand-over (world.recHurts, recorded.js _handOver), each at its own time.
 export class RecentEvents {
   constructor(world, RC) {
     this.RC = RC;
@@ -213,19 +216,22 @@ export class RecentEvents {
     this.kills = new Map();             // attacker pid -> [t]
     this.hurts = new Map();             // victim pid -> [{ t, dmg }]
     const team = new Map(world.players.map((p) => [p.pid, p.team]));
-    world.on((ev) => {
+    const handle = (ev, t) => {
       if (ev.type === 'kill') {
         const vt = team.get(ev.pid);
-        if (vt) this.deaths[vt].push({ t: world.t, x: ev.x, y: ev.y, pid: ev.pid });
+        if (vt) this.deaths[vt].push({ t, x: ev.x, y: ev.y, pid: ev.pid });
         if (ev.attacker != null && team.get(ev.attacker) && team.get(ev.attacker) !== vt) {
           if (!this.kills.has(ev.attacker)) this.kills.set(ev.attacker, []);
-          this.kills.get(ev.attacker).push(world.t);
+          this.kills.get(ev.attacker).push(t);
         }
       } else if (ev.type === 'hurt' && ev.attacker != null && team.get(ev.attacker) && team.get(ev.attacker) !== team.get(ev.pid) && ev.dmg > 0) {
         if (!this.hurts.has(ev.pid)) this.hurts.set(ev.pid, []);
-        this.hurts.get(ev.pid).push({ t: world.t, dmg: ev.dmg });
+        this.hurts.get(ev.pid).push({ t, dmg: ev.dmg });
       }
-    });
+    };
+    for (const ev of world.recHurts || []) handle(ev, ev.t);
+    for (const ev of world.events) handle(ev, ev.t);
+    world.on((ev) => handle(ev, world.t));
   }
 
   of(p, team, w) {
