@@ -69,29 +69,6 @@ export function makeReactionModel(B) {
 const DODGE_REACH = { he: 250, molotov: { T: 246, CT: 210 } };
 
 export const CORNER_REACH = 8;    // u: a corner of a gait-shaped path counts as reached this close (else 22; docs/SIM.md "Movement")
-export const RT_MECH_S = 0.04;   // s, mean simulated mechanical delay (calibration: the realized reaction given aimed / flick matches combat.json)
-
-// Human timing model from combat.json (reaction_ms, time_to_aim_ms). Quantile knots are linear between the
-// measured p10..p90; the tails go to 0.6 x p10 and to the 99th percentile of the measured samples.
-export function makeHumanModel(combat) {
-  const rm = combat.reaction_ms, ta = combat.time_to_aim_ms;
-  const s = (rm.samples || []).slice().sort((a, b) => a - b);
-  const tail = s.length ? s[Math.min(s.length - 1, Math.floor(0.99 * s.length))] : 1500;
-  const knots = (q, hi) => [[0, 0.6 * q.p10], [0.1, q.p10], [0.25, q.p25], [0.5, q.p50], [0.75, q.p75], [0.9, q.p90], [1, Math.max(hi, q.p90)]];
-  const rtAimed = quantileFn(knots(rm.quantiles_given_aimed_at_appearance || rm.quantiles, tail));
-  const rtFlick = quantileFn(knots(rm.quantiles_given_flick_needed || rm.quantiles, tail));
-  const tAim = quantileFn(knots(ta.quantiles_when_not_already_aimed, 1500));
-  // The measured reaction includes the mechanical delays the body simulates on top of the drawn time (2-tick
-  // perception, the last aim correction, the counter-strafe stop): the drawn decision time is the measured
-  // distribution shifted by RT_MECH_S, floored at 0.6 x p10, so the realized reaction comes out like the measured one.
-  const shift = (v, q) => Math.max(0.6 * q.p10, v - RT_MECH_S * 1000);
-  const qa = rm.quantiles_given_aimed_at_appearance || rm.quantiles, qf = rm.quantiles_given_flick_needed || rm.quantiles;
-  return {
-    rtAimed: (u) => shift(rtAimed(u), qa) / 1000, rtFlick: (u) => shift(rtFlick(u), qf) / 1000, timeToAim: (u) => tAim(u) / 1000,
-    shareAimed: ta.share_already_aimed_at_appearance,
-  };
-}
-
 // Aim point on an engaged target: the measured crosshair height at the pros' first shots, relative to the head
 // centre (aim.json aim_point, standing / crouched targets), on the target's vertical axis; `zOff` overrides the
 // height above the feet (the exposed part of a covered target, Body._aimHeight).
@@ -106,7 +83,6 @@ export class Body {
   constructor(world, p) {
     this.w = world; this.p = p;
     this.rng = world.rng.body.fork('body' + p.pid);
-    this.hm = world.ctx.human;
     this.cmd = { intent: 'hold', goal: null, mode: 'run', look: null, dir: null, action: null, peek: null };
     this.out = { wx: 0, wy: 0, mode: 'run', fire: null, use: null, reload: false, scope: false };
     // path following
@@ -144,12 +120,14 @@ export class Body {
     if (!tg) return;
     const [x, y, z] = aimPoint(tg);
     const yawErr = Math.abs(wrap(Math.atan2(y - p.y, x - p.x) * R2D - p.yaw));
-    const u = this.rng();
+    const wr = w.weapon(p), cat = wr ? wr.category : null;
     let r;
     if (yawErr < AIMED_DEG) {
-      // already aimed: the pre-aimed adjustment starts after min(0.55 x the measured reaction given aimed, 0.16 s)
-      const rt = this.hm.rtAimed(u);
-      r = { appear: w.t, aimed: true, notice: w.t + Math.min(rt * 0.55, 0.16), amp: yawErr };
+      // already aimed: he perceives the enemy in his crosshair after the measured readiness time of the trigger
+      // (aim.json trigger.readiness_lognormal, fitted with the pull hazard on the pros' first shots); from then on the
+      // target is engaged: the pre-aimed adjustment and the pull hazard start together
+      const ready = w.t + this.am.readiness(true, this.rng, cat);
+      r = { appear: w.t, aimed: true, notice: ready, ready, amp: yawErr };
     } else {
       // a flick is needed: the crosshair starts moving after the measured onset delay (aim.json flick.joint_timing).
       // A crosshair already turning toward the enemy faster than the measured submovement threshold (60 deg/s, the
@@ -161,8 +139,16 @@ export class Body {
     }
     // the trigger: ready to shoot the measured readiness time after the appearance (aim.json trigger, per case); from
     // then on the trigger hazard of the actual crosshair error decides the moment (_trigger)
-    const wr = w.weapon(p);
-    r.ready = w.t + this.am.readiness(r.aimed, this.rng, wr ? wr.category : null);
+    if (r.ready == null) r.ready = w.t + this.am.readiness(false, this.rng, cat);
+    // Nothing the player has not perceived yet moves his crosshair: until he notices the enemy, the free crosshair keeps
+    // the view target it had before the appearance. The brain reads the team memory, which knows the enemy at once, and
+    // may already look elsewhere; that look takes effect once he has noticed him. (Pros keep their crosshair still on
+    // an enemy who appears in it: view speed p50 / p90 7 / 35 deg/s in the first 60 ms of the aimed appearances,
+    // docs/SIM.md "Body".)
+    if (this.lastFreeAng && this.target == null && r.notice > w.t) {
+      const until = Math.max(this.lookHold && this.lookHold.until > w.t ? this.lookHold.until : 0, r.notice);
+      this.lookHold = { until, ang: this.lookHold && this.lookHold.until > w.t ? this.lookHold.ang : this.lastFreeAng };
+    }
     this.react.set(e, r);
   }
 
@@ -410,9 +396,14 @@ export class Body {
     // the view target first (it runs the grenade-reaction state of the behaviour model), then the engaged crosshair
     // (aim.js) or the free crosshair spring
     const d = this._desiredAngles();
-    if (this.target != null && !p.throwing) { this._aimEngaged(dt); return; }
+    if (this.target != null && !p.throwing) { this._aimEngaged(dt); this.lastFreeAng = null; this.lookHold = null; return; }
     this.aimPrev = null;
-    const { ang, engage } = d;
+    let { ang, engage } = d;
+    // the view target held from an appearance until the player notices the enemy (onAppear); a flash turn or a throw
+    // is not held
+    if (this.lookHold && w.t < this.lookHold.until && !d.fast && !p.throwing) ang = this.lookHold.ang;
+    else this.lookHold = null;
+    this.lastFreeAng = ang;
     const fast = d.fast || w.t < this.fastUntil;
     let [ty, tp] = ang;
     // critically damped spring: fast turns (omega 22), crosshair placement (PLACE_OMEGA) otherwise

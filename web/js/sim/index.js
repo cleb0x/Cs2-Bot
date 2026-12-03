@@ -18,7 +18,7 @@ import { makeMovement } from './movement.js';
 import { makeCombat } from './combat.js';
 import { buildSpots } from './spots.js';
 import { World, DT, TICK_HZ } from './world.js';
-import { Body, makeHumanModel } from './body.js';
+import { Body } from './body.js';
 import { makeAimModel } from './aim.js';
 import { RuleBrain } from './rulebrain.js';
 import { LearnedBrain } from './learnedbrain.js';
@@ -109,7 +109,7 @@ export async function loadContext(opts = {}) {
   const ctx = {
     base, fetch: f, map, nav, los, weapons, constants, combat, heatmaps,
     cb: makeCombat(weapons, combat), mv: makeMovement(constants, combat),
-    duel: makeDuel(combat), arrival: arrivalSampler(combat.times), human: makeHumanModel(combat),
+    duel: makeDuel(combat), arrival: arrivalSampler(combat.times),
     aim, aimModel: makeAimModel(aim),
     knowledge: KNOWLEDGE, brainModel: opts.brainModel || null, proRef, utility, decisions, retake, economy,
     movement: movement || null, gait: makeGait(movement),
