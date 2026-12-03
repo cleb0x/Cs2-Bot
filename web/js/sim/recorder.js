@@ -421,7 +421,7 @@ export class Aggregator {
           return { lo, hi, ...quants(z.map((x) => x[1])), hit_rate: z.length ? r3(z.filter((x) => x[6] === 1).length / z.length) : null };
         }),
         // rifle hit rate by shot index within the trigger pull, shots with the target in the 10 deg cone (the pro
-        // value is the 'actual' of aim.json ballistics.calibration.by_shot_index)
+        // value: combat.json hit_prob_by_bullet, the same population: a visible enemy within 10 deg of the crosshair)
         rifle_hit_rate_by_shot_index: [[1, 1], [2, 2], [3, 4], [5, 7], [8, 12], [13, 99]].map(([lo, hi]) => {
           const z = as.filter((x) => x[0] === 'rifle' && x[11] === 1 && x[10] >= lo && x[10] <= hi);
           return { shots: `${lo}-${hi}`, n: z.length, hit_rate: z.length ? r3(z.filter((x) => x[6] === 1).length / z.length) : null };
@@ -538,7 +538,7 @@ export function utilityReference(U, g = 'full_buy') {
 // from data/sim/pro_reference.json (tools/sim_pro_reference.py; group 'full_buy', 'other' or 'all'); body and
 // combat numbers from combat.json; intent label frequencies from docs/BRAIN.md.
 // Pro aim numbers (aim.json, cs2bot/stats/build_aim.py) with the same definitions as the summary's `aim` block.
-export function aimReference(aim) {
+export function aimReference(aim, combat = null) {
   if (!aim || !aim.shots) return null;
   const sh = aim.shots, cal = aim.ballistics && aim.ballistics.calibration;
   return {
@@ -548,7 +548,10 @@ export function aimReference(aim) {
     head_error_deg_first_shot_hits: sh.head_error_deg_first_shot_hits, aim_height_first_shot_standing_target: sh.aim_height_first_shot_standing_target,
     aim_height_first_shot_crouched_target: sh.aim_height_first_shot_crouched_target,
     head_error_deg_first_shot_by_distance: sh.head_error_deg_first_shot_by_distance || null,
-    rifle_hit_rate_by_shot_index: cal ? cal.by_shot_index.map((r) => ({ shots: r.shots, n: r.n, hit_rate: r.actual })) : null,
+    // the bots' population (a visible enemy within 10 deg of the crosshair, combat.json); the ballistic replay's
+    // population (every shot with an enemy within 10 deg of the view, visible or not) hits half as often
+    rifle_hit_rate_by_shot_index: combat && combat.hit_prob_by_bullet ? combat.hit_prob_by_bullet.rifle.map((r) => ({ shots: r.shots, n: r.n, hit_rate: r.hit }))
+      : cal ? cal.by_shot_index.map((r) => ({ shots: r.shots, n: r.n, hit_rate: r.actual })) : null,
     ttk_s: aim.ttk_s || null, shots_per_kill: aim.shots_per_kill || null,
   };
 }
@@ -574,7 +577,7 @@ export function proReference(combat, proRef, group = 'all', utility = null, beha
     behaviour: behaviour ? behaviourReference(behaviour) : null,
     // hitgroup of bullet hurts: head share of all hurts per category (combat.json hs_detail)
     hurt_head_share: Object.fromEntries(Object.entries(combat.hs_detail || {}).filter(([, v]) => v.hitgroup_head_share_of_hurts != null).map(([k, v]) => [k, v.hitgroup_head_share_of_hurts])),
-    aim: aimReference(aim),
+    aim: aimReference(aim, combat),
   };
 }
 

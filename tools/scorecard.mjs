@@ -199,7 +199,7 @@ function buildRun(file, S, proHeat, combat) {
     rows.vector(GA, 'First-shot hit rate by distance', lab, pd.map((r) => { const x = bAt(r); return x && x.n >= 20 ? x.hit_rate : null; }), pd.map((r) => r.hit_rate), 'pts', 'share of first shots that hurt the enemy', null);
     const bs = A.rifle_hit_rate_by_shot_index || [], ps = RA.rifle_hit_rate_by_shot_index || [];
     rows.vector(GA, 'Rifle hit rate by shot index in the pull', ps.map((r) => r.shots), ps.map((r) => { const x = bs.find((z) => z.shots === r.shots); return x && x.n >= 20 ? x.hit_rate : null; }), ps.map((r) => r.hit_rate), 'pts',
-      'bot: target within 10 deg of the crosshair; pro: an enemy within 10 deg of the recorded view (aim.json ballistic replay population)', null);
+      'target within 10 deg of the crosshair, visible (pro: combat.json hit_prob_by_bullet, the annotated-visible enemy alive on the tick before the shot)', null);
     rows.quantiles(GA, 'Time to kill (s)', A.ttk_s, RA.ttk_s, 'first shot of the engagement to the kill, within 1.5 s of the appearance', 's');
     if (RA.shots_per_kill) rows.value(GA, 'Shots per kill', S.shots_per_kill, RA.shots_per_kill.all, 'gun shots / kills; pro: all rounds of the 40 matches (eco rounds included)', 'shots');
   }
