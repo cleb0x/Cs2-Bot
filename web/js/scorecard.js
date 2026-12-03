@@ -156,7 +156,7 @@ export function init(app, root) {
     // groups
     groupsEl.innerHTML = run.groups.map((g) => {
       const ms = run.metrics.filter((m) => m.group === g);
-      const cnt = { close: 0, off: 0, far: 0 }; ms.forEach((m) => { if (cnt[m.status] !== undefined) cnt[m.status]++; });
+      const cnt = { close: 0, off: 0, far: 0 }; ms.forEach((m) => { if (cnt[m.status] !== undefined && (m.evidence || 'independent') === 'independent') cnt[m.status]++; });   // as the headline: independent rows only
       return `<details class="card grp" open><summary><h3>${esc(g)}</h3><span class="gcnt"><span class="st close">${cnt.close}</span><span class="st off">${cnt.off}</span><span class="st far">${cnt.far}</span></span></summary>
         <div class="mhead"><div>Metric</div><div><span class="sw bot"></span>Bot</div><div><span class="sw pro"></span>Pro</div><div>Diff</div><div>Status</div><div>Chart</div></div>
         ${ms.map(metricRow).join('')}</details>`;
