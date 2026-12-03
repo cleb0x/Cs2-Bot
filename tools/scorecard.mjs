@@ -8,6 +8,14 @@ import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
+// no options: --help prints the usage instead of rewriting the outputs; anything else is refused
+{
+  const a = process.argv.slice(2);
+  const usage = 'usage: node tools/scorecard.mjs\n  reads web/data/sim/sim_*.json, web/data/stats/{heatmaps,combat,comms}.json, web/data/sim_replays/index.json and\n' +
+    '  web/data/replays/index.json; writes web/data/sim/scorecard.json and docs/SCORECARD.md (deterministic, no options)';
+  if (a.includes('--help') || a.includes('-h')) { console.log(usage); process.exit(0); }
+  if (a.length) { console.error(`scorecard: unknown argument(s) ${a.join(' ')}\n${usage}`); process.exit(2); }
+}
 const readJSON = async (p) => JSON.parse(await fs.readFile(resolve(root, p), 'utf8'));
 let COMMS = null;   // [team-decisions] web/data/stats/comms.json (pro trades), read in main
 const tryJSON = async (p) => { try { return await readJSON(p); } catch { return null; } };
@@ -559,6 +567,8 @@ function blindTestSection(simIdx, proIdx) {
 The **Pro or bot?** tab plays a ${'25-40'} s clip, drawn with the same \`render.js\` view and the same overlays for both sources (dots, view cones, tracers, smokes, kill feed with weapons only; no weapon or hp labels, no round info), and asks the viewer to guess. After the guess it reveals the source (pro match id and round, or simulator seed) and keeps a running score.
 
 - Pro clips: ${nPro} rounds in \`web/data/replays/\`. Bot clips: ${nSim} rounds in \`web/data/sim_replays/\`, ${source}
+- The tab reads neither folder: \`tools/export_blindtest.py\` copies both sets into \`web/data/blindtest/\` under opaque ids (\`cNNNN.json\`, shuffled \`index.json\` with no source, the same key order and number format, sizes padded to the same buckets, equal numbers of clips from each source) and writes the answers to \`answers.json\`, which the tab fetches only after a guess. Rerun it after \`tools/export_sim_replays.mjs\`.
+- Grenades in flight are drawn the same way for both sources: the tab reconstructs each flash, HE and molotov on its arc from the detonation event, the thrower's track and the measured flight time (\`web/js/nadearcs.js\`), since the replay format has no release event.
 - Both sources are in replay format v1 and were checked against each other in \`tests/scorecard_smoke.mjs\`: 16 Hz, same track and event fields, flag bits, weapon ids in \`weapons.json\`, place names from the pro vocabulary, events limited to the pro vocabulary and pro field sets, 3 s tail after the round end, pids shuffled (pro pids are not grouped by team), random knife skins drawn from the pro knife distribution, dead players with hp 0 / armor 0 / weapon 0, yaw in [-180, 180].
 - Clip windows: length 25-40 s (same rule for both), start drawn uniformly from the round without the first 5 s, at least 6 fire/hurt/kill events inside, and the window never leaves the live part of the round.
 
@@ -657,6 +667,7 @@ md.push('## Regenerate', '', '```',
   'node tools/simulate.mjs --scenario full_round_rifles --rounds 100 --seed 1 --out web/data/sim/sim_rules.json --quiet   # and the learned runs, see docs/SIM.md',
   'node tools/scorecard.mjs',
   'node tools/export_sim_replays.mjs',
+  'python tools/export_blindtest.py                     # web/data/blindtest/ (the clips the tab plays)',
   'NODE_PATH=/opt/node22/lib/node_modules node tests/scorecard_smoke.mjs [--shots docs/img]', '```', '');
 await fs.writeFile(resolve(root, 'docs/SCORECARD.md'), md.join('\n'));
 for (const r of runs) console.log(`${r.id}: ${r.counts.close} close, ${r.counts.off} off, ${r.counts.far} far (${r.counts.total})`);

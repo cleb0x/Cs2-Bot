@@ -1,6 +1,6 @@
 """Pro round-outcome reference for the simulator scorecard -> web/data/sim/pro_reference.json.
 
-    python tools/sim_pro_reference.py      (about 3 minutes; reads the dataset through cs2bot.data.load)
+    python tools/sim_pro_reference.py      (about 3 minutes; reads the dataset through cs2bot.data.load: $CS2_HF_DIR, default $CS2BOT_DATA/hf, cs2bot/paths.py)
     python tools/sim_pro_reference.py --economy-only   (only refresh the 'economy' block, 10 s)
 
 Rounds: the 40 annotated 1k matches (train/val/test), the valid rounds of cs2bot.stats.common.valid_rounds (803).

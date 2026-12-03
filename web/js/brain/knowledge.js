@@ -2,7 +2,7 @@
 // Mirrors cs2bot/brain/knowledge.py + constants.py exactly (tests/brain_parity.mjs checks both).
 // No dependencies; works in browsers and Node.
 //
-//   seen(obs, tgt, los, smokes)          -> boolean (los = loadLOS(...) from ../los.js)
+//   seen(obs, tgt, los, smokes)          -> boolean (los = loadLOS(...) from ../los.js); isBlind(p), BLIND
 //   computeSeenPairs(world, los, smokes) -> [[observer_pid, target_pid], ...]
 //   footstepSounds(world, weapons)       -> [{ pid, x, y, z, kind: 'step' }]
 //   shotSound(player)                    -> { pid, x, y, z, kind: 'shot' }  (call when a player fires a gun)
@@ -30,6 +30,17 @@ export const K = Object.freeze({
   call_delay_s: 0.8125,        // callout delay (s), measured: cs2bot/stats/build_comms.py -> web/data/stats/comms.json
   spawn_centroid: { T: [-756.0, -791.1, 111.0], CT: [257.3, 2415.2, -120.5] },
 });
+
+// Flash blindness (cs2bot/brain/constants.py BLIND_*; the simulator's rule, docs/SIM.md "Grenades"): an observer sees
+// nobody while his remaining blind time is more than see_frac of that flash's total and the flash lasted at least min_s.
+// Not in K: the shipped model.json constants predate the rule (knowledge_version 1, docs/BRAIN.md).
+export const BLIND = Object.freeze({ see_frac: 0.3, min_s: 1.2, knowledge_version: 2 });
+
+// p.flash = remaining blind seconds; p.flash_total (CONTRACTS world) or p.flashTotal (simulator) = that flash's total
+export function isBlind(p) {
+  const f = +p.flash || 0, tot = +(p.flash_total ?? p.flashTotal ?? 0) || 0;
+  return f > 0 && tot >= BLIND.min_s && f > BLIND.see_frac * tot;
+}
 
 const DEG = Math.PI / 180;
 
@@ -60,10 +71,12 @@ export function smokeBlocked(ax, ay, az, bx, by, bz, smokes) {
   return false;
 }
 
-// seen(observer, target): both alive; no eye->body-point segment touches a smoke; some body point is in
-// the frustum with a clear static line of sight. `los.visible(ax,ay,az,bx,by,bz)` (web/js/los.js).
+// seen(observer, target): both alive; the observer is not flash-blinded (isBlind); no eye->body-point segment touches
+// a smoke; some body point is in the frustum with a clear static line of sight. `los.visible(ax,ay,az,bx,by,bz)`
+// (web/js/los.js).
 export function seen(obs, tgt, los, smokes) {
   if (!obs.alive || !tgt.alive) return false;
+  if (isBlind(obs)) return false;
   const ex = obs.x, ey = obs.y, ez = obs.z + (obs.ducking ? K.eye_duck : K.eye_stand);
   const offs = tgt.ducking ? K.body_z_duck : K.body_z_stand;
   if (smokes && smokes.length) {

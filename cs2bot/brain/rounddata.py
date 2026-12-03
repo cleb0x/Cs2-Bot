@@ -201,7 +201,8 @@ def world_at(rd: Round, i: int) -> dict:
             hp=int(a["health"][i, j]), armor=int(a["armor_value"][i, j]), helmet=bool(a["has_helmet"][i, j]),
             weapon_id=int(a["active_weapon_id"][i, j]), alive=bool(a["player_alive"][i, j]),
             has_bomb=bool(a["has_bomb"][i, j]), has_defuser=bool(a["has_defuser"][i, j]),
-            flash=float(a["flash"][i, j]), ducking=bool(a["ducking"][i, j]), walking=bool(a["walk"][i, j]),
+            flash=float(a["flash"][i, j]), flash_total=float(a["flash_duration"][i, j]) if a["flash"][i, j] > 0 else 0.0,
+            ducking=bool(a["ducking"][i, j]), walking=bool(a["walk"][i, j]),
             scoped=bool(a["is_scoped"][i, j]), grounded=bool(a["grounded"][i, j]),
         ))
     st = C.BOMB_STATES[int(rd.bomb_state[i])]

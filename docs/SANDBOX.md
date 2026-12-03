@@ -4,9 +4,13 @@ The Sandbox tab (`web/js/sandbox.js`, `web/js/sandbox/`) runs the simulator of `
 
 ![A mid-round fight with sight lines and the thoughts panel](img/sandbox_round.png)
 
+![A T flash in flight from TopofMid toward Middle (full_round_rifles, seed 4, 14.0 s; the thrower P3 selected, the view zoomed on the arc): the dashed arc it has flown and the flash, 0.98 s before it pops](img/sandbox_grenade.png)
+
 ## Running
 - **Scenario** picker (from `data/scenarios/index.json`, description underneath), **Seed**, **Random** seed, **Reset** (restart, R). Same scenario + same seed = same round.
-- Play/pause (space), **Step tick** (1/64 s, `.`), **Step decision** (to the next 8 Hz brain decision, `N`), speed 0.25x-8x (arrow keys). The sim runs in fixed 64 Hz ticks scaled by speed. With the learned brain a tick can cost 12 ms, so the effective speed is capped per frame (the label "effective 6.2x (CPU cap)" appears); no frame blocks the UI more than about 50 ms (test: max frame 7 ms rules, 47 ms learned).
+- Play/pause (Space; a focused checkbox or button keeps Space for itself, a held Space toggles once, typing in the seed field never toggles), **Step tick** (1/64 s, `.`), **Step decision** (to the next 8 Hz brain decision, `N`), speed 0.25x-8x (arrow keys). The sim runs in fixed 64 Hz ticks scaled by speed. With the learned brain a tick can cost 12 ms, so the effective speed is capped per frame (the label "effective 6.2x (CPU cap)" appears); no frame blocks the UI more than about 50 ms (test on an idle machine: max frame 7 ms rules, 47 ms learned).
+- One animation loop runs only while the tab is shown: switching to another tab stops it (and pauses), coming back starts one again.
+- Grenades in flight (flash, HE, molotov) are drawn on their arcs: a dot filled by kind (flash white, HE red, molotov orange) with a ring in the thrower's team colour and the arc flown so far dashed (`sim.state().projectiles`, from the simulator's ballistic flight, docs/SIM.md "Grenades"). Smokes have no flight in the simulator and appear when they pop.
 - The HUD shows the alive counts, the round clock and the C4 timer / plant / defuse progress. At the end a banner shows winner and reason with **Replay round** (same seed) and **Next round (new seed)**.
 - **Brains** per team: *Pro-stats rules* (default) or *Learned model (smoke test)*. The smoke model is untrained: its bots walk real corridors but rarely execute, and the real model will be dropped in (`web/data/brain/model.json`) after training. Switching mid-round swaps that team's brain live. The warning badge shows next to the selector and in the thoughts panel.
 
@@ -26,7 +30,7 @@ Pick **Full match (economy)** at the end of the scenario list. The Sandbox then 
 ## Thoughts (click a bot)
 ![The 10 HP question](img/sandbox_ten_hp.png)
 
-Intent bars (hold, peek, push, fall back, rotate, plant, defuse) with the picked intent, survive probability, team win estimate, goal, look yaw, aim target, who it sees and hears, the team plan and a list of what the team knows about each enemy. Map overlays (checkboxes under the map):
+Intent bars (hold, peek, push, fall back, rotate, plant, defuse) with the picked intent, survive probability, team win estimate, goal, look yaw, aim target, who it sees and hears, the team plan (for T: the copied pro round, the phase and the predicted entry onto the site, or "no entry predicted" when the plan's commit clock finds none within the round) and a list of what the team knows about each enemy. Map overlays (checkboxes under the map):
 
 | Overlay | Meaning |
 |---|---|
@@ -55,6 +59,8 @@ Paused; every change restarts the round from this setup and the thoughts refresh
 **Export JSON** downloads `cs2bot_scenario_<name>.json` (schema in `docs/SIM.md`, brains included). **Import JSON** loads such a file (errors are shown, nothing breaks). To ship one with the site, drop the file in `web/data/scenarios/` and add it to `index.json`. The current custom scenario is autosaved in `localStorage` (key `cs2bot.sandbox.custom.v1`) and offered as "Custom scenario (autosaved)"; without storage everything still works and the UI says "not saved".
 
 ## Tests
-`NODE_PATH=/opt/node22/lib/node_modules node tests/sandbox_smoke.mjs [--shots docs/img]` (about a minute; it prints the number of checks it ran): full round at 8x, ten_hp sliders with both brains, editor drag/add/remove/bomb/export/import, learned brain, phone overflow, no storage, and the Full match mode (scoreboard, pistol round buys, the money breakdown after a round, Next round by click and automatically, no editor during a match, back to a scenario, 390 px without horizontal overflow). `--shots` writes the five images (deviceScaleFactor 2).
+`NODE_PATH=/opt/node22/lib/node_modules node tests/sandbox_smoke.mjs [--shots docs/img]` (about a minute; it prints the number of checks it ran): full round at 8x, ten_hp sliders with both brains, editor drag/add/remove/bomb/export/import, learned brain, phone overflow, no storage, the Full match mode (scoreboard, pistol round buys, the money breakdown after a round, Next round by click and automatically, no editor during a match, back to a scenario, 390 px without horizontal overflow), a grenade in flight in the state and on the map at desktop and phone width, Space on a focused checkbox / held / in the seed field, and the loop stopping when the tab is hidden and restarting once when shown. `--shots` writes the seven images (deviceScaleFactor 2); the grenade figures select the thrower, zoom the map onto the arc flown so far, show the round's seed in the seed field, and capture the whole page (desktop) or the map column (phone). The frame-time checks (50 ms) fail on a loaded machine (load average 6-11 on 4 CPUs during this pass: rules 94-267 ms, learned 62-465 ms, also on main before the pass: 39 / 307 ms; at the final check, load average 5-6: max frame 27-147 ms and learned 61-85 ms in five runs on this branch, 25-54 ms and 40-91 ms in three runs on main `92b8981`); they are wall-clock checks. It also checks the Thoughts card's team plan text without a browser (an entry predicted beyond the round's end reads "no entry predicted").
+
+![The same flash in flight on a phone (390 px; seed 4, 14.0 s, the view zoomed on the arc)](img/sandbox_grenade_mobile.png)
 
 ![Phone width](img/sandbox_mobile.png)

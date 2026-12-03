@@ -106,7 +106,7 @@ def match_list(splits, limit=None, matches=None, include_extra=False):
 
 def load_manifest(out: Path = OUT) -> dict:
     p = out / "manifest.json"
-    return json.loads(p.read_text()) if p.exists() else {"feature_version": C.FEATURE_VERSION, "matches": {}}
+    return json.loads(p.read_text()) if p.exists() else {"feature_version": C.FEATURE_VERSION, "knowledge_version": C.KNOWLEDGE_VERSION, "matches": {}}
 
 
 def main(argv=None) -> int:
@@ -122,8 +122,8 @@ def main(argv=None) -> int:
     out = Path(args.out)
     (out / "features").mkdir(parents=True, exist_ok=True)
     man = load_manifest(out)
-    if man.get("feature_version") != C.FEATURE_VERSION:
-        man = {"feature_version": C.FEATURE_VERSION, "matches": {}}
+    if man.get("feature_version") != C.FEATURE_VERSION or man.get("knowledge_version", 1) != C.KNOWLEDGE_VERSION:
+        man = {"feature_version": C.FEATURE_VERSION, "knowledge_version": C.KNOWLEDGE_VERSION, "matches": {}}
     todo = match_list(args.splits, args.limit, args.matches, args.include_extra)
     print(f"{len(todo)} matches -> {out}", flush=True)
     for mid, split in todo:

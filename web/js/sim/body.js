@@ -12,6 +12,7 @@ import { aimError, aimPoint, wrap180 } from './geom.js';
 import { quantileFn } from './rng.js';
 import { AimController } from './aim.js';
 import { HEAD_Z, CROUCH_DROP, rayPlayers, inaccuracy, weaponMode } from './ballistics.js';
+import { inDefuseRange } from './world.js';
 
 const D2R = Math.PI / 180, R2D = 180 / Math.PI, DT = 1 / 64;
 const wrap = wrap180;
@@ -261,8 +262,9 @@ export class Body {
     const w = this.w, p = this.p;
     const vis = w.sees.get(p.pid) || new Set();
     if (this.target != null && !vis.has(this.target)) {
-      const tg = w.byPid.get(this.target);
-      if (tg && tg.alive) this.lost = { pid: this.target, x: tg.x, y: tg.y, z: tg.z, t: w.t };
+      // where he last saw him (the position at the last tick the target was in his sight, not where he is now)
+      const tg = w.byPid.get(this.target), at = this.targetSeenAt;
+      if (tg && tg.alive && at && at.pid === this.target) this.lost = { pid: this.target, x: at.x, y: at.y, z: at.z, t: w.t };
       else this.lost = null;
       this._releaseTail('lost');
       this.target = null; this.pull = null; this.shotPlan = null; this._endStrafe();
@@ -295,6 +297,7 @@ export class Body {
         this.aimPrev = ty;
       }
     }
+    if (this.target != null) { const tg = w.byPid.get(this.target); this.targetSeenAt = { pid: this.target, x: tg.x, y: tg.y, z: tg.z }; }
   }
 
   // the brain's view target, unless it would look into a flash the player knows is about to pop (a due flash plan):
@@ -613,7 +616,7 @@ export class Body {
     const w = this.w, p = this.p;
     if (this.cmd.action === 'plant') return p.has_bomb && !!w.ctx.spots.plantSite(p.x, p.y, p.z) && (!this.path || this.arrived || this.remainingPath() < 24);
     const b = w.bomb;
-    return b.state === 'planted' && (p.x - b.x) ** 2 + (p.y - b.y) ** 2 < 50 * 50;
+    return b.state === 'planted' && inDefuseRange(p, b);     // the world's defuse range (one rule, world.js)
   }
 
   // Strafes between pulls: a strafe starts at the measured rate per second of between-pull time after the first pull
@@ -773,11 +776,12 @@ export class Body {
     return { p: 1 - Math.exp(-lam * DT), s };
   }
 
-  // the view at the moment s of this tick (0 = the previous tick's view, 1 = this tick's)
+  // the view at the moment s of this tick (0 = the previous tick's view, 1 = this tick's); s also orders the tick's
+  // shots of all players (world.js step: CS2 resolves them by their sub-tick time)
   _subtickView(s) {
     const p = this.p, pv = this.prevView;
     if (!pv) return null;
-    return { yaw: wrap(pv.yaw + s * wrap(p.yaw - pv.yaw)), pitch: pv.pitch + s * (p.pitch - pv.pitch) };
+    return { yaw: wrap(pv.yaw + s * wrap(p.yaw - pv.yaw)), pitch: pv.pitch + s * (p.pitch - pv.pitch), s };
   }
 
   // a living teammate on the line of sight from the eye along the view, closer than the target

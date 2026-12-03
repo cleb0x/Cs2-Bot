@@ -1,0 +1,157 @@
+{
+ "version": 1,
+ "source": "cs2bot/stats/build_bomb_checks.py",
+ "definitions": "    python -m cs2bot.stats.build_bomb_checks [--jobs 2]\n\nTwo rules of world.js are checked here, on the 40 annotated matches (train + val + test; no model is fitted, so\nnothing is held out):\n\nDefuse range (world.js DEFUSE_RANGE, inDefuseRange): the defuser's distance to the planted bomb at `bomb_defused`\n(every defuse) and at `bomb_begindefuse` (only some matches record it). The bomb position is the planter's position\nat the round's last `bomb_planted` before the event; the defuser's position is the event's, or his tick row when the\nevent has none. 2-D distance and dz (defuser minus bomb).\n\nC4 blast (world.js c4Blast): the blast hurts are the `player_hurt` events with no attacker within 2 s (128 ticks)\nafter `bomb_exploded` in the same round (the pro data records them 0.4-0.9 s after the explosion, so a cut at the\nexplosion tick misses them). For each: dmg_health, dmg_armor, the victim's health and armor on his last tick row\nbefore the hurt and his last row up to 3 ticks after it, alive or not after it, his team, and his 3-D distance to\nthe bomb (the planter's position at the plant, as above). Reported: the counts (plants, explosions, hurts,\nexplosions with a hurt, hurts with dmg_armor > 0, blast deaths by side), the hurt delay, armor before / after for\nthe survivors, and the median health damage of the armored survivors by distance band next to what world.js\nc4Blast (CS:GO formula: 500 damage, Gaussian sigma 1750 / 3 u, armor halves) gives at the band's centre.",
+ "defuse": {
+  "bomb_begindefuse": {
+   "n": 26,
+   "matches": 5,
+   "quantiles": [
+    0.0,
+    0.1,
+    0.5,
+    0.9,
+    0.99,
+    1.0
+   ],
+   "d2": [
+    33.2,
+    38.1,
+    59.3,
+    61.5,
+    61.8,
+    61.9
+   ],
+   "dz": [
+    -2.8,
+    -2.3,
+    -0.0,
+    0.2,
+    2.4,
+    2.6
+   ],
+   "abs_dz_max": 2.8
+  },
+  "bomb_defused": {
+   "n": 98,
+   "matches": 32,
+   "quantiles": [
+    0.0,
+    0.1,
+    0.5,
+    0.9,
+    0.99,
+    1.0
+   ],
+   "d2": [
+    0.0,
+    31.5,
+    59.7,
+    61.6,
+    62.0,
+    62.0
+   ],
+   "dz": [
+    -55.7,
+    -2.0,
+    -0.0,
+    2.7,
+    31.2,
+    55.5
+   ],
+   "abs_dz_max": 55.7
+  }
+ },
+ "c4_blast": {
+  "plants": 436,
+  "explosions": 137,
+  "explosions_with_hurt": 109,
+  "hurts": 206,
+  "hurts_dmg_armor_gt0": 0,
+  "hitgroups": {
+   "generic": 206
+  },
+  "delay_ticks": {
+   "p10": 28.5,
+   "p50": 38.5,
+   "p90": 55.0
+  },
+  "hurts_with_tick_rows": 206,
+  "deaths": {
+   "total": 14,
+   "T": 11,
+   "CT": 3
+  },
+  "survivors": {
+   "total": 192,
+   "armored": 184,
+   "armored_lost_armor": 0,
+   "unarmored": 8
+  },
+  "armored_survivors_by_distance": [
+   {
+    "lo": 0,
+    "hi": 1300,
+    "n": 10,
+    "median_dmg_health": 86.5,
+    "c4blast_at_centre": 134.4
+   },
+   {
+    "lo": 1300,
+    "hi": 1500,
+    "n": 38,
+    "median_dmg_health": 18.0,
+    "c4blast_at_centre": 14.0
+   },
+   {
+    "lo": 1500,
+    "hi": 1700,
+    "n": 37,
+    "median_dmg_health": 21.0,
+    "c4blast_at_centre": 5.8
+   },
+   {
+    "lo": 1700,
+    "hi": 1900,
+    "n": 32,
+    "median_dmg_health": 22.0,
+    "c4blast_at_centre": 2.1
+   },
+   {
+    "lo": 1900,
+    "hi": 2100,
+    "n": 20,
+    "median_dmg_health": 25.5,
+    "c4blast_at_centre": 0.7
+   },
+   {
+    "lo": 2100,
+    "hi": 2400,
+    "n": 20,
+    "median_dmg_health": 41.0,
+    "c4blast_at_centre": 0.1
+   },
+   {
+    "lo": 2400,
+    "hi": 3500,
+    "n": 27,
+    "median_dmg_health": 15.0,
+    "c4blast_at_centre": 0.0
+   }
+  ],
+  "formula": {
+   "damage": 500.0,
+   "sigma": 583.33,
+   "armor_factor": 0.5,
+   "source": "world.js c4Blast (CS:GO)"
+  }
+ },
+ "matches": {
+  "train": 30,
+  "val": 5,
+  "test": 5
+ },
+ "seconds": 22.1,
+ "license": "CC BY-NC 4.0 (non-commercial); derived from third-party data, see NOTICE",
+ "attribution": "Pro match data: CounterStrike-Dataset by Anirudhh Ramesh (CC BY-NC 4.0), https://huggingface.co/datasets/ArnieRamesh/CounterStrike-Dataset; map data: awpy-data; Counter-Strike 2 and Dust2 are Valve's."
+}

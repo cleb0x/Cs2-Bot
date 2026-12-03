@@ -1,11 +1,13 @@
 // Adapter around the learned brain (web/js/brain, docs/BRAIN.md): brain.decide() every 8 ticks (8 Hz) per team,
 // staggered (T on ticks = 0 mod 8, CT on ticks = 4 mod 8) so that at most one ~12-17 ms forward runs per tick.
 // Mapping to the body: move { dir_deg, mode } -> direct wish direction (the nav mesh slides it along walls),
-// look_yaw -> crosshair placement, intent_pick 'plant' / 'defuse' -> the action when it is possible there.
+// look_yaw -> crosshair placement, intent_pick 'plant' -> the plant when in a plant zone, 'defuse' -> walk to the planted
+// bomb and defuse within the world's defuse range.
 // Shooting is the body's engagement layer (same as for the rule brain). The shipped model.json is a
 // SMOKE-TEST model (brain.smoke === true): weak decisions are expected until the real training run.
 
 import { R2D } from './geom.js';
+import { inDefuseRange } from './world.js';
 
 export class LearnedBrain {
   constructor(world, team, model, opts = {}) {
@@ -28,7 +30,11 @@ export class LearnedBrain {
     const w = this.w;
     if (this.last && (w.tick - this.offset) % this.every !== 0) return;
     const t0 = typeof performance !== 'undefined' ? performance.now() : Date.now();
-    const out = this.model.decide(w, w.memory[this.team], { sample: this.sample, rng: this.rng });
+    // the model reads the world through the team's view of it: the bomb as the team can know it (world.bombView; the
+    // features mask the rest anyway), its own players and its memory (docs/BRAIN.md features)
+    if (!this.view || this.view.__w !== w) this.view = Object.create(w, { __w: { value: w } });
+    this.view.bomb = w.bombView(this.team);
+    const out = this.model.decide(this.view, w.memory[this.team], { sample: this.sample, rng: this.rng });
     const dt = (typeof performance !== 'undefined' ? performance.now() : Date.now()) - t0;
     this.ms.n++; this.ms.total += dt; this.ms.max = Math.max(this.ms.max, dt);
     this.last = out;
@@ -50,7 +56,14 @@ export class LearnedBrain {
     else cmd.dir = null;
     if (d.move) cmd.mode = d.move.mode === 'stop' ? 'run' : d.move.mode;
     if (d.intent_pick === 'plant' && p.has_bomb && w.ctx.spots.plantSite(p.x, p.y, p.z)) { cmd.action = 'plant'; cmd.dir = null; }
-    if (d.intent_pick === 'defuse' && p.team === 'CT' && w.bomb.state === 'planted' && Math.hypot(p.x - w.bomb.x, p.y - w.bomb.y) < 62) { cmd.action = 'defuse'; cmd.dir = null; }
+    // 'defuse' (the label: a CT within 120 u of the planted bomb holding use, docs/BRAIN.md): walk to the bomb and hold use
+    // once the body is within the world's defuse range (world.js inDefuseRange, shared by the world and the body; the
+    // former 62 u check here against the body's 50 u left the CT standing between the two)
+    const bomb = w.bombView(this.team);
+    if (d.intent_pick === 'defuse' && p.team === 'CT' && bomb.state === 'planted') {
+      cmd.action = 'defuse'; cmd.dir = null;
+      if (!inDefuseRange(p, bomb)) cmd.goal = { x: bomb.x, y: bomb.y, z: bomb.z };
+    }
     return cmd;
   }
 

@@ -20,7 +20,7 @@ Tabs (`web/index.html`): **Replay** (pro rounds from `data/replays/`), **Heatmap
 Round picker, play/pause, speed 0.25x-8x, scrubber with kill/plant/defuse markers (click to jump), kill feed
 (weapon display name, headshot icon), per-team player cards (HP, armor, weapon, C4), click a player (map or card) for details
 (place callout, speed, position, yaw/pitch, decoded flags), Follow mode, 16 Hz frames interpolated (yaw wraps at 360).
-Smokes last until `smoke_end` or 18 s, molotovs until `molotov_end` or 7 s. Wheel/pinch zoom, drag pan, double-click zoom.
+Smokes last until `smoke_end` or 18 s, molotovs until `molotov_end` or 7 s. Grenades in flight (flash, HE, molotov) are reconstructed from their detonation events (`web/js/nadearcs.js`, also used by the Pro or bot? tab for both sources): the simulator's ballistic arc from the thrower's eye at the release to the detonation point, the release being the detonation minus the measured flight time (flash 1.61 s, HE 1.62 s, molotov min(2, 0.7 + d / 1050) s; `utility.json` `flight_s`); the replay format has no release event, and bounces are not reconstructed. Wheel/pinch zoom, drag pan, double-click zoom.
 
 **Sight lines** (toggle): loads `web/js/los.js` lazily (`loadLOS('assets/de_dust2/geometry.bin')`) and draws a green line between a T and a CT
 when both are inside each other's 106 degree FOV, `visible()` is true between eye points (z+64), and no active smoke lies within 144 u of the
@@ -41,6 +41,7 @@ Canvas must be sized by CSS; the view tracks size and devicePixelRatio itself (R
 ```
 players:  [{ pid, team:'T'|'CT', x, y, z, yaw, hp, armor, alive, weapon:'ak47' (short label), flags (bitmask, 16=bomb, 64=flashed), label:'P3', highlight }]
 smokes:   [{ x, y, z, r=144, t_left }]      molotovs: [{ x, y, r=120 }]      flashes: [{ x, y, t_left, dur, r }]
+projectiles: [{ kind:'flash'|'he'|'molotov', team, x, y, z, t_left, arc:[[x,y]..] }]   // grenades in flight: dot by kind, ring in team colour, dashed arc flown so far
 bomb:     { x, y, state: 'planted'|'dropped'|'defused'|'exploded'|'carried' }
 events:   [{ kind:'kill', ax, ay, vx, vy, age, ttl, team, hs } | { kind:'shot', x, y, yaw, len, age, ttl, team } | { kind:'burst', x, y, r, age, ttl }]   // age/ttl in seconds, fade by age/ttl
 overlays: { heatmap:{ values, nx, ny, cell_px, alpha, colormap:'inferno'|'viridis', normalize },
