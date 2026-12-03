@@ -99,7 +99,10 @@ try {
     const b10 = await bars(page);
     await setRange(page, '#sandbox .ask-hp', 100); await waitFrames(page, 4);
     const b100 = await bars(page);
-    check('HP slider changes the intent bars', Math.abs(b10.hold - b100.hold) > 0.03 || Math.abs(b10.fall_back - b100.fall_back) > 0.03, `hold ${b10.hold}->${b100.hold}, fall_back ${b10.fall_back}->${b100.fall_back}`);
+    // the slider must reach the model: the whole bar set moves (the plan-aware model's own HP effect here is a few points,
+    // as the pros' hold / fall back differ by 2-3 points between HP <= 20 and > 70 in the same situations, docs/SIM.md)
+    const dHp = Object.keys(b10).reduce((s, k) => s + Math.abs(b10[k] - (b100[k] ?? 0)), 0);
+    check('HP slider changes the intent bars', dHp > 0.02, `hold ${b10.hold}->${b100.hold}, fall_back ${b10.fall_back}->${b100.fall_back}, total change ${dHp.toFixed(3)}`);
     await setRange(page, '#sandbox .ask-hp', 10);
     // [team-decisions] the choices are measured (docs/SIM.md): more time makes the pros' hold more likely, and little time
     // left raises the team's measured save chance (retake.json), shown in the team plan

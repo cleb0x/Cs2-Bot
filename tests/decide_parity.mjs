@@ -1,6 +1,7 @@
 // Python <-> JS parity of the measured decisions (cs2bot/brain/decisions.py <-> web/js/sim/decide.js):
 // features from the same world + memory snapshot + recent events (tolerance 1e-5) and the model's probabilities
-// (tolerance 1e-5), on real decisions of val match 2762714ec0; plus the knowledge view of the snapshot.
+// (tolerance 1e-5), on real decisions of val match 2762714ec0 (with the plan facts of the player's team); plus the
+// knowledge view of the snapshot.
 // Fixture: python -m cs2bot.brain.decide_fixtures   (regenerate after every export of web/data/brain/decisions.json)
 // Run:     node tests/decide_parity.mjs
 import fs from 'node:fs';
@@ -21,9 +22,9 @@ const doc = JSON.parse(txt);
 const D = makeDecider(doc, { weapons });
 assert.deepEqual(D.M.names, fx.names, 'feature names');
 const TOL = 1e-5;
-let maxF = 0, maxP = 0, nContact = 0, nView = 0;
+let maxF = 0, maxP = 0, nContact = 0, nView = 0, nPlan = 0;
 for (const [i, c] of fx.cases.entries()) {
-  const raw = rawFromSnapshot(c.world, c.memory, c.side, c.pid, c.recent);
+  const raw = rawFromSnapshot(c.world, c.memory, c.side, c.pid, c.recent, c.plan || null);
   const f = featuresFromRaw(raw, D.M);
   assert.equal(f.x.length, c.features.length);
   for (let k = 0; k < f.x.length; k++) {
@@ -33,6 +34,7 @@ for (const [i, c] of fx.cases.entries()) {
   }
   assert.equal(f.contact, c.contact, `case ${i}: contact`);
   if (f.contact) nContact++;
+  if (c.plan && (c.plan.T_left || c.plan.T_entered || c.plan.CT_rot)) nPlan++;
   const p = D.probs(f.x);
   for (let k = 0; k < INTENTS.length; k++) { const d = Math.abs(p[k] - c.probs[k]); maxP = Math.max(maxP, d); assert.ok(d <= TOL, `case ${i} prob ${INTENTS[k]}: ${p[k]} vs ${c.probs[k]}`); }
   // the memory rebuilt from the snapshot gives the same view as the snapshot itself
@@ -58,5 +60,5 @@ for (const e of retake.t_model.examples) {
   assert.ok(Math.abs(p - e.p_save) < 1e-5, `T save ${JSON.stringify(e)}: JS ${p}`);
 }
 console.log(`save parity: ${retake.examples.length} CT + ${retake.t_model.examples.length} T examples, max |diff| ${maxR.toExponential(2)}`);
-console.log(`decide parity: ${fx.cases.length} decisions (${nContact} in contact), ${fx.names.length} features, max |diff| features ${maxF.toExponential(2)}, probabilities ${maxP.toExponential(2)}; ${nView} view entries equal`);
+console.log(`decide parity: ${fx.cases.length} decisions (${nContact} in contact, ${nPlan} executing / on the site / rotating), ${fx.names.length} features, max |diff| features ${maxF.toExponential(2)}, probabilities ${maxP.toExponential(2)}; ${nView} view entries equal`);
 console.log('decide parity OK');

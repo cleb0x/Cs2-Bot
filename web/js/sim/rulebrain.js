@@ -14,7 +14,7 @@
 import { makeDuel, findPeekSpot, findCoverSpot, likelyAngle, appearancePoint, sigmoid } from './tactics.js';
 import { R2D, wrap180 } from './geom.js';
 import { UtilityPlanner } from './utility.js';
-import { makeDecider, RecentEvents, intentProbs, sampleIntent, tradeTarget, retakeSaveProb, tSaveProb } from './decide.js';   // [team-decisions]
+import { makeDecider, RecentEvents, intentProbs, sampleIntent, tradeTarget, retakeSaveProb, tSaveProb, keepProb } from './decide.js';   // [team-decisions] [plan-decisions]
 import { CTPlan, winProb as measuredWinProb, survive as measuredSurvive, viewOf } from './ctplan.js';   // [ct-plans]
 import { PostPlant } from './postplant.js';   // [postplant]
 import { TPlanner } from './tplan.js';   // [t-plans]
@@ -40,7 +40,7 @@ export const SITE_APPROACH = {
 // trades: a teammate killed within r u in the last s seconds, killer known -> peek bonus
 const TRADE = { r: 1000, s: 2.5, peek: 2.2 };
 const DECIDE_EVERY = 8;      // ticks (8 Hz)
-const COMMIT_S = 2.0;        // [team-decisions] commitment = the intent label window (docs/BRAIN.md, constants.INTENT_WINDOW)
+const COMMIT_S = 2.0;        // [team-decisions] commitment of a decisions.json without a measured `commit` (version 1): the label window
 
 export class RuleBrain {
   constructor(world, team, opts = {}) {
@@ -326,7 +326,15 @@ export class RuleBrain {
     const dec = intentProbs(this, p, m, plan, info);
     const probs = dec.probs;
     let pick = m.intent;
-    const fresh = dec.mode === 'plan' || m.mode !== dec.mode || w.t >= m.commitUntil || !(probs[pick] > 0) || plan.force || dec.event;
+    // [plan-decisions] the commitment is measured (decide.js keepProb, decisions.json `commit`): in contact he keeps his
+    // current intent (also the plan's when he enters contact) with the pros' per-step probability, which falls when he
+    // sees a new enemy, is hit or a teammate dies near him; an impossible intent or a finished peek is chosen afresh
+    const CM = this.decider && this.decider.M.commit;
+    const dtDec = m.lastDec != null ? Math.min(1, w.t - m.lastDec) : DECIDE_EVERY / 64;
+    m.lastDec = w.t;
+    const fresh = CM
+      ? dec.mode === 'plan' || !(probs[pick] > 0) || plan.force || !!(dec.ev && dec.ev.peek) || this.rng() >= keepProb(CM, dtDec, w.t - m.since, dec.ev)
+      : dec.mode === 'plan' || m.mode !== dec.mode || w.t >= m.commitUntil || !(probs[pick] > 0) || plan.force || dec.event;
     if (fresh) {
       pick = plan.force ? plan.intent : dec.mode === 'plan' ? plan.intent : this.sampleIntent ? sampleIntent(probs, this.rng) : argmaxKey(probs);
       if (pick !== m.intent) { m.since = w.t; m.cover = null; m.holdHere = null; }
@@ -358,6 +366,13 @@ export class RuleBrain {
   }
 
   // The plan's intent for this player: { intent, goal, look, mode, action, force }
+  // [plan-decisions] the plan facts of his own team the measured decision model reads (decide.js intentProbs): T - the
+  // copied plan's target, release and first entry (tplan.js facts); CT - his rotation (ctplan.js rotationFacts)
+  planFacts(p, m) {
+    if (this.team === 'T') return this.tplan ? this.tplan.facts(p) : null;
+    return this.ct && typeof this.ct.rotationFacts === 'function' ? this.ct.rotationFacts(p, m) : null;
+  }
+
   _planIntent(p, m, info) {
     const w = this.w;
     if (this.team === 'T') return this._planT(p, m, info);
