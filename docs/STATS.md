@@ -8,9 +8,29 @@ python -m cs2bot.stats.build_combat        # web/data/stats/combat.json     (72 
 python -m cs2bot.stats.make_figures        # docs/img/stats_*.png
 python -m pytest tests/test_stats.py
 ```
-Per-match raw samples are cached in `$CS2BOT_DATA/processed/stats/{heat,combat}/` (`--no-cache` recomputes). Total runtime from scratch: about 2 to 3 min of CPU on 4 cores for the three builders (utility alone about 30 s), more under load. `--extra` adds the 200 unannotated matches (off by default; visibility-based numbers skip them; only checked on one match, not run at scale).
+Per-match raw samples are cached in `$CS2_STATS_CACHE/{heat,combat,utility,behaviour,movement,tplans}/` (default `$CS2BOT_DATA/processed/stats/`; `--no-cache` recomputes). Every cache stores the round list it was built for and is rebuilt when `common.valid_rounds` gives another one, so a loader change cannot leave a stale cache behind. Total runtime from scratch: about 2 to 3 min of CPU on 4 cores for the three builders (utility alone about 30 s), more under load. `--extra` adds the 200 unannotated matches (off by default; visibility-based numbers skip them; only checked on one match, not run at scale).
 
-Rounds used by the shipped JSON files: 768 (train 606, val 89, test 73), built before the loader fixes; the test match `42c82cacb8` contributed nothing then. `common.valid_rounds` now keeps every round whose 10 team players have no null rows from freeze end on (803 rounds: train 626, val 90, test 87, including all of `42c82cacb8`), so a rebuild of `web/data/stats/` gives slightly different numbers; the files have not been regenerated yet. `t = 0` is the `round_freeze_end` tick; teams come from `rounds().teams`; alive = `player_alive`. Only the live window (freeze end to `round_end`) is used. Every method is also described, in one or two sentences, in `combat.json` -> `notes`.
+**Rounds.** `common.valid_rounds` keeps every round whose 10 team players have no null rows from freeze end on and whose `round_end` comes after freeze end: 803 rounds (train 626, val 90, test 87) of the 40 matches. Before the loader fixes of PR #16 several files were built on 768 rounds (train 606, val 89, test 73; the test match `42c82cacb8` contributed nothing) or on a movement cache with 766. Every file was checked against the loader and the stale ones rebuilt from fresh caches (`--no-cache`) in the integration pass:
+
+| File | Builder | Rounds before | Rounds now | Note |
+|---|---|---|---|---|
+| `combat.json` | `build_combat` | 768 | 803 (626 / 90 / 87) | + `groups` (full buy 364, other 439) |
+| `heatmaps.json` | `build_heatmaps` | 768 | 803 | + `groups.full_buy` maps (364 rounds) |
+| `utility.json` | `build_utility` | 768 (full buy 349) | 803 (full buy 364) | |
+| `behaviour.json` | `build_behaviour` | 768 | 803 | + `groups.full_buy` |
+| `movement.json` | `build_movement` | 766 (first contacts 768) | 803 (8.42 M samples) | + `groups.full_buy` (364 rounds); `_round_keys` lost 0312516b8d rounds 3-18 to the phantom player 10 (fixed, cache version 2) |
+| `tplans.json` | `build_tplans` | 766 (590 / 89 / 87) | 803 (626 / 90 / 87) | library 464 pro rounds (was 438) |
+| `pro_reference.json` | `tools/sim_pro_reference.py` | 799 (all rounds with a winner, loader before PR #16) | 803 (full buy 364, other 439) | deaths, C4 deaths and trades now measured per group |
+| `ctplans.json` | `build_ctplans` | 803, but the throws classified against the 768-round utility cache | 803 | rebuilt with the rebuilt `utility.json` (its lineups); `validation.full_buy` now the common definition (364 rounds; the equipment-class rule, 442 rounds, is `full_class`) |
+| `aim.json`, `save_models.json` | | 803 | 803 | built after the fix, unchanged |
+| `comms.json`, `retake.json` | | fixed loader | unchanged | re-measured after the fix (PR #22) |
+| `economy.json` | `build_economy` | 804 | 804 | every round of the matches (the economy needs the whole match, including the one round with a missing player) |
+
+The simulator reads several of the rebuilt files (combat: the reaction given aimed and the plant / defuse times; behaviour: the grenade-reaction mechanism, mirrored in `body.js` `DEFAULT_REACTIONS`; movement: the gait fits; tplans: the plan library; utility: the lineups; ctplans: the CT set-ups, hazards and throw plan); docs/SIM.md "Results" has the before / after of the rebuild.
+
+**Reference groups.** One definition of a full-buy round for every builder (`common.full_buy_flags`): both teams have at least 4 players with armor and a rifle or sniper in the inventory 1 s after freeze end (364 of the 803 rounds). `combat.json`, `heatmaps.json`, `behaviour.json` and `movement.json` repeat their comparison blocks on these rounds (`groups.full_buy`), `utility.json`, `ctplans.json` (`validation`) and `pro_reference.json` keep `all` / `full_buy` (/ `other`) side by side. The top-level numbers stay those of all valid rounds, which is what the simulator reads. The scorecard compares the full-buy scenario with the full-buy group (docs/SCORECARD.md). The groups differ where the buy matters: the counter-strafe share of rifle and pistol shots is 81.1% over all rounds but 85.5% in full buys (pistols are 17% of those shots over all rounds, 1% in full buys); CTs reach Catwalk and Middle later in full buys (median 22.0 / 47.2 s against 16.0 / 29.8 s over all rounds).
+
+`t = 0` is the `round_freeze_end` tick; teams come from `rounds().teams`; alive = `player_alive`. Only the live window (freeze end to `round_end`) is used. Every method is also described, in one or two sentences, in `combat.json` -> `notes`.
 
 ## Heatmaps
 
@@ -43,31 +63,31 @@ All of the following are in `combat.json`; the notes there give the precise defi
 
 ### Reaction and aim
 
-- **Reaction time** (appearance, defined from `visibility.parquet`, to first shot): p10/p25/p50/p75/p90 = 141 / 234 / 297 / 406 / 641 ms, n = 9,621 (from 20,928 appearances; 9.2% were pre-fired and are excluded, and only 50.6% of the remaining appearances led to a shot within 1.5 s, so the quantiles are conditional on shooting). By split p50 is 297 (train), 297 (test), 313 (val) ms. It rises mildly with distance (median 281 ms below 500 u, 328 ms at 1,500-2,000 u). Resolution is the 2-tick (31 ms) visibility frame.
-- When the crosshair was already within 5 degrees (yaw) at the appearance (65.3% of appearances) the median reaction is 281 ms; when a flick was needed it is 359 ms.
-- **Time to aim** (yaw error < 5 degrees) when not already aimed: p50 281 ms, p25/p75 141 / 469 ms (n = 5,353); 6.5% never got within 5 degrees in 1.5 s.
+- **Reaction time** (appearance, defined from `visibility.parquet`, to first shot): p10/p25/p50/p75/p90 = 141 / 234 / 297 / 406 / 641 ms, n = 10,026 (from 21,812 appearances; 9.2% were pre-fired and are excluded, and only 50.6% of the remaining appearances led to a shot within 1.5 s, so the quantiles are conditional on shooting). By split p50 is 297 (train), 297 (test), 313 (val) ms. It rises mildly with distance (median 281 ms below 500 u, 328 ms at 1,500-2,000 u). Resolution is the 2-tick (31 ms) visibility frame.
+- When the crosshair was already within 5 degrees (yaw) at the appearance (65.1% of the appearances without a pre-fire) the median reaction is 281 ms; when a flick was needed it is 359 ms.
+- **Time to aim** (yaw error < 5 degrees) when not already aimed: p50 266 ms, p25/p75 125 / 438 ms (n = 5,131); 9.0% of the appearances without a pre-fire did not get within 5 degrees in 1.5 s. The scan stops when either player dies, as the bots' recorder does (QA STATS-6; before, 8.7% of the aims came only after a death, and the numbers were p50 281 ms, 6.5% never). All shares are over the appearances without a pre-fire, the denominators of `recorder.js` (QA F8).
 
 ![reaction](img/stats_reaction.png)
 
 ### Hit probability
 
-Population: gun shots at a visible, alive enemy within a 10 degree cone of the crosshair (26,708 of 85,149 gun shots). P(hit) = a `player_hurt` by the same attacker/weapon on the same tick or up to 4 ticks later (in the data nearly all hurts are on the shot's own tick: in a check on one match 410 of the 417 hurts attributable within 20 ticks were at offset 0). Moving = speed > 34% of the weapon's max speed. Bins with < 20 shots are `null`. Rifle standing: 28.1 / 26.1 / 21.4 / 18.8 / 16.3% for 0-500 ... 2,000-3,000 u; rifle moving: 15.7 / 10.0 / 8.1 / 10.4 / 0%. SMG standing 35.8 -> 25.3%; sniper standing 20 -> 34% (long-range AWP shots are deliberate, short-range ones are often quick-scopes or snap shots). Pistol "moving" is higher than "standing" at close range (24.9 vs 20.9%), which is likely a mix effect (pistol rounds and Deagle/pistol peeking), so do not read it causally. Overall hit share when a target is present: 22.4%, without one 9.5% (wallbangs, smoke, off-cone targets).
+Population: gun shots at a visible, alive enemy within a 10 degree cone of the crosshair (27,726 of 88,432 gun shots). P(hit) = a `player_hurt` by the same attacker/weapon on the same tick or up to 4 ticks later (in the data nearly all hurts are on the shot's own tick: in a check on one match 410 of the 417 hurts attributable within 20 ticks were at offset 0). Moving = speed > 34% of the weapon's max speed. Bins with < 20 shots are `null`. Rifle standing: 28.6 / 26.3 / 21.8 / 18.9 / 15.9% for 0-500 ... 2,000-3,000 u; rifle moving: 15.6 / 9.8 / 7.9 / 10.4 / 0%. SMG standing 37.2 -> 24.7%; sniper standing 20 -> 35% (long-range AWP shots are deliberate, short-range ones are often quick-scopes or snap shots). Pistol "moving" is higher than "standing" at close range (24.6 vs 20.4%), which is likely a mix effect (pistol rounds and Deagle/pistol peeking), so do not read it causally. Overall hit share when a target is present: 22.6%, without one 9.6% (wallbangs, smoke, off-cone targets).
 
-Headshots (`hs_rate` = headshot kills / kills): pistol 78.1% (850 kills), SMG 54.1%, rifle 54.0% (3,289 kills), sniper 18.5%. Hitgroup = head share of damage events: rifle 20.6%, pistol 33.4%, sniper 14.7%.
+Headshots (`hs_rate` = headshot kills / kills): pistol 78.2% (906 kills), SMG 53.6%, rifle 54.0% (3,412 kills), sniper 18.4%. Hitgroup = head share of damage events: rifle 20.6%, pistol 33.5%, sniper 14.5%.
 
 ![hit prob](img/stats_hit_prob.png)
 
 ### Trigger discipline
 
-Method: weapon_fire events grouped into trigger pulls (a gap of more than 1.5 cycle times breaks a pull). The fire button was checked against it (`burst_method_check`): 10.4% of fire-button runs contain no shot at all (empty clip, switches), and on the rest the implied shot count (1 + run / cycle) matches the true count only 85% of the time, the same tap/burst/spray class 96% of the time. The events are exact, so they are used.
+Method: weapon_fire events grouped into trigger pulls (a gap of more than 1.5 cycle times breaks a pull). The fire button was checked against it (`burst_method_check`): 10.3% of fire-button runs contain no shot at all (empty clip, switches), and on the rest the implied shot count (1 + run / cycle) matches the true count only 85% of the time, the same tap/burst/spray class 96% of the time. The events are exact, so they are used.
 
-Rifle: taps 7.5% -> 62% from close to 2,000-3,000 u, sprays 65% -> 8%; overall tap 34%, burst (2-4) 30%, spray (5+) 37%, mean 4.3 shots per pull. Pistol is 65% taps overall, SMG 51% sprays, AWP/scout 88% taps (bursts here are quick re-shots).
+Rifle: taps 8.0% -> 61% from close to 2,000-3,000 u, sprays 65% -> 9%; overall tap 34%, burst (2-4) 30%, spray (5+) 37%, mean 4.3 shots per pull. Pistol is 65% taps overall, SMG 51% sprays, AWP/scout 88% taps (bursts here are quick re-shots).
 
 ![burst](img/stats_burst.png)
 
 ### Counter-strafing
 
-Horizontal speed in the state at the shot: rifles p10/p25/p50/p75/p90 = 0 / 3.4 / 23 / 57 / 81 u/s; 86% of rifle shots are below 34% of the weapon's max speed (pistols 56%). Pooled over rifles and pistols: 81% under 34%, 24% under 5 u/s. At shots with a visible target in the cone the share under 34% is 78%.
+Horizontal speed in the state at the shot: rifles p10/p25/p50/p75/p90 = 0 / 3.4 / 23 / 57 / 81 u/s; 86% of rifle shots are below 34% of the weapon's max speed (pistols 56%). Pooled over rifles and pistols: 81% under 34% (85.5% in full-buy rounds, where pistols are 1% of these shots), 24% under 5 u/s. At shots with a visible target in the cone the share under 34% is 78%.
 
 ### Speeds (replace the unverified constants)
 
@@ -75,34 +95,34 @@ Steady state (>= 0.75 s of unchanged key state, grounded, not scoped, not blocke
 
 | mode | rifle median | ratio of the weapon's `max_speed` | n |
 |---|---|---|---|
-| run | 215 u/s (AK-47/Galil 215, M4A1-S/M4A4 225; knife 250) | 1.00 | 337,672 |
-| walk (shift) | 111.8 u/s (AK 111.8, M4 117, knife 130) | 0.52 | 309,532 |
-| crouch (duck held, moving) | 73.1 u/s (AK 73.1, M4 76.5) | 0.34 | 33,062 |
+| run | 215 u/s (AK-47/Galil 215, M4A1-S/M4A4 225; knife 250) | 1.00 | 351,238 |
+| walk (shift) | 111.8 u/s (AK 111.8, M4 117, knife 130) | 0.52 | 323,381 |
+| crouch (duck held, moving) | 73.1 u/s (AK 73.1, M4 76.5) | 0.34 | 34,064 |
 
-So `walk_speed_modifier` = 0.52 and `crouch_speed_modifier` = 0.34 of the weapon max speed, matching the community values listed in `constants.json` as unverified; they are now measured to three digits and equal for every weapon. Another 23k (run), 41k (walk) and 32k (crouch) samples with a key held but speed < 5 u/s (wall pressing) are excluded.
+So `walk_speed_modifier` = 0.52 and `crouch_speed_modifier` = 0.34 of the weapon max speed, matching the community values listed in `constants.json` as unverified; they are now measured to three digits and equal for every weapon. Another 24k (run), 42k (walk) and 34k (crouch) samples with a key held but speed < 5 u/s (wall pressing) are excluded.
 
 ### Bomb timings
 
-The dataset has no begin-plant/begin-defuse events, so these are estimates from the last uninterrupted button hold counted back from the completion event (fire button with C4 out for the plant, `use` for the defuse, both with speed < 30 u/s):
+`bomb_beginplant` and `bomb_begindefuse` are logged in 6 (5) of the 40 matches (docs/DATA.md quirk 10; an earlier version of this page said the dataset had none). Where they exist the duration is the same player's latest begin event in the round to `bomb_planted` / `bomb_defused`: the plant is 200 ticks (3.125 s) in 71 of 72 pairs (one 203), the defuse 320 ticks (5.000 s) with a kit (11 pairs) and 640 ticks (10.000 s) without (7). Elsewhere the duration is estimated from the last uninterrupted button hold up to the completion event (fire button with the C4 out for the plant, `use` for the defuse, both with speed < 30 u/s), with the counting rule that matches the begin events: the plant's fire run includes the `bomb_planted` tick (the press starts one tick after `bomb_beginplant`), the defuse's `use` run ends the tick before `bomb_defused` (the former inclusive count gave 5.016 / 10.016 s, one tick long).
 
-| | median | p10-p90 | n |
+| | median | p10-p90 | n (begin events + hold estimates) |
 |---|---|---|---|
-| plant | 3.125 s (200 ticks) | 3.125-3.44 | 367 of 416 plants |
-| defuse with kit | 5.016 s | 5.016-5.016 | 51 |
-| defuse without kit | 10.016 s | 10.016-10.016 | 39 |
-| `bomb_planted` -> `bomb_exploded` | 41.0 s | 41.0 | 133 |
+| plant | 3.125 s (200 ticks) | 3.125-3.36 | 391 of 435 plants (72 + 319) |
+| defuse with kit | 5.000 s | 5.000-5.000 | 58 (11 + 47) |
+| defuse without kit | 10.000 s | 10.000-10.000 | 40 (7 + 33) |
+| `bomb_planted` -> `bomb_exploded` | 41.0 s | 41.0 | 137 |
 
-The defuse and plant medians are tick-exact and consistent with the community values (3.2 s / 5 s / 10 s; the data says 3.125 s for the plant). The bomb exploded 41 s after the plant event, one second more than the 40 s `mp_c4timer`.
+On the 72 plants with a begin event the hold estimate is within one tick of it in 56% (median difference 0.016 s) and has an upward tail (p75 / p90 3.30 / 3.48 s against 3.125 s: the button was pressed before the player stood still), so the plant tail above p50 (p75 / p90 3.17 / 3.36 s) is still partly that method artefact; the defuse holds match the 18 begin events exactly. The simulator uses the medians (3.125 s, 5.0 s, 10.0 s). The bomb exploded 41 s after the plant event, one second more than the 40 s `mp_c4timer`.
 
 ### Duels
 
-4,798 first engagements (first damage between two players in a round that ends with one of them killing the other within 4 s), two perspectives each. P(win) by own HP (rows) vs enemy HP (columns), HP buckets 1-20, 21-50, 51-80, 81-100: e.g. 81-100 vs 81-100 = 50% (by construction), 81-100 vs 1-20 = 81%, 1-20 vs 81-100 = 19%, 51-80 vs 81-100 = 33.5% (n = 905 per side). Weapon matchup (own category vs enemy): rifle vs pistol 74% (n = 957), rifle vs SMG 57%, sniper vs rifle 59%, rifle vs sniper 41%. Motion: a still player beats a moving player 73% of the time (n = 2,597), moving vs moving and still vs still are 50% by construction. The player who dealt the first damage wins 84% (selection effect: it is the one who shot first).
+5,018 first engagements (first damage between two players in a round that ends with one of them killing the other within 4 s), two perspectives each. P(win) by own HP (rows) vs enemy HP (columns), HP buckets 1-20, 21-50, 51-80, 81-100: e.g. 81-100 vs 81-100 = 50% (by construction), 81-100 vs 1-20 = 81%, 1-20 vs 81-100 = 19%, 51-80 vs 81-100 = 33.4% (n = 948 per side). Weapon matchup (own category vs enemy): rifle vs pistol 74% (n = 986), rifle vs SMG 57%, sniper vs rifle 59%, rifle vs sniper 41%. Motion: a still player beats a moving player 73% of the time (n = 2,727; 76.5% in full-buy rounds), moving vs moving and still vs still are 50% by construction. The player who dealt the first damage wins 84% (selection effect: it is the one who shot first).
 
 ### Arrival times (s since freeze end, median with p25-p75; `times`)
 
-T: OutsideLong 2.8 (2.2-4.3), TopofMid 1.4, OutsideTunnel 3.4, LongDoors 7.3 (6.0-13.2), UpperTunnel 7.0, LowerTunnel 17.4, Middle 23.4, Catwalk 29.1 (21.8-42.9), LongA 45.7 (25.2-70.0), BombsiteB 50.0 (29.6-75.6), BombsiteA 67.4 (48.5-84.4).
-CT: MidDoors 2.5, UnderA 1.1, LongA 4.1 (4.0-4.6), BDoors 6.5, ExtendedA 7.8, BombsiteB 8.7 (8.0-9.8), ARamp 27.5, BombsiteA 33.4 (22.7-53.2) (A is reached by fewer CTs: 53% of rounds), Catwalk 16.3 (9.0-53.8).
-`reach_share` in the file gives the share of rounds in which the side got there at all.
+T: OutsideLong 2.8 (2.2-4.3), TopofMid 1.4, OutsideTunnel 3.4, LongDoors 7.3 (6.0-14.6), UpperTunnel 7.0, LowerTunnel 17.5, Middle 23.5, Catwalk 29.2 (21.9-43.0), LongA 45.8 (25.3-70.1), BombsiteB 53.2 (30.9-75.7), BombsiteA 67.3 (47.6-83.6).
+CT: MidDoors 2.5, UnderA 1.1, LongA 4.1 (4.0-4.7), BDoors 6.5, ExtendedA 7.8, BombsiteB 8.7 (8.0-9.8), ARamp 27.8, BombsiteA 34.2 (23.0-54.8) (A is reached by fewer CTs: 53% of rounds), Catwalk 16.0 (9.0-53.9).
+`reach_share` in the file gives the share of rounds in which the side got there at all. In full-buy rounds (`groups.full_buy.times`) the CT medians are later where the CTs play info or retake: Catwalk 22.0 s (reach 54%), Middle 47.2 s (56%), UpperTunnel 50.8 s (32%), LongDoors 15.1 s (69%); the T medians move little before the sites (LongDoors 7.6, Middle 24.1) and later onto them (BombsiteA 76.5, BombsiteB 67.4 s).
 
 ## Aim mechanism (`web/data/stats/aim.json`)
 
@@ -116,6 +136,7 @@ CT: MidDoors 2.5, UnderA 1.1, LongA 4.1 (4.0-4.6), BDoors 6.5, ExtendedA 7.8, Bo
 
 - Hit probability is conditional on a visible target in a 10 degree cone, and the "visible" flag comes from the dataset's camera-based annotation (stricter than line of sight); hits without such a target are not in the table (5,549 shots). The target must be alive in the state of the shot tick, so the killing shots are missing from the hit table (the victim is already dead in that state; `aim.json` keeps them since cache v2: 34% of the gun hurts, 53% of them headshots); the reaction times likewise miss first shots that kill (the victim is often not marked visible on the frame of the kill either: in one checked match 47 of 121 victims were, 98 on the frame before). Not rebuilt yet: the fix (alive and visible on the tick before the shot) needs a cold rebuild of the combat cache, and `combat.json` reaction quantiles feed the simulator's pre-aimed onset (`body.js` `makeHumanModel`), so it belongs to a pass that re-measures the simulator with it (docs/SIM.md Known gaps).
 - Reaction times are conditional on shooting within 1.5 s and measured at a 31 ms resolution; shots at enemies the player was already tracking (pre-fires, 9.2%) are excluded.
-- Bomb times are the last uninterrupted hold, not an explicit begin-event.
+- The full-buy group is a loadout rule (4 of 5 players per team with armor and a rifle or sniper). The CT plan library still draws its set-ups by the team equipment value class (`ctplans.json` `classes`), which is what the simulator's buy gives a team; the comparison groups all use the loadout rule.
+- Bomb times are begin -> completion in the 6 matches that log the begin events and the last uninterrupted hold elsewhere; the hold's plant tail above the median is partly a method artefact (see "Bomb timings").
 - The duel "first damage dealt" number is a selection effect and should not be used as a skill number.
 - Sample sizes: shotguns and machine guns are too rare (2 and 0 kills) to give stats; `null` marks bins with < 20 samples.

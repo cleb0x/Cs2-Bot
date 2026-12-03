@@ -221,7 +221,9 @@ export class PvbRound {
 
   _scenario() {
     const rec = this.rec, sc = { version: 1, name: 'pvb_' + rec.id, t: 0, players: [] };
-    // the sim's round clock must not cut the recording short: a round with pauses runs longer than 115 s of live time
+    // the sim's round clock must not cut the recording short: it runs at least to 0.5 s after the real round end. Live
+    // time has no tactical pauses (pro rounds without a plant end by 115.0 s; longer rounds had a plant), so this only
+    // matters for a round that ended just at the clock
     sc.round_time = rec.reason === 'time_ran_out' ? Math.max(1, rec.roundEndT) : Math.max(115, rec.roundEndT + 0.5);
     let carrier = null;
     for (const [pid, tr] of [...rec.tracks].sort((a, b) => a[0] - b[0])) {

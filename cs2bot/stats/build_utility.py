@@ -96,6 +96,7 @@ class Places:
 # ---------------------------------------------------------------- per-match extraction
 def full_buy_rounds(mid, rounds, prim):
     st = L.load_ticks(mid, columns=["tick", "player_id", "round_idx", "inventory_ids", "armor_value"])
+    fbc = C.full_buy_flags(mid, rounds)
     out, loadouts = {}, []
     for r in rounds.itertuples():
         t = st.filter((pl.col("round_idx") == r.round_idx) & (pl.col("tick") == r.start_tick + 64)).to_dicts()
@@ -111,7 +112,7 @@ def full_buy_rounds(mid, rounds, prim):
             g = Counter(NADE_IDS[i] for i in inv if i in NADE_IDS)
             rows.append({"round_idx": int(r.round_idx), "side": team, "flash": g["flash"], "he": g["he"], "smoke": g["smoke"],
                          "molotov": g["molotov"], "decoy": g["decoy"]})
-        fb = full["T"] >= 4 and full["CT"] >= 4
+        fb = fbc[int(r.round_idx)]   # the one full-buy definition of every builder (the count above is the same rule)
         out[int(r.round_idx)] = fb
         for q in rows:
             q["full_buy"] = fb
@@ -470,7 +471,10 @@ def summarize(data, places):
         return {"flashes": n,
                 "enemies_blinded_per_flash": {s: round(sum(1 for b in sel_b if b["tside"] == s and not b["team"]) / max(1, n[s]), 3) for s in SIDES},
                 "teammates_blinded_per_flash": {s: round(sum(1 for b in sel_b if b["tside"] == s and b["team"] and not b["self"]) / max(1, n[s]), 3) for s in SIDES},
-                "enemy_blind_over_1s_per_flash": {s: round(sum(1 for b in sel_b if b["tside"] == s and not b["team"] and b["dur"] > 1) / max(1, n[s]), 3) for s in SIDES}}
+                "enemy_blind_over_1s_per_flash": {s: round(sum(1 for b in sel_b if b["tside"] == s and not b["team"] and b["dur"] > 1) / max(1, n[s]), 3) for s in SIDES},
+                # blind durations of the group (the scorecard's reference group)
+                "enemy_blind_s": {s: qd([b["dur"] for b in sel_b if b["tside"] == s and not b["team"]]) for s in SIDES},
+                "team_blind_s": qd([b["dur"] for b in sel_b if b["team"] and not b["self"]])}
     dot_bins = [-1.0, -0.5, 0.0, 0.3, 0.6, 0.8, 1.01]
     dist_bins = [0, 300, 600, 900, 1200, 1600, 2500]
     grid = []
@@ -557,7 +561,8 @@ def main():
         d = None
         if cf.exists() and not args.no_cache:
             d = json.loads(cf.read_text())
-            if d.get("_v") != VERSION:
+            # another extraction version or another round population (loader change): rebuild
+            if d.get("_v") != VERSION or [r["round_idx"] for r in d["rounds"]] != [int(r) for r in C.valid_rounds(row.match_id).round_idx]:
                 d = None
         if d is None:
             d = extract(row.match_id, row.split, prim)

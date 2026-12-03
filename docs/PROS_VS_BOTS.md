@@ -78,7 +78,7 @@ The traced shots hit about as often as the real ones (rifle 89%, pistol 97% of t
   - **if no pro is left in play and at least one dropped out, the round ends undecided** (`round_end { winner: null, reason: 'dropout' }`).
 
   So drop-outs never hand the bots a kill or a win.
-- **Round clock.** Rounds with pauses run longer than 115 s of live time, so the simulated round clock is extended to the real round end (unless the real round ended by time).
+- **Round clock.** The simulated round clock runs at least to 0.5 s after the real round end (unless the real round ended by time), so a recording is never cut short. Live time has no tactical pauses: pro rounds without a plant end by 115.0 s (the round clock) and every longer round had a plant (40 s bomb timer; `web/data/sim/pro_reference.json` `max_duration_without_plant`).
 - **Reporting.** Kills between bots and pros are counted separately from drop-outs and from other deaths (C4, own grenades).
 
 ### Perception: no wallhack in either direction

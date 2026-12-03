@@ -33,16 +33,16 @@ export const PLACE_OMEGA = 15;
 // behaviour.json (tests/sim_engine.mjs checks it); the world context's `behaviour` (that file) is used when loaded.
 export const DEFAULT_REACTIONS = {
   flash: {
-    reaction_s: { median: 0.553, sigma: 1.4888 }, tolerance_blind_s: { a: 3.2249, s: 0.6243 },
-    lead_before_pop_s: { p2: 0.1875, p10: 0.2812, p25: 0.3906, p50: 0.5156, p75: 0.7344, p90: 1.0312, p98: 1.525 },
-    theta_after_turn_deg: { p2: 71.694, p10: 89.7564, p25: 107.208, p50: 125.6302, p75: 145.1211, p90: 167.7909, p98: 179.7377 },
-    turn_back_after_pop_s: { p2: 0, p10: 0, p25: 0.0312, p50: 0.1562, p75: 0.2812, p90: 0.6406, p98: 1.4634 },
+    reaction_s: { median: 0.5538, sigma: 1.4479 }, tolerance_blind_s: { a: 3.2264, s: 0.6223 },
+    lead_before_pop_s: { p2: 0.1875, p10: 0.2812, p25: 0.3906, p50: 0.5156, p75: 0.7344, p90: 1.0156, p98: 1.5156 },
+    theta_after_turn_deg: { p2: 71.2643, p10: 89.7585, p25: 106.7628, p50: 125.4975, p75: 145.2463, p90: 169.4306, p98: 179.7559 },
+    turn_back_after_pop_s: { p2: 0, p10: 0, p25: 0.0312, p50: 0.1562, p75: 0.2812, p90: 0.6406, p98: 1.4387 },
     thrower: {
-      tolerance_blind_s: { a: 1.324, s: 2.2122 },
+      tolerance_blind_s: { a: 1.3321, s: 2.2429 },
       lead_before_pop_s: { p2: 0.1875, p10: 0.2969, p25: 0.4531, p50: 0.7344, p75: 1.25, p90: 1.5469, p98: 1.625 },
     },
   },
-  dodge: { reaction_s: { median: 1.4299, sigma: 1.3771 } },
+  dodge: { reaction_s: { median: 1.4289, sigma: 1.3631 } },
 };
 const KN = [[0, 'p2'], [0.1, 'p10'], [0.25, 'p25'], [0.5, 'p50'], [0.75, 'p75'], [0.9, 'p90'], [1, 'p98']];
 // reaction model from behaviour.json (or the defaults): lognormal / logistic draws and quantile functions

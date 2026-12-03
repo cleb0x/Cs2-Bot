@@ -2,9 +2,9 @@
  "version": 1,
  "source": "cs2bot/stats/build_behaviour.py (40 annotated 1k matches, train/val/test, 64 Hz)",
  "motion": {
-  "alive_s": 502838.6,
-  "calm_s": 433037.9,
-  "still_share": 0.1956,
+  "alive_s": 526091.4,
+  "calm_s": 453436.3,
+  "still_share": 0.1955,
   "yaw_speed_calm_dps": {
    "p50": 0.0,
    "p75": 10.02,
@@ -13,163 +13,163 @@
    "p99": 600.67
   },
   "view_still_share_calm": 0.5238,
-  "yaw_reversals_per_s_calm": 0.254,
+  "yaw_reversals_per_s_calm": 0.2542,
   "slow_path_over_net": {
    "p10": 1.004,
    "p25": 1.015,
-   "p50": 1.077,
-   "p75": 1.775,
-   "p90": 5.237,
-   "mean": 3.039,
-   "n": 197854,
-   "share_over_2": 0.2284
+   "p50": 1.078,
+   "p75": 1.782,
+   "p90": 5.262,
+   "mean": 3.05,
+   "n": 207531,
+   "share_over_2": 0.229
   },
-  "move_reversals_per_moving_s": 0.2897,
-  "moving_s_calm": 309767.9,
-  "engaged_s": 53162.4,
-  "yaw_reversals_per_s_engaged": 0.6051,
-  "move_reversals_per_moving_s_engaged": 0.4111,
-  "big_turns_per_min": 10.863,
-  "unexplained_big_turns_per_min": 1.6892,
+  "move_reversals_per_moving_s": 0.2896,
+  "moving_s_calm": 324354.1,
+  "engaged_s": 55294.1,
+  "yaw_reversals_per_s_engaged": 0.6131,
+  "move_reversals_per_moving_s_engaged": 0.4122,
+  "big_turns_per_min": 10.864,
+  "unexplained_big_turns_per_min": 1.6907,
   "big_turn_causes": {
-   "enemy_seen": 0.0936,
-   "enemy_heard": 0.432,
-   "hurt": 0.0024,
+   "enemy_seen": 0.0941,
+   "enemy_heard": 0.4314,
+   "hurt": 0.0025,
    "grenade": 0.1808,
    "teammate_death": 0.0035,
-   "own_action": 0.0246,
+   "own_action": 0.0244,
    "path_corner": 0.0815,
-   "round_start": 0.026,
-   "none": 0.1555
+   "round_start": 0.0262,
+   "none": 0.1556
   },
-  "big_turns_n": 91040,
-  "wall_150_share": 0.1695,
-  "wall_150_share_still": 0.2281,
-  "wall_samples": 3898954
+  "big_turns_n": 95256,
+  "wall_150_share": 0.1694,
+  "wall_150_share_still": 0.2279,
+  "wall_samples": 4079599
  },
  "flash": {
-  "records": 26589,
-  "with_los": 5903,
+  "records": 27971,
+  "with_los": 6144,
   "turned_away_share": {
    "team": {
-    "share": 0.3422,
-    "n": 2431
+    "share": 0.3473,
+    "n": 2537
    },
    "enemy": {
-    "share": 0.1982,
-    "n": 3472
+    "share": 0.1977,
+    "n": 3607
    }
   },
   "turn_curve": {
    "team": [
     {
      "bin": "never",
-     "n": 300,
-     "turned": 0.8533
+     "n": 322,
+     "turned": 0.8509
     },
     {
      "bin": "0-0.25",
-     "n": 95,
-     "turned": 0.0421
+     "n": 98,
+     "turned": 0.0408
     },
     {
      "bin": "0.25-0.5",
-     "n": 70,
-     "turned": 0.3286
+     "n": 76,
+     "turned": 0.3421
     },
     {
      "bin": "0.5-0.75",
-     "n": 48,
-     "turned": 0.5208
+     "n": 51,
+     "turned": 0.5294
     },
     {
      "bin": "0.75-1",
-     "n": 53,
-     "turned": 0.4906
+     "n": 56,
+     "turned": 0.4821
     },
     {
      "bin": "1-1.25",
-     "n": 51,
-     "turned": 0.451
+     "n": 55,
+     "turned": 0.4545
     },
     {
      "bin": "1.25+",
-     "n": 286,
-     "turned": 0.3881
+     "n": 296,
+     "turned": 0.3953
     }
    ],
    "enemy": [
     {
      "bin": "never",
-     "n": 267,
-     "turned": 0.764
+     "n": 292,
+     "turned": 0.7568
     },
     {
      "bin": "0-0.25",
-     "n": 617,
-     "turned": 0.0276
+     "n": 640,
+     "turned": 0.0266
     },
     {
      "bin": "0.25-0.5",
-     "n": 614,
-     "turned": 0.1173
+     "n": 634,
+     "turned": 0.1151
     },
     {
      "bin": "0.5-0.75",
-     "n": 405,
-     "turned": 0.2074
+     "n": 415,
+     "turned": 0.2024
     },
     {
      "bin": "0.75-1",
-     "n": 241,
-     "turned": 0.332
+     "n": 251,
+     "turned": 0.3347
     },
     {
      "bin": "1-1.25",
-     "n": 142,
-     "turned": 0.3732
+     "n": 148,
+     "turned": 0.3784
     },
     {
      "bin": "1.25+",
-     "n": 95,
-     "turned": 0.4737
+     "n": 102,
+     "turned": 0.4804
     }
    ],
    "all": [
     {
      "bin": "never",
-     "n": 567,
-     "turned": 0.8113
+     "n": 614,
+     "turned": 0.8062
     },
     {
      "bin": "0-0.25",
-     "n": 712,
-     "turned": 0.0295
+     "n": 738,
+     "turned": 0.0285
     },
     {
      "bin": "0.25-0.5",
-     "n": 684,
-     "turned": 0.1389
+     "n": 710,
+     "turned": 0.1394
     },
     {
      "bin": "0.5-0.75",
-     "n": 453,
-     "turned": 0.2406
+     "n": 466,
+     "turned": 0.2382
     },
     {
      "bin": "0.75-1",
-     "n": 294,
-     "turned": 0.3605
+     "n": 307,
+     "turned": 0.3616
     },
     {
      "bin": "1-1.25",
-     "n": 193,
-     "turned": 0.3938
+     "n": 203,
+     "turned": 0.399
     },
     {
      "bin": "1.25+",
-     "n": 381,
-     "turned": 0.4094
+     "n": 398,
+     "turned": 0.4171
     }
    ]
   },
@@ -177,97 +177,97 @@
    "team": [
     {
      "bin": "never",
-     "n": 271,
-     "turned": 0.8708
+     "n": 293,
+     "turned": 0.8669
     },
     {
      "bin": "0-0.25",
-     "n": 73,
-     "turned": 0.0411
+     "n": 76,
+     "turned": 0.0395
     },
     {
      "bin": "0.25-0.5",
-     "n": 55,
-     "turned": 0.3818
+     "n": 61,
+     "turned": 0.3934
     },
     {
      "bin": "0.5-0.75",
-     "n": 37,
-     "turned": 0.6486
+     "n": 40,
+     "turned": 0.65
     },
     {
      "bin": "0.75-1",
-     "n": 38,
-     "turned": 0.5789
+     "n": 40,
+     "turned": 0.575
     },
     {
      "bin": "1-1.25",
-     "n": 41,
-     "turned": 0.4878
+     "n": 45,
+     "turned": 0.4889
     },
     {
      "bin": "1.25+",
-     "n": 270,
-     "turned": 0.3963
+     "n": 279,
+     "turned": 0.405
     }
    ],
    "enemy": [
     {
      "bin": "never",
-     "n": 238,
-     "turned": 0.7815
+     "n": 259,
+     "turned": 0.7722
     },
     {
      "bin": "0-0.25",
-     "n": 534,
-     "turned": 0.0318
+     "n": 551,
+     "turned": 0.0309
     },
     {
      "bin": "0.25-0.5",
-     "n": 477,
-     "turned": 0.1321
+     "n": 493,
+     "turned": 0.1278
     },
     {
      "bin": "0.5-0.75",
-     "n": 301,
-     "turned": 0.2226
+     "n": 310,
+     "turned": 0.2161
     },
     {
      "bin": "0.75-1",
-     "n": 164,
-     "turned": 0.3598
+     "n": 174,
+     "turned": 0.3621
     },
     {
      "bin": "1-1.25",
-     "n": 80,
+     "n": 84,
      "turned": 0.5
     },
     {
      "bin": "1.25+",
-     "n": 59,
-     "turned": 0.5932
+     "n": 63,
+     "turned": 0.5873
     }
    ]
   },
   "theta_after_turn_deg": {
-   "p2": 71.694,
-   "p10": 89.7564,
-   "p25": 107.208,
-   "p50": 125.6302,
-   "p75": 145.1211,
-   "p90": 167.7909,
-   "p98": 179.7377,
-   "n": 1023
+   "p2": 71.2643,
+   "p10": 89.7585,
+   "p25": 106.7628,
+   "p50": 125.4975,
+   "p75": 145.2463,
+   "p90": 169.4306,
+   "p98": 179.7559,
+   "n": 1084
   },
   "turn_amount_deg": {
-   "p2": 58.3409,
-   "p10": 75.7655,
-   "p25": 89.9037,
-   "p50": 106.9006,
-   "p75": 126.3924,
-   "p90": 142.4551,
-   "p98": 167.6661,
-   "n": 1023
+   "p2": 58.1758,
+   "p10": 75.6652,
+   "p25": 89.9837,
+   "p50": 106.8895,
+   "p75": 126.7221,
+   "p90": 143.5035,
+   "p98": 168.8691,
+   "n": 1084
   },
   "turn_dur90_s": {
    "p2": 0.1094,
@@ -277,17 +277,17 @@
    "p75": 0.2656,
    "p90": 0.6406,
    "p98": 1.2344,
-   "n": 1023
+   "n": 1084
   },
   "turn_peak_speed_dps": {
-   "p2": 345.0268,
-   "p10": 560.6189,
-   "p25": 719.5103,
-   "p50": 883.2388,
-   "p75": 1110.9836,
-   "p90": 1310.0184,
-   "p98": 1675.371,
-   "n": 1023
+   "p2": 338.8959,
+   "p10": 556.6335,
+   "p25": 713.5531,
+   "p50": 883.0894,
+   "p75": 1110.9331,
+   "p90": 1309.115,
+   "p98": 1671.1159,
+   "n": 1084
   },
   "turn_back_after_pop_s": {
    "p2": 0.0,
@@ -296,52 +296,52 @@
    "p50": 0.1562,
    "p75": 0.2812,
    "p90": 0.6406,
-   "p98": 1.4634,
-   "n": 968
+   "p98": 1.4387,
+   "n": 1024
   },
-  "turn_back_share_within_2s": 0.9462,
+  "turn_back_share_within_2s": 0.9446,
   "turned_without_seeing": {
    "team": {
-    "share": 0.8533,
-    "n": 300
+    "share": 0.8509,
+    "n": 322
    },
    "enemy": {
-    "share": 0.764,
-    "n": 267
+    "share": 0.7568,
+    "n": 292
    }
   },
   "placebo_turned_share": {
    "team": {
-    "share": 0.0753,
-    "n": 903
+    "share": 0.0765,
+    "n": 954
    },
    "enemy": {
-    "share": 0.0668,
-    "n": 2380
+    "share": 0.0677,
+    "n": 2481
    }
   },
-  "placebo_turned_share_never_seen": 0.0741,
+  "placebo_turned_share_never_seen": 0.0765,
   "blind_s": {
    "turned": {
-    "p10": 0.694,
-    "p25": 0.821,
-    "p50": 0.961,
-    "p75": 1.631,
-    "p90": 2.072,
-    "mean": 1.258,
-    "n": 1020
+    "p10": 0.695,
+    "p25": 0.824,
+    "p50": 0.963,
+    "p75": 1.635,
+    "p90": 2.103,
+    "mean": 1.262,
+    "n": 1081
    },
    "not_turned": {
-    "p10": 2.578,
-    "p25": 3.12,
-    "p50": 3.605,
-    "p75": 4.092,
-    "p90": 4.612,
-    "mean": 3.558,
-    "n": 2254
+    "p10": 2.555,
+    "p25": 3.117,
+    "p50": 3.593,
+    "p75": 4.091,
+    "p90": 4.62,
+    "mean": 3.554,
+    "n": 2345
    }
   },
-  "engaged_share": 0.1967,
+  "engaged_share": 0.1944,
   "flight_s": {
    "p10": 1.625,
    "p25": 1.625,
@@ -349,134 +349,134 @@
    "p75": 1.625,
    "p90": 1.625,
    "mean": 1.622,
-   "n": 4810
+   "n": 5054
   },
   "mechanism": {
    "reaction_s": {
     "dist": "lognormal",
-    "median": 0.553,
-    "sigma": 1.4888
+    "median": 0.5538,
+    "sigma": 1.4479
    },
    "delta_s": 0.1,
-   "n": 2400,
-   "nll": 1099.4,
+   "n": 2509,
+   "nll": 1147.16,
    "tolerance_blind_s": {
     "dist": "logistic",
-    "a": 3.2249,
-    "s": 0.6243
+    "a": 3.2264,
+    "s": 0.6223
    },
    "fit_by_visible_s": [
     {
      "bin": "0-0.25",
-     "n": 534,
-     "observed": 0.0318,
-     "fitted": 0.0311
+     "n": 551,
+     "observed": 0.0309,
+     "fitted": 0.0294
     },
     {
      "bin": "0.25-0.5",
-     "n": 477,
-     "observed": 0.1321,
-     "fitted": 0.1918
+     "n": 493,
+     "observed": 0.1278,
+     "fitted": 0.1884
     },
     {
      "bin": "0.5-0.75",
-     "n": 301,
-     "observed": 0.2226,
-     "fitted": 0.291
+     "n": 310,
+     "observed": 0.2161,
+     "fitted": 0.2883
     },
     {
      "bin": "0.75-1",
-     "n": 164,
-     "observed": 0.3598,
-     "fitted": 0.3579
+     "n": 174,
+     "observed": 0.3621,
+     "fitted": 0.3577
     },
     {
      "bin": "1-1.25",
-     "n": 80,
+     "n": 84,
      "observed": 0.5,
-     "fitted": 0.4342
+     "fitted": 0.436
     },
     {
      "bin": "1.25-1.7",
-     "n": 59,
-     "observed": 0.5932,
-     "fitted": 0.4681
+     "n": 63,
+     "observed": 0.5873,
+     "fitted": 0.4746
     }
    ],
    "fit_by_predicted_blind_s": [
     {
      "bin": "sight 0-2.5",
-     "n": 67,
-     "observed": 0.0896,
-     "fitted": 0.0563
+     "n": 70,
+     "observed": 0.0857,
+     "fitted": 0.0562
     },
     {
      "bin": "sight 2.5-3.25",
-     "n": 370,
-     "observed": 0.1243,
-     "fitted": 0.1327
+     "n": 384,
+     "observed": 0.1224,
+     "fitted": 0.1329
     },
     {
      "bin": "sight 3.25-3.75",
-     "n": 480,
-     "observed": 0.1354,
-     "fitted": 0.2013
+     "n": 497,
+     "observed": 0.1368,
+     "fitted": 0.2008
     },
     {
      "bin": "sight 3.75-4.25",
-     "n": 336,
-     "observed": 0.2173,
-     "fitted": 0.2502
+     "n": 349,
+     "observed": 0.2178,
+     "fitted": 0.2488
     },
     {
      "bin": "sight 4.25-6",
-     "n": 362,
-     "observed": 0.2514,
-     "fitted": 0.2298
+     "n": 375,
+     "observed": 0.2453,
+     "fitted": 0.2283
     },
     {
      "bin": "call 0-2.5",
-     "n": 75,
-     "observed": 0.1867,
+     "n": 77,
+     "observed": 0.1818,
      "fitted": 0.1187
     },
     {
      "bin": "call 2.5-3.25",
-     "n": 134,
-     "observed": 0.2537,
-     "fitted": 0.2774
+     "n": 142,
+     "observed": 0.2746,
+     "fitted": 0.2813
     },
     {
      "bin": "call 3.25-3.75",
-     "n": 116,
-     "observed": 0.5172,
-     "fitted": 0.4594
+     "n": 127,
+     "observed": 0.5118,
+     "fitted": 0.4631
     },
     {
      "bin": "call 3.75-4.25",
-     "n": 167,
-     "observed": 0.5868,
-     "fitted": 0.587
+     "n": 174,
+     "observed": 0.5747,
+     "fitted": 0.5913
     },
     {
      "bin": "call 4.25-6",
-     "n": 293,
-     "observed": 0.7747,
-     "fitted": 0.6767
+     "n": 314,
+     "observed": 0.7866,
+     "fitted": 0.6825
     }
    ],
    "fit_by_channel": [
     {
      "bin": "sight (enemies)",
-     "n": 1615,
-     "observed": 0.174,
-     "fitted": 0.1961
+     "n": 1675,
+     "observed": 0.1725,
+     "fitted": 0.1954
     },
     {
      "bin": "call (thrower's teammates)",
-     "n": 785,
-     "observed": 0.5516,
-     "fitted": 0.504
+     "n": 834,
+     "observed": 0.5576,
+     "fitted": 0.5097
     }
    ],
    "lead_before_pop_s": {
@@ -485,50 +485,50 @@
     "p25": 0.3906,
     "p50": 0.5156,
     "p75": 0.7344,
-    "p90": 1.0312,
-    "p98": 1.525,
-    "n": 471
+    "p90": 1.0156,
+    "p98": 1.5156,
+    "n": 505
    }
   },
   "thrower": {
-   "n": 846,
-   "turned_share": 0.7352,
+   "n": 892,
+   "turned_share": 0.7321,
    "tolerance_blind_s": {
     "dist": "logistic",
-    "a": 1.324,
-    "s": 2.2122
+    "a": 1.3321,
+    "s": 2.2429
    },
-   "nll": 481.9,
+   "nll": 511.21,
    "fit_by_predicted_blind_s": [
     {
      "bin": "0-2.5",
      "n": 17,
      "observed": 0.6471,
-     "fitted": 0.5298
+     "fitted": 0.5286
     },
     {
      "bin": "2.5-3.25",
-     "n": 164,
-     "observed": 0.6829,
-     "fitted": 0.6669
+     "n": 171,
+     "observed": 0.6842,
+     "fitted": 0.6636
     },
     {
      "bin": "3.25-3.75",
-     "n": 313,
-     "observed": 0.6869,
-     "fitted": 0.7271
+     "n": 333,
+     "observed": 0.6817,
+     "fitted": 0.7237
     },
     {
      "bin": "3.75-4.25",
-     "n": 210,
-     "observed": 0.8,
-     "fitted": 0.7634
+     "n": 225,
+     "observed": 0.7956,
+     "fitted": 0.7601
     },
     {
      "bin": "4.25-6",
-     "n": 142,
-     "observed": 0.8169,
-     "fitted": 0.8151
+     "n": 146,
+     "observed": 0.8151,
+     "fitted": 0.8119
     }
    ],
    "lead_before_pop_s": {
@@ -539,213 +539,213 @@
     "p75": 1.25,
     "p90": 1.5469,
     "p98": 1.625,
-    "n": 622
+    "n": 653
    },
    "blind_s": {
     "turned": {
      "p10": 0.675,
      "p25": 0.771,
-     "p50": 0.934,
-     "p75": 1.511,
-     "p90": 1.937,
-     "mean": 1.153,
-     "n": 622
+     "p50": 0.929,
+     "p75": 1.496,
+     "p90": 1.894,
+     "mean": 1.144,
+     "n": 653
     },
     "not_turned": {
-     "p10": 1.993,
-     "p25": 2.994,
+     "p10": 1.693,
+     "p25": 2.984,
      "p50": 3.373,
-     "p75": 3.699,
-     "p90": 4.202,
-     "mean": 3.253,
-     "n": 219
+     "p75": 3.687,
+     "p90": 4.17,
+     "mean": 3.218,
+     "n": 234
     }
    }
   },
   "blinded_per_flash": {
    "enemy": {
-    "T": 0.9796,
-    "CT": 0.9465
+    "T": 0.9713,
+    "CT": 0.94
    },
    "team": {
-    "T": 0.8172,
-    "CT": 0.8913
+    "T": 0.8195,
+    "CT": 0.8775
    },
    "self": {
-    "T": 0.3637,
-    "CT": 0.5074
+    "T": 0.3642,
+    "CT": 0.5073
    },
    "flashes": {
-    "T": 2997,
-    "CT": 1813
+    "T": 3136,
+    "CT": 1918
    }
   }
  },
  "dodge": {
   "molotov": {
-   "n": 646,
+   "n": 677,
    "out_share_by_vis": [
     {
      "bin": "never",
-     "n": 147,
-     "turned": 0.3265
+     "n": 157,
+     "turned": 0.3376
     },
     {
      "bin": "0-0.25",
-     "n": 114,
-     "turned": 0.1404
+     "n": 117,
+     "turned": 0.1368
     },
     {
      "bin": "0.25-0.5",
-     "n": 104,
-     "turned": 0.1538
+     "n": 108,
+     "turned": 0.1574
     },
     {
      "bin": "0.5-0.75",
-     "n": 58,
-     "turned": 0.2241
+     "n": 61,
+     "turned": 0.2131
     },
     {
      "bin": "0.75-1",
-     "n": 48,
-     "turned": 0.2708
+     "n": 49,
+     "turned": 0.2653
     },
     {
      "bin": "1-1.25",
-     "n": 58,
-     "turned": 0.2241
+     "n": 60,
+     "turned": 0.2333
     },
     {
      "bin": "1.25+",
-     "n": 117,
-     "turned": 0.2735
+     "n": 125,
+     "turned": 0.272
     }
    ],
    "stepped_after_seeing_by_vis": [
     {
      "bin": "never",
-     "n": 147,
+     "n": 157,
      "turned": 0.0
     },
     {
      "bin": "0-0.25",
-     "n": 114,
-     "turned": 0.0175
+     "n": 117,
+     "turned": 0.0171
     },
     {
      "bin": "0.25-0.5",
-     "n": 104,
-     "turned": 0.0577
+     "n": 108,
+     "turned": 0.0556
     },
     {
      "bin": "0.5-0.75",
-     "n": 58,
-     "turned": 0.2586
+     "n": 61,
+     "turned": 0.2623
     },
     {
      "bin": "0.75-1",
-     "n": 48,
-     "turned": 0.1667
+     "n": 49,
+     "turned": 0.1633
     },
     {
      "bin": "1-1.25",
-     "n": 58,
-     "turned": 0.3966
+     "n": 60,
+     "turned": 0.3833
     },
     {
      "bin": "1.25+",
-     "n": 117,
-     "turned": 0.4444
+     "n": 125,
+     "turned": 0.44
     }
    ],
    "flight_s": {
-    "p10": 1.016,
-    "p25": 1.312,
+    "p10": 1.025,
+    "p25": 1.328,
     "p50": 1.656,
     "p75": 1.906,
     "p90": 2.016,
-    "mean": 1.589,
-    "n": 646
+    "mean": 1.591,
+    "n": 677
    },
-   "moving_share": 0.4737,
-   "out_share": 0.2337,
-   "out_share_moving": 0.3464,
-   "out_share_still": 0.1324
+   "moving_share": 0.4786,
+   "out_share": 0.2363,
+   "out_share_moving": 0.3519,
+   "out_share_still": 0.1303
   },
   "he": {
-   "n": 816,
+   "n": 872,
    "out_share_by_vis": [
     {
      "bin": "never",
-     "n": 280,
-     "turned": 0.2857
+     "n": 303,
+     "turned": 0.2838
     },
     {
      "bin": "0-0.25",
-     "n": 145,
-     "turned": 0.1586
+     "n": 154,
+     "turned": 0.1623
     },
     {
      "bin": "0.25-0.5",
-     "n": 122,
-     "turned": 0.2377
+     "n": 131,
+     "turned": 0.229
     },
     {
      "bin": "0.5-0.75",
-     "n": 55,
-     "turned": 0.2182
+     "n": 61,
+     "turned": 0.2131
     },
     {
      "bin": "0.75-1",
-     "n": 56,
-     "turned": 0.2679
+     "n": 57,
+     "turned": 0.2632
     },
     {
      "bin": "1-1.25",
-     "n": 62,
-     "turned": 0.3226
+     "n": 65,
+     "turned": 0.3077
     },
     {
      "bin": "1.25+",
-     "n": 96,
-     "turned": 0.3229
+     "n": 101,
+     "turned": 0.3168
     }
    ],
    "stepped_after_seeing_by_vis": [
     {
      "bin": "never",
-     "n": 280,
+     "n": 303,
      "turned": 0.0
     },
     {
      "bin": "0-0.25",
-     "n": 145,
-     "turned": 0.0138
+     "n": 154,
+     "turned": 0.013
     },
     {
      "bin": "0.25-0.5",
-     "n": 122,
-     "turned": 0.0902
+     "n": 131,
+     "turned": 0.0916
     },
     {
      "bin": "0.5-0.75",
-     "n": 55,
-     "turned": 0.0909
+     "n": 61,
+     "turned": 0.082
     },
     {
      "bin": "0.75-1",
-     "n": 56,
-     "turned": 0.4286
+     "n": 57,
+     "turned": 0.4386
     },
     {
      "bin": "1-1.25",
-     "n": 62,
-     "turned": 0.4355
+     "n": 65,
+     "turned": 0.4462
     },
     {
      "bin": "1.25+",
-     "n": 96,
-     "turned": 0.5833
+     "n": 101,
+     "turned": 0.5842
     }
    ],
    "flight_s": {
@@ -755,66 +755,699 @@
     "p75": 1.625,
     "p90": 1.625,
     "mean": 1.619,
-    "n": 816
+    "n": 872
    },
-   "moving_share": 0.5564,
-   "out_share": 0.2574,
-   "out_share_moving": 0.3348,
-   "out_share_still": 0.1602
+   "moving_share": 0.5619,
+   "out_share": 0.2534,
+   "out_share_moving": 0.3265,
+   "out_share_still": 0.1597
   },
   "mechanism": {
    "reaction_s": {
     "dist": "lognormal",
-    "median": 1.4299,
-    "sigma": 1.3771
+    "median": 1.4289,
+    "sigma": 1.3631
    },
    "delta_s": 0.125,
-   "n": 998,
-   "nll": 409.74,
+   "n": 1051,
+   "nll": 429.68,
    "fit_by_visible_s": [
     {
      "bin": "0-0.25",
-     "n": 252,
-     "observed": 0.0119,
-     "fitted": 0.0079
+     "n": 263,
+     "observed": 0.0114,
+     "fitted": 0.0076
     },
     {
      "bin": "0.25-0.5",
-     "n": 217,
+     "n": 230,
      "observed": 0.0783,
-     "fitted": 0.0885
+     "fitted": 0.0859
     },
     {
      "bin": "0.5-0.75",
-     "n": 108,
-     "observed": 0.1852,
-     "fitted": 0.2246
+     "n": 117,
+     "observed": 0.1795,
+     "fitted": 0.2199
     },
     {
      "bin": "0.75-1",
-     "n": 101,
-     "observed": 0.3069,
-     "fitted": 0.318
+     "n": 103,
+     "observed": 0.3107,
+     "fitted": 0.3172
     },
     {
      "bin": "1-1.5",
-     "n": 223,
-     "observed": 0.4709,
-     "fitted": 0.4255
+     "n": 235,
+     "observed": 0.4681,
+     "fitted": 0.4254
     },
     {
      "bin": "1.5-2.5",
-     "n": 97,
-     "observed": 0.4845,
-     "fitted": 0.5218
+     "n": 103,
+     "observed": 0.4854,
+     "fitted": 0.5235
     }
    ]
   }
  },
  "definitions": "Matches: the 40 annotated 1k-release matches (train/val/test, never the 'extra' ones), valid rounds only\n(common.valid_rounds), live time (freeze end -> round end), 64 Hz. Per-match samples are cached in\n$CS2_PROCESSED/stats/behaviour/<match>.pkl (cs2bot/paths.py). The definitions are mirrored for the bots in\nweb/js/sim/recorder.js (behaviourTracker, behaviourMetrics); docs/SIM.md \"Movement, view and grenade reactions\"\nlists them.\n\nPerception (what a player could know), the simulator's rules (web/js/brain/knowledge.js):\n- seen: an enemy body point (z + 64/40/12) inside the 106 deg pinhole frustum with clear static LOS from the eye and\n  no active smoke on the segment, evaluated at 16 Hz;\n- heard: an enemy footstep (grounded, speed > 0.52 x weapon max speed) within 1100 u, or a gunshot within 3000 u\n  (1000 u suppressed);\n- grenade projectile: the flight is reconstructed as a ballistic arc from the release (grenade_thrown: thrower eye)\n  to the detonation (flashbang_detonate / hegrenade_detonate / inferno_startburn) with the real flight time and the\n  grenade gravity 0.4 x sv_gravity 800 = 320 u/s^2 (bounces are not reconstructed). A player sees it on a tick when\n  the projectile is inside his frustum with clear LOS and no smoke on the segment.\n\nMeasures (calm = alive, live, not blind, no enemy seen within +-1 s, no own shot within +-1 s, not hurt in the last\n1 s):\n- yaw: |yaw speed| quantiles on calm ticks; yaw reversals per calm second = sign changes between consecutive yaw\n  speed samples of >= 20 deg/s that are at most 0.25 s apart;\n- position: on 1 s calm windows with path >= 32 u and mean speed <= 130 u/s the ratio path / net displacement;\n  velocity reversals (angle > 135 deg between 16 Hz velocity samples >= 40 u/s at most 0.25 s apart) per second of\n  calm moving time;\n- big turns: the yaw changes by > 60 deg within 0.5 s; each is attributed to the first cause found in the 2 s before\n  to 0.25 s after it: enemy seen, enemy heard, hurt, grenade (any detonation within 2000 u or a grenade projectile in\n  view), teammate death within 2000 u (3 s before), own action (shot, grenade throw), path corner (heading change >\n  45 deg at >= 80 u/s), round start (first 3 s), else 'none' (unexplained);\n- wall: the horizontal view ray from the eye hits static geometry within 150 u (8 Hz, alive, not blind);\n- flash look-aways: per flash and per player with LOS from the eye to the pop point within 2000 u: the yaw angle\n  between the view and the pop point (theta) over the flight; turned away = theta at the pop minus its minimum in the\n  last 1 s >= 60 deg; the turn onset is the first 1/16 s step of theta >= 6 deg (96 deg/s) after that minimum; turn\n  back = the first such step back after the pop; blind = flash_duration set at the pop. The thrower (no perception\n  delay: he knows when it pops) gets his own tolerance fit and lead before the pop (flash.thrower).\n- molotov / HE dodges: per grenade and per player within reach of the landing point when the grenade left the hand\n  (fire radius T 206 / CT 170 u + 40, HE 250 u): first projectile sighting, the radial speed away from the landing\n  point, out of reach at the landing.",
+ "groups": {
+  "full_buy": {
+   "rounds": 364,
+   "motion": {
+    "alive_s": 268366.9,
+    "calm_s": 234435.9,
+    "still_share": 0.2066,
+    "yaw_speed_calm_dps": {
+     "p50": 0.0,
+     "p75": 10.02,
+     "p90": 50.02,
+     "p95": 149.76,
+     "p99": 600.67
+    },
+    "view_still_share_calm": 0.5271,
+    "yaw_reversals_per_s_calm": 0.2428,
+    "slow_path_over_net": {
+     "p10": 1.004,
+     "p25": 1.015,
+     "p50": 1.075,
+     "p75": 1.728,
+     "p90": 5.073,
+     "mean": 2.975,
+     "n": 110130,
+     "share_over_2": 0.2227
+    },
+    "move_reversals_per_moving_s": 0.2947,
+    "moving_s_calm": 164098.8,
+    "engaged_s": 24596.5,
+    "yaw_reversals_per_s_engaged": 0.5622,
+    "move_reversals_per_moving_s_engaged": 0.3575,
+    "big_turns_per_min": 10.822,
+    "unexplained_big_turns_per_min": 1.5726,
+    "big_turn_causes": {
+     "enemy_seen": 0.0773,
+     "enemy_heard": 0.4407,
+     "hurt": 0.003,
+     "grenade": 0.2122,
+     "teammate_death": 0.0035,
+     "own_action": 0.0241,
+     "path_corner": 0.0733,
+     "round_start": 0.0207,
+     "none": 0.1453
+    },
+    "big_turns_n": 48403,
+    "wall_150_share": 0.1673,
+    "wall_150_share_still": 0.2181,
+    "wall_samples": 2076902
+   },
+   "flash": {
+    "records": 16197,
+    "with_los": 3275,
+    "turned_away_share": {
+     "team": {
+      "share": 0.3291,
+      "n": 1349
+     },
+     "enemy": {
+      "share": 0.1973,
+      "n": 1926
+     }
+    },
+    "turn_curve": {
+     "team": [
+      {
+       "bin": "never",
+       "n": 159,
+       "turned": 0.8365
+      },
+      {
+       "bin": "0-0.25",
+       "n": 47,
+       "turned": 0.0213
+      },
+      {
+       "bin": "0.25-0.5",
+       "n": 33,
+       "turned": 0.2727
+      },
+      {
+       "bin": "0.5-0.75",
+       "n": 21,
+       "turned": 0.4762
+      },
+      {
+       "bin": "0.75-1",
+       "n": 23,
+       "turned": 0.5217
+      },
+      {
+       "bin": "1-1.25",
+       "n": 32,
+       "turned": 0.5
+      },
+      {
+       "bin": "1.25+",
+       "n": 158,
+       "turned": 0.3418
+      }
+     ],
+     "enemy": [
+      {
+       "bin": "never",
+       "n": 169,
+       "turned": 0.7515
+      },
+      {
+       "bin": "0-0.25",
+       "n": 345,
+       "turned": 0.0348
+      },
+      {
+       "bin": "0.25-0.5",
+       "n": 344,
+       "turned": 0.1337
+      },
+      {
+       "bin": "0.5-0.75",
+       "n": 227,
+       "turned": 0.207
+      },
+      {
+       "bin": "0.75-1",
+       "n": 119,
+       "turned": 0.3529
+      },
+      {
+       "bin": "1-1.25",
+       "n": 68,
+       "turned": 0.3971
+      },
+      {
+       "bin": "1.25+",
+       "n": 48,
+       "turned": 0.4167
+      }
+     ],
+     "all": [
+      {
+       "bin": "never",
+       "n": 328,
+       "turned": 0.7927
+      },
+      {
+       "bin": "0-0.25",
+       "n": 392,
+       "turned": 0.0332
+      },
+      {
+       "bin": "0.25-0.5",
+       "n": 377,
+       "turned": 0.1459
+      },
+      {
+       "bin": "0.5-0.75",
+       "n": 248,
+       "turned": 0.2298
+      },
+      {
+       "bin": "0.75-1",
+       "n": 142,
+       "turned": 0.3803
+      },
+      {
+       "bin": "1-1.25",
+       "n": 100,
+       "turned": 0.43
+      },
+      {
+       "bin": "1.25+",
+       "n": 206,
+       "turned": 0.3592
+      }
+     ]
+    },
+    "turn_curve_not_engaged": {
+     "team": [
+      {
+       "bin": "never",
+       "n": 148,
+       "turned": 0.8378
+      },
+      {
+       "bin": "0-0.25",
+       "n": 38,
+       "turned": 0.0
+      },
+      {
+       "bin": "0.25-0.5",
+       "n": 29,
+       "turned": 0.3103
+      },
+      {
+       "bin": "0.5-0.75",
+       "n": 17,
+       "turned": 0.5882
+      },
+      {
+       "bin": "0.75-1",
+       "n": 18,
+       "turned": 0.5556
+      },
+      {
+       "bin": "1-1.25",
+       "n": 29,
+       "turned": 0.5517
+      },
+      {
+       "bin": "1.25+",
+       "n": 154,
+       "turned": 0.3442
+      }
+     ],
+     "enemy": [
+      {
+       "bin": "never",
+       "n": 155,
+       "turned": 0.7613
+      },
+      {
+       "bin": "0-0.25",
+       "n": 308,
+       "turned": 0.039
+      },
+      {
+       "bin": "0.25-0.5",
+       "n": 278,
+       "turned": 0.1439
+      },
+      {
+       "bin": "0.5-0.75",
+       "n": 179,
+       "turned": 0.2179
+      },
+      {
+       "bin": "0.75-1",
+       "n": 93,
+       "turned": 0.3871
+      },
+      {
+       "bin": "1-1.25",
+       "n": 42,
+       "turned": 0.5476
+      },
+      {
+       "bin": "1.25+",
+       "n": 32,
+       "turned": 0.5
+      }
+     ]
+    },
+    "theta_after_turn_deg": {
+     "p2": 72.1848,
+     "p10": 90.3068,
+     "p25": 107.6928,
+     "p50": 124.6138,
+     "p75": 144.4351,
+     "p90": 166.1246,
+     "p98": 179.7289,
+     "n": 556
+    },
+    "turn_amount_deg": {
+     "p2": 59.4986,
+     "p10": 75.7781,
+     "p25": 90.5612,
+     "p50": 106.7088,
+     "p75": 123.9434,
+     "p90": 142.4078,
+     "p98": 168.563,
+     "n": 556
+    },
+    "turn_dur90_s": {
+     "p2": 0.1094,
+     "p10": 0.1562,
+     "p25": 0.1719,
+     "p50": 0.2031,
+     "p75": 0.2812,
+     "p90": 0.5859,
+     "p98": 1.2344,
+     "n": 556
+    },
+    "turn_peak_speed_dps": {
+     "p2": 372.5911,
+     "p10": 566.4921,
+     "p25": 725.9982,
+     "p50": 873.1854,
+     "p75": 1090.3459,
+     "p90": 1314.0174,
+     "p98": 1706.6342,
+     "n": 556
+    },
+    "turn_back_after_pop_s": {
+     "p2": 0.0,
+     "p10": 0.0,
+     "p25": 0.0312,
+     "p50": 0.1562,
+     "p75": 0.3125,
+     "p90": 0.7188,
+     "p98": 1.6016,
+     "n": 526
+    },
+    "turn_back_share_within_2s": 0.946,
+    "turned_without_seeing": {
+     "team": {
+      "share": 0.8365,
+      "n": 159
+     },
+     "enemy": {
+      "share": 0.7515,
+      "n": 169
+     }
+    },
+    "placebo_turned_share": {
+     "team": {
+      "share": 0.0719,
+      "n": 473
+     },
+     "enemy": {
+      "share": 0.0682,
+      "n": 1319
+     }
+    },
+    "placebo_turned_share_never_seen": 0.0701,
+    "blind_s": {
+     "turned": {
+      "p10": 0.69,
+      "p25": 0.81,
+      "p50": 0.958,
+      "p75": 1.681,
+      "p90": 2.245,
+      "mean": 1.268,
+      "n": 554
+     },
+     "not_turned": {
+      "p10": 2.502,
+      "p25": 3.08,
+      "p50": 3.57,
+      "p75": 4.032,
+      "p90": 4.605,
+      "mean": 3.513,
+      "n": 1233
+     }
+    },
+    "engaged_share": 0.1523,
+    "flight_s": {
+     "p10": 1.625,
+     "p25": 1.625,
+     "p50": 1.625,
+     "p75": 1.625,
+     "p90": 1.625,
+     "mean": 1.622,
+     "n": 2982
+    },
+    "thrower": {
+     "n": 511,
+     "turned_share": 0.7065,
+     "tolerance_blind_s": {
+      "dist": "logistic",
+      "a": 1.2695,
+      "s": 2.6634
+     },
+     "nll": 306.26,
+     "fit_by_predicted_blind_s": [
+      {
+       "bin": "0-2.5",
+       "n": 11,
+       "observed": 0.6364,
+       "fitted": 0.5324
+      },
+      {
+       "bin": "2.5-3.25",
+       "n": 86,
+       "observed": 0.6744,
+       "fitted": 0.6469
+      },
+      {
+       "bin": "3.25-3.75",
+       "n": 208,
+       "observed": 0.6538,
+       "fitted": 0.6971
+      },
+      {
+       "bin": "3.75-4.25",
+       "n": 119,
+       "observed": 0.7479,
+       "fitted": 0.7291
+      },
+      {
+       "bin": "4.25-6",
+       "n": 87,
+       "observed": 0.8161,
+       "fitted": 0.7788
+      }
+     ],
+     "lead_before_pop_s": {
+      "p2": 0.1875,
+      "p10": 0.2969,
+      "p25": 0.4531,
+      "p50": 0.7344,
+      "p75": 1.2344,
+      "p90": 1.5469,
+      "p98": 1.625,
+      "n": 361
+     },
+     "blind_s": {
+      "turned": {
+       "p10": 0.681,
+       "p25": 0.766,
+       "p50": 0.931,
+       "p75": 1.478,
+       "p90": 1.884,
+       "mean": 1.128,
+       "n": 361
+      },
+      "not_turned": {
+       "p10": 1.673,
+       "p25": 2.984,
+       "p50": 3.373,
+       "p75": 3.719,
+       "p90": 4.105,
+       "mean": 3.216,
+       "n": 146
+      }
+     }
+    },
+    "blinded_per_flash": {
+     "enemy": {
+      "T": 0.9541,
+      "CT": 0.7854
+     },
+     "team": {
+      "T": 0.6974,
+      "CT": 0.8288
+     },
+     "self": {
+      "T": 0.3381,
+      "CT": 0.5013
+     },
+     "flashes": {
+      "T": 1831,
+      "CT": 1151
+     }
+    }
+   },
+   "dodge": {
+    "molotov": {
+     "n": 404,
+     "out_share_by_vis": [
+      {
+       "bin": "never",
+       "n": 83,
+       "turned": 0.3253
+      },
+      {
+       "bin": "0-0.25",
+       "n": 68,
+       "turned": 0.1176
+      },
+      {
+       "bin": "0.25-0.5",
+       "n": 60,
+       "turned": 0.2
+      },
+      {
+       "bin": "0.5-0.75",
+       "n": 48,
+       "turned": 0.2292
+      },
+      {
+       "bin": "0.75-1",
+       "n": 33,
+       "turned": 0.2727
+      },
+      {
+       "bin": "1-1.25",
+       "n": 36,
+       "turned": 0.2778
+      },
+      {
+       "bin": "1.25+",
+       "n": 76,
+       "turned": 0.3026
+      }
+     ],
+     "stepped_after_seeing_by_vis": [
+      {
+       "bin": "never",
+       "n": 83,
+       "turned": 0.0
+      },
+      {
+       "bin": "0-0.25",
+       "n": 68,
+       "turned": 0.0294
+      },
+      {
+       "bin": "0.25-0.5",
+       "n": 60,
+       "turned": 0.0833
+      },
+      {
+       "bin": "0.5-0.75",
+       "n": 48,
+       "turned": 0.25
+      },
+      {
+       "bin": "0.75-1",
+       "n": 33,
+       "turned": 0.2121
+      },
+      {
+       "bin": "1-1.25",
+       "n": 36,
+       "turned": 0.3056
+      },
+      {
+       "bin": "1.25+",
+       "n": 76,
+       "turned": 0.5132
+      }
+     ],
+     "flight_s": {
+      "p10": 1.098,
+      "p25": 1.371,
+      "p50": 1.719,
+      "p75": 1.938,
+      "p90": 2.016,
+      "mean": 1.635,
+      "n": 404
+     },
+     "moving_share": 0.4752,
+     "out_share": 0.2475,
+     "out_share_moving": 0.3646,
+     "out_share_still": 0.1415
+    },
+    "he": {
+     "n": 483,
+     "out_share_by_vis": [
+      {
+       "bin": "never",
+       "n": 173,
+       "turned": 0.2832
+      },
+      {
+       "bin": "0-0.25",
+       "n": 97,
+       "turned": 0.1649
+      },
+      {
+       "bin": "0.25-0.5",
+       "n": 69,
+       "turned": 0.2174
+      },
+      {
+       "bin": "0.5-0.75",
+       "n": 28,
+       "turned": 0.25
+      },
+      {
+       "bin": "0.75-1",
+       "n": 27,
+       "turned": 0.2963
+      },
+      {
+       "bin": "1-1.25",
+       "n": 40,
+       "turned": 0.375
+      },
+      {
+       "bin": "1.25+",
+       "n": 49,
+       "turned": 0.2857
+      }
+     ],
+     "stepped_after_seeing_by_vis": [
+      {
+       "bin": "never",
+       "n": 173,
+       "turned": 0.0
+      },
+      {
+       "bin": "0-0.25",
+       "n": 97,
+       "turned": 0.0103
+      },
+      {
+       "bin": "0.25-0.5",
+       "n": 69,
+       "turned": 0.087
+      },
+      {
+       "bin": "0.5-0.75",
+       "n": 28,
+       "turned": 0.1071
+      },
+      {
+       "bin": "0.75-1",
+       "n": 27,
+       "turned": 0.3704
+      },
+      {
+       "bin": "1-1.25",
+       "n": 40,
+       "turned": 0.375
+      },
+      {
+       "bin": "1.25+",
+       "n": 49,
+       "turned": 0.5714
+      }
+     ],
+     "flight_s": {
+      "p10": 1.609,
+      "p25": 1.625,
+      "p50": 1.625,
+      "p75": 1.625,
+      "p90": 1.625,
+      "mean": 1.617,
+      "n": 483
+     },
+     "moving_share": 0.5342,
+     "out_share": 0.2567,
+     "out_share_moving": 0.3295,
+     "out_share_still": 0.1733
+    }
+   }
+  }
+ },
  "meta": {
   "matches": 40,
-  "rounds": 768
+  "rounds": 803,
+  "rounds_by_split": {
+   "train": 626,
+   "val": 90,
+   "test": 87
+  }
  },
  "license": "CC BY-NC 4.0 (non-commercial); derived from third-party data, see NOTICE",
  "attribution": "Pro match data: CounterStrike-Dataset by Anirudhh Ramesh (CC BY-NC 4.0), https://huggingface.co/datasets/ArnieRamesh/CounterStrike-Dataset; map data: awpy-data; Counter-Strike 2 and Dust2 are Valve's."
