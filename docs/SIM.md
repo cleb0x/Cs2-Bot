@@ -127,7 +127,7 @@ The second round (seed 24, "B rush") starts with CT HE grenades on the T approac
 4. Brains decide.
 5. Bodies run: aim, steering and trigger.
 6. Movement physics and nav containment; then the weapon state of every player advances (accuracy penalty recovery, recoil index, aim-punch decay; `ballistics.js` `GunState`).
-7. Actions: reload, weapon switch and the plant / defuse state, player by player; then **the tick's shots in the order of their moment within the tick** (CS2 resolves shots sub-tick by their time: each shot carries the moment the body drew for it, `fireView.s`, the measured sub-tick moment of a trigger pull or a uniform one for the next bullets); a player killed by an earlier shot of the same tick does not fire; then plant / defuse completions (a planter or defuser shot in this tick never completes) and bomb pickups.
+7. Actions: reload, weapon switch and the plant / defuse state, player by player; then **the tick's shots in the order of their moment within the tick** (CS2 resolves shots sub-tick by their time: each shot carries the moment the body drew for it, `fireView.s`, the measured sub-tick moment of a trigger pull or a uniform one for the next bullets; a recorded pro's action in Pros vs bots gets a uniform moment, since the recording has no sub-tick time; equal moments are ordered at random from the seeded `order` stream); a player killed by an earlier shot of the same tick does not fire; then plant / defuse completions (a planter or defuser shot in this tick never completes) and bomb pickups.
 8. The bomb clock runs.
 9. Round end is checked.
 10. Recorder hooks run (and the in-round economy of `economy.js`: save decisions after a kill or the plant, pickups at 8 Hz).
