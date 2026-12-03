@@ -1131,10 +1131,11 @@ def cmd_figure(args):
                       alpha=1.0 if split == "test" else 0.55)
         for x_, v in zip(xs + o, vals):
             ax.text(x_, v + 0.02, f"{v:.2f}", ha="center", va="bottom", fontsize=7.5, color=INK2)
-    SHORT = {"prior": "Constant\nprior", "hand_set_rules": "Former\nhand-set\nweights", "brain_smoke_v1": "Learned brain\nsmoke v1\n*its rows only",
-             "brain_smoke_v2": "Learned brain\nsmoke v2 (main)", "logistic": "Main effects\nonly\n(logistic)",
-             "mlp_all_inputs": "MLP + own\ncurrent motion\n(not shipped)", "mlp": "Measured\nmodel (MLP,\nshipped)",
-             "former_shipped": "Former model\n(main: no plan,\nlabels.py hold)", "mlp_no_plan": "MLP without\nplan inputs\n(not shipped)"}
+    # tick labels: at most about 12 characters per line, or neighbours overlap (8 models in half the figure width)
+    SHORT = {"prior": "Constant\nprior", "hand_set_rules": "Former\nhand-set\nweights", "brain_smoke_v1": "Brain\nsmoke v1\n*its rows\nonly",
+             "brain_smoke_v2": "Brain\nsmoke v2\n(main)", "logistic": "Main effects\nonly\n(logistic)",
+             "mlp_all_inputs": "MLP + own\ncurrent\nmotion\n(not shipped)", "mlp": "Measured\nmodel (MLP,\nshipped)",
+             "former_shipped": "Former\nmodel (main,\nno plan)", "mlp_no_plan": "MLP without\nplan inputs\n(not shipped)"}
     ax.set_xticks(xs, [SHORT[k] for k in keys], fontsize=6.8 if len(keys) > 7 else 7.5)
     ax.set_ylabel("log-loss (lower is better)")
     ax.set_title("(a) Held-out log-loss of the pro's next intent in contact (light: val, dark: test)", loc="left", fontsize=10)
@@ -1210,7 +1211,7 @@ def cmd_figure(args):
             ax.bar(xs + (si - 0.5) * 0.38, [wi[k][q] for q in show], width=0.36, color=col, edgecolor="white", label=lab)
         ax.set_xticks(xs, [s_.replace("_", " ") for s_ in show], fontsize=8)
         ax.set_ylim(0, YMAX)
-        ax.text(0.01, 0.97, f"hold: {wi['mate_300u']['hold'] * 100:.0f}% / {wi['alone']['hold'] * 100:.0f}%", transform=ax.transAxes,
+        ax.text(0.01, 0.97, f"hold: {wi['mate_300u']['hold'] * 100:.0f}% (300 u) / {wi['alone']['hold'] * 100:.0f}% (none)", transform=ax.transAxes,
                 ha="left", va="top", fontsize=7.5, color=INK2)
         ax.yaxis.grid(True, color=GRID)
         ax.set_axisbelow(True)
