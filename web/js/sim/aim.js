@@ -24,7 +24,8 @@
 //     tracking error, whose speed stays correlated over 2-3 ticks; sd by distance, vertical / horizontal ratio, all
 //     from aim.json tracking_noise / tracking_ou) and a lag behind the target's angular velocity;
 //  5. recoil: the eye is pulled against the aim punch by the measured compensation gains (vertical: the slope with
-//     the bullet of the pull as the instrument, on the medians per bullet; horizontal: none, as measured);
+//     the bullet of the pull as the instrument, on the medians per bullet; horizontal: the measured slope, 0.03
+//     (r² 0), i.e. about none);
 //  6. the aim point is the measured aim height on the target, or the part of him that is exposed (body.js): when it
 //     moves, shift() keeps the crosshair in place and a corrective submovement follows.
 //  7. the trigger (model fields readiness, triggerRate, repullRate, continueProb, releaseDelay, stopPlan, strafeRate,
