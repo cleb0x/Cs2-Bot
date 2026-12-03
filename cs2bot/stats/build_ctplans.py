@@ -803,8 +803,10 @@ def throws_block(R, utility, RR):
                     per[(q["side"], q["kind"])] += 1
         return {sd: {k: r3(per[(sd, k)] / max(1, len(rr))) for k in REACT_KINDS} for sd in ("T", "CT")}
     out["per_round"] = per_round(R)
-    # rounds where both teams bought fully (the economy class rule): the reference of full_round_rifles
-    out["per_round_full_buy"] = per_round([r for r in R if r["cls"]["T"] == "full" and r["cls"]["CT"] == "full"])
+    # the full-buy rounds of every stats builder (common.full_buy_flags: 4 of 5 per team with armor and a rifle or
+    # sniper): the reference of full_round_rifles; full_class = both teams' equipment value class 'full' (the former rule)
+    out["per_round_full_buy"] = per_round([r for r in R if r["fb"]])
+    out["per_round_full_class"] = per_round([r for r in R if r["cls"]["T"] == "full" and r["cls"]["CT"] == "full"])
     out["lineups"] = lineup_block(R, lineups)
     return out
 
@@ -1051,7 +1053,8 @@ def validation_block(R):
     """Pro numbers with the definitions the sim recorder uses (web/js/sim/ctmetrics.js), all 40 matches and by split."""
     out = {}
     for nm, sel in (("all", lambda r: True), ("train", lambda r: r["split"] == "train"), ("val_test", lambda r: r["split"] != "train"),
-                    ("full_buy", lambda r: r["cls"]["T"] == "full" and r["cls"]["CT"] == "full")):
+                    ("full_buy", lambda r: r["fb"]),   # common.full_buy_flags, the reference group of every builder
+                    ("full_class", lambda r: r["cls"]["T"] == "full" and r["cls"]["CT"] == "full")):
         rr = [r for r in R if sel(r)]
         nrot, starts, after, per_round_any = 0, [], [], 0
         for r in rr:
@@ -1114,6 +1117,11 @@ def main(argv=None) -> int:
 
 def build(data, only=None):
     R = [r for d in data for r in d["rounds"]]
+    fbf = {}
+    for r in R:   # the full-buy group of every stats builder (common.full_buy_flags)
+        if r["match"] not in fbf:
+            fbf[r["match"]] = SC.full_buy_flags(r["match"])
+        r["fb"] = bool(fbf[r["match"]].get(int(r["round_idx"]), False))
     N = E.nav()
     sites, nplant = site_centres(R)
     F = {k: N.dist_field(*v) for k, v in sites.items()}
