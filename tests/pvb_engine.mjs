@@ -6,15 +6,13 @@ import path from 'node:path';
 import assert from 'node:assert/strict';
 import { fileURLToPath } from 'node:url';
 import { createSim, loadContext, makeFileFetch } from '../web/js/sim/index.js';
-import { prepareRecording, PvbRound, sampleTrack, windowStarts } from '../web/js/sim/recorded.js';
-import { makeShotModel, hitboxes, rayCapsule } from '../web/js/sim/shotmodel.js';
+import { prepareRecording, PvbRound, sampleTrack, windowStarts, replaySettings, shotHistory, gunAt, fireInputs, recordedShot, coneTarget } from '../web/js/sim/recorded.js';
+import * as BL from '../web/js/sim/ballistics.js';
 import { recordingFrames, labelAt } from '../web/js/sim/pvbmetrics.js';
 import { makeRng } from '../web/js/sim/rng.js';
 
 const root = path.join(path.dirname(fileURLToPath(import.meta.url)), '..');
 const ctx = await loadContext({ base: root + '/web/', fetch: makeFileFetch((p) => fs.readFile(p)) });
-const smJson = JSON.parse(await fs.readFile(path.join(root, 'web/data/pvb/shot_model.json'), 'utf8'));
-const sm = makeShotModel(ctx.weapons, smJson);
 const extras = JSON.parse(await fs.readFile(path.join(root, 'web/data/pvb/extras.json'), 'utf8')).rounds;
 const index = JSON.parse(await fs.readFile(path.join(root, 'web/data/replays/index.json'), 'utf8'));
 const shipped = async (id) => {
@@ -49,7 +47,7 @@ function makeDoc(players, events, seconds) {
 }
 const still = (x, y, z, yaw, pitch = 0) => () => [x, y, z, yaw, pitch];
 const LONG_T = [1290, 1233, 2], LONG_CT = [1290, 2007, 3];
-const run = async (rec, o) => { const sim = await createSim({ ctx }); const pvb = new PvbRound(sim, rec, { shotModel: sm, seed: 1, ...o }); await pvb.init(); return { sim, pvb, w: pvb.world }; };
+const run = async (rec, o) => { const sim = await createSim({ ctx }); const pvb = new PvbRound(sim, rec, { seed: 1, ...o }); await pvb.init(); return { sim, pvb, w: pvb.world }; };
 
 // ------------------------------------------------------------------ the recorded side follows the recording
 await test('recorded side: every living pro is exactly at his recorded pose on every tick; before the hand-over both sides are, with recorded hp and deaths', async () => {
@@ -57,7 +55,7 @@ await test('recorded side: every living pro is exactly at his recorded pose on e
   let checks = 0, maxErr = 0, hpChecks = 0;
   for (const [side, start] of [['CT', 0], ['T', 45]]) {
     const sim = await createSim({ ctx });
-    const pvb = new PvbRound(sim, rec, { botSide: side, start, brain: 'rules', seed: 2, shotModel: sm });
+    const pvb = new PvbRound(sim, rec, { botSide: side, start, brain: 'rules', seed: 2 });
     await pvb.init();
     const w = pvb.world;
     // after the hand-over: the pros follow the recording; the bots are sim players
@@ -83,7 +81,7 @@ await test('recorded side: every living pro is exactly at his recorded pose on e
   }
   // replay phase: both sides recorded, hp and deaths from the recording
   const sim = await createSim({ ctx });
-  const pvb = new PvbRound(sim, rec, { botSide: 'CT', start: 60, brain: 'still', seed: 1, shotModel: sm });
+  const pvb = new PvbRound(sim, rec, { botSide: 'CT', start: 60, brain: 'still', seed: 1 });
   const origAttach = pvb._attach.bind(pvb);
   pvb._attach = (w) => {
     origAttach(w);
@@ -202,33 +200,35 @@ await test('recorded HE: a bot next to the recorded detonation takes the sim HE 
 });
 
 // ------------------------------------------------------------------ recorded shots
-await test('recorded shots: traced from the recorded view against hitboxes: head / chest hits do the CS damage, a shot 10 deg off and a shot into a wall miss', async () => {
-  const eye = LONG_T[2] + 64;
+await test('recorded shots: ballistics.js trace from the recorded view against the hitboxes: head / chest hits do the CS damage, a shot 10 deg off and a shot into a wall miss', async () => {
+  const eye = LONG_T[2] + BL.eyeHeight(0);
   const tgt = (dz) => { const d = Math.hypot(LONG_CT[0] - LONG_T[0], LONG_CT[1] - LONG_T[1]); return -Math.atan2(LONG_CT[2] + dz - eye, d) * 180 / Math.PI; };
   const yaw0 = Math.atan2(LONG_CT[1] - LONG_T[1], LONG_CT[0] - LONG_T[0]) * 180 / Math.PI;
+  // the mechanism without the replay's fitted noise (sub-tick moment and target noise; tested below)
+  const exact = { subtick: false, sigma: 0, sigmaPos: 0, lagTicks: 4 };
   const shoot = async (yawOff, pitch, weapon = 9, opts = {}) => {
     const doc = makeDoc([
       { pid: 0, team: 'T', at: still(...(opts.from || LONG_T), yaw0 + yawOff, pitch), weapon, flags: weapon === 9 ? 4 : 0 },
       { pid: 5, team: 'CT', at: still(...LONG_CT, 90), armor: 100 },     // facing away: the bot cannot shoot first
-    ], [{ f: 2, type: 'fire', pid: 0, weapon, x: (opts.from || LONG_T)[0], y: (opts.from || LONG_T)[1], z: (opts.from || LONG_T)[2], yaw: yaw0 + yawOff, pitch, spd: 0, duck: 0, sc: weapon === 9 ? 1 : 0, air: 0 }], 4);
+    ], [{ f: 2, type: 'fire', pid: 0, weapon, x: (opts.from || LONG_T)[0], y: (opts.from || LONG_T)[1], z: (opts.from || LONG_T)[2], yaw: yaw0 + yawOff, pitch, spd: 0, duck: 0, sc: weapon === 9 ? 1 : 0, air: 0, dyaw: 0, dpitch: 0, walk: 0 }], 4);
     const rec = prepareRecording(doc);
-    const { w, pvb } = await run(rec, { botSide: 'CT', start: 0, brain: 'still' });
+    const { w, pvb } = await run(rec, { botSide: 'CT', start: 0, brain: 'still', replay: opts.replay || exact, seed: opts.seed || 1 });
     const hurts = [];
     w.on((e) => { if (e.type === 'hurt' && e.attacker === 0) hurts.push(e); });
     pvb.run({ until: 0.5 });
     return { hurts, w, shots: pvb.shots };
   };
-  // scoped AWP at the centre of the (measured) head capsule (inaccuracy 0.002 rad: 1.5 u at 775 u)
-  const zOf = (g) => sm.layout.stand.find((c) => c[0] === g)[1][2];
+  // scoped AWP at the centre of the head capsule (ballistics.js head_0, 66 above the feet; inaccuracy 0.002 rad: 1.5 u at 775 u)
   const zBot = ctx.nav.nearest(...LONG_CT, 300).z;
-  const head = await shoot(0, tgt(zOf('head') + zBot - LONG_CT[2]));
+  const head = await shoot(0, tgt(BL.HEAD_Z + zBot - LONG_CT[2]));
   assert.equal(head.hurts.length, 1, 'head shot hits');
   assert.equal(head.hurts[0].hitgroup, 'head');
   assert.equal(head.hurts[0].dmg, 100, 'an AWP head shot kills');
   assert.ok(head.w.events.some((e) => e.type === 'kill' && e.pid === 5 && e.attacker === 0));
   assert.equal(head.w.reason, 'ct_killed', 'the pros win when the bots are all dead');
-  // chest with a Desert Eagle (inaccuracy 0.0042 rad standing: 3.3 u at 775 u, inside the 7.5 u chest capsule): CS armor formula
-  const chest = await shoot(0, tgt(zOf('chest') + zBot - LONG_CT[2]), 1);
+  // upper chest with a Desert Eagle (standing inaccuracy 0.0042 rad + spread: about 4 u at 775 u; spine_3 / spine_2
+  // cover 40-63 u above the feet): the CS armor formula
+  const chest = await shoot(0, tgt(52 + zBot - LONG_CT[2]), 1);
   assert.equal(chest.hurts.length, 1);
   assert.equal(chest.hurts[0].hitgroup, 'chest');
   const dist = chest.shots[0].hits[0].dist;
@@ -244,34 +244,71 @@ await test('recorded shots: traced from the recorded view against hitboxes: head
     return shoot(yawW - yaw0, -Math.atan2(LONG_CT[2] + 49 - (T[2] + 64), Math.hypot(LONG_CT[0] - T[0], LONG_CT[1] - T[1])) * 180 / Math.PI, 9, { from: T });
   })();
   assert.equal(wall.hurts.length, 0, 'walls stop bullets');
-  console.log(`     AWP head: ${head.hurts[0].dmg} HP (kill); Deagle chest at ${dist.toFixed(0)} u: ${chest.hurts[0].dmg} HP = formula; 10 deg off and through the wall: 0 hits`);
+  // with the replay's fitted settings (aim.json): the same AWP head shot, 12 seeds, hits sometimes (8 u Gaussian at the
+  // target: about 43% hit something at 775 u)
+  const settings = replaySettings(ctx.aim);
+  let n = 0, hits = 0;
+  for (let k = 0; k < 12; k++) { const r = await shoot(0, tgt(BL.HEAD_Z + zBot - LONG_CT[2]), 9, { replay: settings, seed: k + 1 }); n++; if (r.hurts.length) hits++; }
+  assert.ok(settings.lagTicks === 4 && settings.subtick && settings.sigmaPos > 0, JSON.stringify(settings));
+  assert.ok(hits > 0 && hits < n, `${hits} of ${n}`);
+  console.log(`     AWP head: ${head.hurts[0].dmg} HP (kill); Deagle chest at ${dist.toFixed(0)} u: ${chest.hurts[0].dmg} HP = formula; 10 deg off and through the wall: 0 hits; with the replay settings ${hits} / ${n} hit`);
 });
 
-await test('shot model: recoil offsets, CS inaccuracy rule, capsule ray test, lag compensation from the data', async () => {
-  // measured recoil: the AK bullet climbs above the recorded view during a spray (pitch < 0 = up)
-  const r1 = sm.recoil(7, 1), r8 = sm.recoil(7, 8);
-  assert.deepEqual(r1, [0, 0]);
-  assert.ok(r8[0] < -3, `AK shot 8 offset ${r8[0]}`);
-  // inaccuracy: standing still = stand value; running adds the move value; AWP scoped vs unscoped
-  const a = sm.accuracy(7);
-  assert.equal(sm.inaccuracy(7, { speed: 0 }), a.stand[0]);
-  assert.ok(Math.abs(sm.inaccuracy(7, { speed: 215 }) - (a.stand[0] + a.move[0])) < 1e-9);
-  assert.ok(sm.inaccuracy(9, { scoped: true }) < sm.inaccuracy(9, { scoped: false }) / 10);
-  // fire penalty: a second AK shot 0.1 s after the first carries the decayed penalty
-  const tr = sm.tracker();
-  const s1 = tr.shot(1.0, 7), s2 = tr.shot(1.1, 7), s3 = tr.shot(2.0, 7);
-  assert.equal(s1.k, 1); assert.equal(s2.k, 2); assert.equal(s3.k, 1);
-  assert.ok(Math.abs(s2.penalty - a.fire[0] * Math.pow(0.1, 0.1 / a.rec_stand)) < 1e-9);
-  // capsule ray test
-  assert.ok(Math.abs(rayCapsule([0, 0, 0], [1, 0, 0], [10, 0, -5], [10, 0, 5], 2) - 8) < 1e-9);
-  assert.equal(rayCapsule([0, 0, 0], [1, 0, 0], [10, 5, -5], [10, 5, 5], 2), -1);
-  const hb = hitboxes({ x: 0, y: 0, z: 0, yaw: 0, ducking: false });
-  const hbs = sm.hitboxes({ x: 0, y: 0, z: 0, yaw: 0, ducking: false }), hbc = sm.hitboxes({ x: 0, y: 0, z: 0, yaw: 0, ducking: true });
-  const top = (set, g) => Math.max(...set.filter((c) => c.g === g).map((c) => Math.max(c.a[2], c.b[2]) + c.r));
-  assert.ok(hb.length === hbs.length && top(hbs, 'head') > 62 && top(hbs, 'head') < 72 && top(hbc, 'head') < 56, `head top ${top(hbs, 'head')} / ${top(hbc, 'head')}`);
-  assert.ok(top(hbs, 'chest') > top(hbs, 'stomach') && top(hbs, 'stomach') > top(hbs, 'leg') - 1);
-  assert.ok(Number.isInteger(smJson.lag_ticks) && smJson.lag_ticks >= 0 && smJson.lag_ticks <= 12);
-  console.log(`     AK spray offset at shot 8: ${r8.map((v) => v.toFixed(2)).join(', ')} deg; lag compensation ${smJson.lag_ticks} ticks`);
+await test('recorded shots = the ballistics replay: weapon state from the shot history, and the replay\'s example pro shots hit at the replay\'s rate', async () => {
+  const W = ctx.weapons;
+  // shot history: consecutive shots of the same weapon within 2 s, newest first; a grenade throw does not break it
+  const f = (t, weapon) => ({ f: t * 16, t, weapon });
+  const fires = [f(0.0, 7), f(1.0, 7), f(1.1, 43), f(1.2, 7), f(1.3, 7), f(4.0, 7)];
+  assert.deepEqual(shotHistory(fires, 4, W), [6, 19, 83]);
+  assert.deepEqual(shotHistory(fires, 5, W), []);
+  // the weapon state: the AK's second shot of a spray carries the fire penalty and an upward aim punch
+  const ak = W['7'];
+  const g1 = gunAt(ak, 7, 0, false, []), g2 = gunAt(ak, 7, 0, false, [7]), g8 = gunAt(ak, 7, 0, false, [7, 14, 21, 28, 35, 42, 49]);
+  assert.ok(g2.penalty(ak, 7, 0, false) > g1.penalty(ak, 7, 0, false));
+  assert.equal(g1.bulletPunch().pitch, 0);
+  assert.ok(g8.bulletPunch().pitch < g2.bulletPunch().pitch && g8.bulletPunch().pitch < -1, `AK bullet 8 punch ${g8.bulletPunch().pitch.toFixed(2)} deg`);
+  // fireInputs: eye at the feet + eyeHeight(duck), the export's 64 Hz fields
+  const s = fireInputs({ weapon: 7, x: 0, y: 0, z: 10, yaw: 30, pitch: 2, dyaw: 1, dpitch: -0.5, spd: 120, duck: 1, sc: 0, air: 0, walk: 1 }, W, [7]);
+  assert.equal(s.eye.z, 10 + BL.EYE_DUCK);
+  assert.ok(s.ducking && s.motion.walking && s.motion.grounded && s.motion.speed === 120 && s.dyaw === 1);
+  // the wrapper adds nothing to traceShot: without the replay noise it draws the same bullets from the same stream
+  const ex = ctx.aim.ballistics.examples;
+  const isEnemy = (q) => !!q && !q.mate;
+  const inputs = (e) => {
+    const w = W[String(e.weapon)], ducking = e.duck > 0.5, mode = BL.weaponMode(w, e.weapon, e.scoped);
+    return { weapon: w, weaponId: e.weapon, mode, ducking, eye: e.eye, yaw: e.yaw, pitch: e.pitch, dyaw: 0, dpitch: 0,
+      motion: { speed: e.speed, walking: e.walk, grounded: e.grounded, ducking, scoped: e.scoped }, gun: gunAt(w, e.weapon, mode, ducking, e.hist) };
+  };
+  let same = 0;
+  for (const e of ex) {
+    const si = inputs(e), players = e.players.map((q) => ({ ...q, alive: true }));
+    const r1 = makeRng(11), r2 = makeRng(11);
+    for (let i = 0; i < 32; i++) {
+      const a = recordedShot(si, { players, isEnemy, rng: r1, settings: { subtick: false, sigma: 0, sigmaPos: 0 }, shooter: -1, los: ctx.los });
+      const b = BL.traceShot({ ctx }, { origin: e.eye, yaw: e.yaw, pitch: e.pitch, weaponId: e.weapon, weapon: si.weapon, motion: si.motion, gun: si.gun, rng: r2, shooter: -1, players, los: ctx.los });
+      const bh = b && isEnemy(players.find((q) => q.pid === b.pid)) ? b : null;
+      assert.equal(a.hits.length ? `${a.hits[0].pid}:${a.hits[0].hitgroup}` : '-', bh ? `${bh.pid}:${bh.hitgroup}` : '-');
+      same++;
+    }
+  }
+  // with the fitted settings, the example pro shots of aim.json (tools/aim_ballistics.mjs; players already moved back by
+  // the lag) against the replay's own P(hit). The examples carry no view of the tick before (no sub-tick moment) and
+  // were picked for a confident replay estimate of 48 draws (biased up), so only the mean is compared.
+  const settings = replaySettings(ctx.aim);
+  const rng = makeRng(7);
+  let sumP = 0, sumR = 0;
+  const lines = [];
+  for (const e of ex) {
+    const si = inputs(e), players = e.players.map((q) => ({ ...q, alive: true }));
+    assert.ok(coneTarget(e.eye, e.yaw, e.pitch, players, isEnemy), 'an enemy within 10 deg');
+    let hits = 0;
+    const N = 400;
+    for (let i = 0; i < N; i++) if (recordedShot(si, { players, isEnemy, rng, settings, shooter: -1, los: ctx.los, coneDist: e.dist }).hits.length) hits++;
+    sumP += hits / N; sumR += e.pred_p;
+    lines.push(`${(hits / N).toFixed(2)}/${e.pred_p.toFixed(2)}`);
+  }
+  console.log(`     ${same} draws identical to traceShot; example shots P(hit) recorded shot / replay: ${lines.join(', ')}; mean ${(sumP / ex.length).toFixed(3)} / ${(sumR / ex.length).toFixed(3)}`);
+  assert.ok(Math.abs(sumP - sumR) / ex.length < 0.1);
 });
 
 // ------------------------------------------------------------------ drop-out and round end

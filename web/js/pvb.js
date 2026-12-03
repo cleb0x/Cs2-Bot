@@ -4,7 +4,6 @@
 import { createMapView, TEAM_COLORS } from './render.js';
 import { createSim } from './sim/index.js';
 import { prepareRecording, PvbRound, startTime, START_LABEL } from './sim/recorded.js';
-import { makeShotModel } from './sim/shotmodel.js';
 import { recordingFrames, liveBotInfo } from './sim/pvbmetrics.js';
 import { esc, clock, HS_ICON, INTENT_COLOR, INTENT_LABEL, REASON_TEXT } from './sandbox/util.js';
 
@@ -123,7 +122,7 @@ export function init(app, root) {
       const t = startTime(rec, S.startKey);
       // a fresh Sim per run (the context is shared), so a restart during the replay phase cannot touch the new round
       const sim = await createSim({ ctx: S.sim.ctx });
-      const pvb = new PvbRound(sim, rec, { botSide: S.side, start: t, brain: S.brain, seed: 1, shotModel: S.sm, yieldMs: 30,
+      const pvb = new PvbRound(sim, rec, { botSide: S.side, start: t, brain: S.brain, seed: 1, yieldMs: 30,
         stale: () => gen !== S.gen });
       await pvb.init();
       if (gen !== S.gen) return;
@@ -348,8 +347,8 @@ export function init(app, root) {
 
   // ------------------------------------------------------------ start
   async function start() {
-    const [sim, idx, extras, smj] = await Promise.all([createSim({ base: '' }), getJSON('data/replays/index.json'), getJSON('data/pvb/extras.json').catch(() => null), getJSON('data/pvb/shot_model.json')]);
-    S.sim = sim; S.index = idx; S.extras = extras ? extras.rounds : null; S.sm = makeShotModel(sim.ctx.weapons, smj);
+    const [sim, idx, extras] = await Promise.all([createSim({ base: '' }), getJSON('data/replays/index.json'), getJSON('data/pvb/extras.json').catch(() => null)]);
+    S.sim = sim; S.index = idx; S.extras = extras ? extras.rounds : null;
     el.round.innerHTML = idx.map((e) => `<option value="${e.id}">${esc(e.id)} · ${e.winner} ${esc(REASON_TEXT[e.reason] || e.reason)} · ${clock(e.duration)}</option>`).join('');
     const saved = store.get();
     if (saved && idx.some((e) => e.id === saved.round)) {
