@@ -70,7 +70,7 @@ function metricRow(m) {
     <div class="mval"><span class="sw bot"></span>${m.kind === 'heatmap' ? '' : valText(m, 'bot')}</div>
     <div class="mval"><span class="sw pro"></span>${m.kind === 'heatmap' ? '' : valText(m, 'pro')}</div>
     <div class="mdiff mono">${diffText(m)}</div>
-    <div class="mst"><span class="st ${st.replace('/', '')}"><b aria-hidden="true">${icon}</b> ${st}</span></div>
+    <div class="mst"><span class="st ${st.replace('/', '')}"><b aria-hidden="true">${icon}</b> ${st}</span>${m.evidence === 'calibrated' ? '<div class="mnote muted" title="' + esc(m.calibrated) + '">calibration check</div>' : m.evidence === 'other_group' ? `<div class="mnote muted">pro: ${m.pro_group === 'all' ? 'all rounds' : esc(m.pro_group)}</div>` : ''}</div>
     <div class="mch">${chart(m)}${m.kind === 'vector' ? vectorTable(m) : ''}</div>
   </div>`;
 }
@@ -124,7 +124,8 @@ export function init(app, root) {
     const row = run.metrics.find((m) => m.kind === 'heatmap' && m.key === key);
     let bm = null;
     try { bm = await botMaps(run); } catch (e) { console.error(e); }
-    const pm = proHeat.maps.find((m) => m.key === key), bmap = bm && bm.get(key);
+    const grp = run.reference_group && proHeat.groups && proHeat.groups[run.reference_group];
+    const pm = (grp && grp.maps.find((m) => m.key === key)) || proHeat.maps.find((m) => m.key === key), bmap = bm && bm.get(key);
     const g = proHeat.grid;
     const ov = (m) => ({ overlays: { labels: true, heatmap: m ? { values: m.values, nx: g.nx, ny: g.ny, cell_px: g.cell_px, alpha: 0.85, colormap: 'inferno', normalize: false } : null } });
     viewPro.draw(ov(pm), { labels: true, dim: 0.5 }); viewBot.draw(ov(bmap), { labels: true, dim: 0.5 });
@@ -142,7 +143,7 @@ export function init(app, root) {
     ban.textContent = run.smoke_model ? 'Smoke-test model: the learned brain was trained only to prove the pipeline, and this run has just a few rounds. Read these rows as a pipeline check, not as a result.' : '';
     const pct = (n) => (c.total ? (n / c.total) * 100 : 0);
     $('.sc-sum').innerHTML = `<div class="sbar" role="img" aria-label="${c.close} close, ${c.off} off, ${c.far} far"><i class="close" style="width:${pct(c.close)}%"></i><i class="off" style="width:${pct(c.off)}%"></i><i class="far" style="width:${pct(c.far)}%"></i></div>
-      <div class="scnt"><span class="st close"><b aria-hidden="true">✓</b> ${c.close} close</span><span class="st off"><b aria-hidden="true">▲</b> ${c.off} off</span><span class="st far"><b aria-hidden="true">✖</b> ${c.far} far</span><span class="muted">of ${c.total} metrics</span></div>`;
+      <div class="scnt"><span class="st close"><b aria-hidden="true">✓</b> ${c.close} close</span><span class="st off"><b aria-hidden="true">▲</b> ${c.off} off</span><span class="st far"><b aria-hidden="true">✖</b> ${c.far} far</span><span class="muted">of ${c.total} independent metrics${run.counts_calibrated ? `; not counted: ${run.counts_calibrated.total} calibration checks, ${run.counts_other_group.total} against another pro group` : ''}</span></div>`;
     const t = card.thresholds;
     $('.sc-thr').textContent = `close / off: shares <= ${t.pts.close} / ${t.pts.off} pts; scalars and quantiles <= ${t.rel.close * 100}% / ${t.rel.off * 100}%; distributions TV <= ${t.tv.close} / ${t.tv.off}; heatmaps r >= ${t.pearson.close} / ${t.pearson.off}. Anything worse is far.`;
     // heatmap block
@@ -160,7 +161,7 @@ export function init(app, root) {
         <div class="mhead"><div>Metric</div><div><span class="sw bot"></span>Bot</div><div><span class="sw pro"></span>Pro</div><div>Diff</div><div>Status</div><div>Chart</div></div>
         ${ms.map(metricRow).join('')}</details>`;
     }).join('');
-    const gaps = run.metrics.filter((m) => m.status === 'off' || m.status === 'far').sort((a, b) => b.sev - a.sev).slice(0, 8);
+    const gaps = run.metrics.filter((m) => (m.evidence || 'independent') === 'independent' && (m.status === 'off' || m.status === 'far')).sort((a, b) => b.sev - a.sev).slice(0, 8);
     $('.sc-gaps').hidden = !gaps.length;
     $('.gaps').innerHTML = gaps.map((m) => `<li><span class="st ${m.status}">${m.status}</span> ${esc(m.group)}: <b>${esc(m.name)}</b> <span class="muted">${diffText(m)}</span></li>`).join('');
     drawHeat();
