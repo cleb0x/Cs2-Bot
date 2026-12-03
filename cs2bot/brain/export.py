@@ -101,6 +101,7 @@ def main(argv=None) -> int:
         smoke=bool(cfg.get("smoke")), step=ck.get("step"), epoch=ck.get("epoch"), val_loss=ck.get("val"),
         train_matches=ck.get("train_matches"), val_matches=ck.get("val_matches"),
         train_samples=summ.get("train_samples"), train_minutes=summ.get("train_minutes"), device=summ.get("device"),
+        device_name=summ.get("device_name"), backend=summ.get("backend"),
         ms_per_batch=summ.get("ms_per_batch_median"), batch_size=cfg.get("batch_size"), lr=cfg.get("lr"),
         loss_weights=cfg.get("loss_weights"), intent_class_weights=ck.get("intent_weights"), stop_reason=summ.get("stop_reason")))
     if args.eval:
