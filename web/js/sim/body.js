@@ -12,6 +12,7 @@ import { aimError, aimPoint, wrap180 } from './geom.js';
 import { quantileFn } from './rng.js';
 import { AimController } from './aim.js';
 import { HEAD_Z, CROUCH_DROP, rayPlayers, inaccuracy, weaponMode } from './ballistics.js';
+import { inDefuseRange } from './world.js';
 
 const D2R = Math.PI / 180, R2D = 180 / Math.PI, DT = 1 / 64;
 const wrap = wrap180;
@@ -613,7 +614,7 @@ export class Body {
     const w = this.w, p = this.p;
     if (this.cmd.action === 'plant') return p.has_bomb && !!w.ctx.spots.plantSite(p.x, p.y, p.z) && (!this.path || this.arrived || this.remainingPath() < 24);
     const b = w.bomb;
-    return b.state === 'planted' && (p.x - b.x) ** 2 + (p.y - b.y) ** 2 < 50 * 50;
+    return b.state === 'planted' && inDefuseRange(p, b);     // the world's defuse range (one rule, world.js)
   }
 
   // Strafes between pulls: a strafe starts at the measured rate per second of between-pull time after the first pull

@@ -343,6 +343,81 @@ await test('bomb: plant 3.125 s, explosion at mp_c4timer 40 s, defuse 5 s with k
   }
 });
 
+// ------------------------------------------------------------------ C4 blast and armor (world.js c4Blast)
+// Measured on the pros: the blast never takes armor (206 C4 hurts with dmg_armor 0, 184 armored survivors kept theirs),
+// so the gun rule with its armor cap does not apply: any armor halves the health damage and stays as it was.
+await test('C4 blast: armor halves the health damage whatever its amount and is never reduced; hurt is generic, weapon 49, no attacker', async () => {
+  const { c4Blast } = await import('../web/js/sim/world.js');
+  const raw = (d) => 500 * Math.exp(-(d * d) / (2 * (1750 / 3) ** 2));
+  for (const d of [0, 400, 807, 844, 1200]) {
+    assert.deepEqual(c4Blast(d, 0), { health: Math.floor(raw(d)), armor: 0 });
+    assert.deepEqual(c4Blast(d, 100), { health: Math.floor(raw(d) * 0.5), armor: 0 });
+    assert.deepEqual(c4Blast(d, 10), c4Blast(d, 100), `low armor at ${d} u: no cap`);
+  }
+  const site = ctx.spots.plantSpots.A[0];
+  // nav points about 950 u (armored, survives with half of raw 132) and 1150 u (unarmored, survives raw 72) from the bomb
+  const ring = (r) => { for (let k = 0; k < 72; k++) { const a = k * 5 * Math.PI / 180, q = ctx.nav.nearest(site.x + r * Math.cos(a), site.y + r * Math.sin(a), null, 60);
+    if (q && Math.abs(Math.hypot(q.x - site.x, q.y - site.y, q.z - site.z) - r) < 40) return q; } return null; };
+  const q1 = ring(950), q2 = ring(1150);
+  assert.ok(q1 && q2, 'nav points at 950 / 1150 u');
+  const sc = { name: 'c4', t: 80, bomb: { state: 'planted', x: site.x, y: site.y, z: site.z, site: 'A', planted_t: 40.5 }, players: [
+    { pid: 0, team: 'T', x: -760, y: -800, z: 117, weapon_id: 7 },
+    { pid: 1, team: 'CT', x: q1.x, y: q1.y, z: q1.z, weapon_id: 60, armor: 10, helmet: false },
+    { pid: 2, team: 'CT', x: q2.x, y: q2.y, z: q2.z, weapon_id: 60, armor: 0 }] };
+  const w = new World(ctx, sc, { seed: 1 });
+  w.brainList = [];
+  const evs = []; w.on((e) => evs.push(e));
+  while (!w.over && w.tick < 64 * 5) w.step();
+  assert.equal(w.reason, 'bomb_exploded');
+  for (const pid of [1, 2]) {
+    const p = w.byPid.get(pid), d = Math.hypot(p.x - w.bomb.x, p.y - w.bomb.y, p.z - w.bomb.z);
+    const h = evs.find((e) => e.type === 'hurt' && e.pid === pid);
+    const want = c4Blast(d, pid === 1 ? 10 : 0).health;
+    assert.ok(h && h.weapon === 49 && h.attacker === null && h.hitgroup === 'generic' && h.dmg === Math.min(100, want), `pid ${pid} at ${d.toFixed(0)} u: ${JSON.stringify(h)}, want ${want}`);
+    assert.equal(p.armor, pid === 1 ? 10 : 0, 'armor unchanged by the blast');
+    assert.ok(p.alive && p.hp === 100 - want, `pid ${pid} survives with ${100 - want} HP`);
+    console.log(`     pid ${pid} at ${d.toFixed(0)} u, armor ${pid === 1 ? 10 : 0}: ${h.dmg} HP (raw ${raw(d).toFixed(1)}), armor after ${p.armor}`);
+  }
+});
+
+// ------------------------------------------------------------------ learned-brain defuse (one defuse range: world.js inDefuseRange)
+// The adapter, the body and the world share the range (the sharp 62 u edge of the pro defuses). With the model's pick
+// fixed to 'defuse', a lone CT with a kit defuses from 45, 56 and 61 u (the former body rule of 50 u left him standing
+// between 50 and 62 u until the explosion) and when he starts 200 or 300 u away (he walks in).
+await test('learned brain: a CT whose model picks "defuse" defuses from 45 / 56 / 61 u and walking in from 200 / 300 u', async () => {
+  const sc0 = await scenario('b_retake_2v3');
+  const b0 = sc0.bomb;
+  const fake = { smoke: true, decide: (world) => {
+    const players = {};
+    for (const p of world.players) if (p.team === 'CT' && p.alive) players[p.pid] = { intent_pick: 'defuse', intent: { defuse: 1 }, move: { dir_deg: 0, mode: 'walk' }, look_yaw: 0, survive: 0.5 };
+    return { players, team: { win_prob: 0.5, enemy_belief: null } };
+  } };
+  const keep = ctx.brainModel;
+  ctx.brainModel = fake;
+  try {
+    const sim = await createSim({ ctx });
+    await sim.setBrain('CT', 'learned');
+    const out = [];
+    for (const dist of [45, 56, 61, 200, 300]) {
+      const s = structuredClone(sc0);
+      for (const p of s.players) { p.alive = false; p.hp = 0; }
+      const ct = s.players.find((p) => p.team === 'CT');
+      Object.assign(ct, { alive: true, hp: 100, has_defuser: true, x: b0.x, y: b0.y - dist, z: b0.z });
+      // one T far away (T spawn) keeps the round going after the plant; he never sees the CT
+      Object.assign(s.players.find((p) => p.team === 'T'), { alive: true, hp: 100, x: -760, y: -800, z: 117 });
+      sim.loadScenario(s, { seed: 1 });
+      const w = sim.world, p0 = w.byPid.get(ct.pid);
+      const d0 = Math.hypot(p0.x - w.bomb.x, p0.y - w.bomb.y);
+      sim.run({ maxSeconds: 60 });
+      const ev = w.events.find((e) => e.type === 'defuse');
+      out.push(`${d0.toFixed(0)} u: ${w.reason}${ev ? ` at +${(ev.t - s.t).toFixed(2)} s` : ''}`);
+      assert.equal(w.reason, 'bomb_defused', `start ${d0.toFixed(1)} u from the bomb: ${w.reason}`);
+      if (d0 <= 62) assert.ok(ev.t - s.t < 5.2, `in range at ${d0.toFixed(1)} u, the defuse should start at once (done at +${(ev.t - s.t).toFixed(2)} s)`);
+    }
+    console.log(`     ${out.join('; ')}`);
+  } finally { ctx.brainModel = keep; }
+});
+
 // ------------------------------------------------------------------ determinism
 await test('determinism: same seed -> identical round, whatever ran before in the same context; other seed -> different round', async () => {
   const run = async (seed, c0 = ctx) => {

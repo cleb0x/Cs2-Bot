@@ -21,13 +21,20 @@ import { GunState, traceShot, weaponMode, HEAD_Z, CROUCH_DROP } from './ballisti
 
 export const TICK_HZ = 64;
 export const DT = 1 / TICK_HZ;
-export const DEFUSE_RANGE = 62;       // units (2-D) from the bomb; z within 64 (assumption, see docs/SIM.md)
+export const DEFUSE_RANGE = 62;       // units (2-D) from the bomb: the sharp upper edge of 98 pro defuses (max 62.0 u, p50 59.7)
+export const DEFUSE_DZ = 64;          // |z| to the bomb (pro defuses: |dz| <= 55.7 u); unverified proxy for the vertical limit
 export const PICKUP_RANGE = 48;       // units (2-D) to pick up a dropped bomb
 export const SMOKE_DURATION = 22.06;  // s, smokegrenade_detonate -> expired in the dataset (docs/BRAIN.md)
 export const DEPLOY_S = 0.5;          // s from a weapon switch to the first shot (no game-file source; proxy)
 export const APPEAR_GAP_TICKS = 32;   // an enemy 'appears' after >= 0.5 s unseen (same as the pro reaction stat)
 export const FF_BULLETS = 0.33;       // ff_damage_reduction_bullets (gamemode_competitive.cfg; mp_friendlyfire 1)
 const EYE = 64, EYE_DUCK = 46;
+
+// Can player p start (or keep) a defuse of the planted bomb b from where he stands? The one range rule shared by the
+// world, the body (body.js _atActionSpot) and the learned-brain adapter (docs/SIM.md "World and round").
+export function inDefuseRange(p, b) {
+  return (p.x - b.x) ** 2 + (p.y - b.y) ** 2 <= DEFUSE_RANGE ** 2 && Math.abs(p.z - b.z) < DEFUSE_DZ;
+}
 
 export function roundRules(constants, combat) {
   const r = constants.round || {}, b = combat.bomb || {};
@@ -409,8 +416,7 @@ export class World {
     }
     if (p.planting) { p.planting = 0; p.plant_start = null; }
     // defuse
-    if (o && o.use === 'defuse' && p.team === 'CT' && this.bomb.state === 'planted' && still &&
-        (p.x - this.bomb.x) ** 2 + (p.y - this.bomb.y) ** 2 <= DEFUSE_RANGE ** 2 && Math.abs(p.z - this.bomb.z) < 64 &&
+    if (o && o.use === 'defuse' && p.team === 'CT' && this.bomb.state === 'planted' && still && inDefuseRange(p, this.bomb) &&
         (this.bomb.defuser == null || this.bomb.defuser === p.pid)) {
       if (!p.defusing) {
         p.defusing = 1; p.defuse_start = this.t; this.bomb.defuser = p.pid;
@@ -533,14 +539,11 @@ export class World {
       this.emit({ type: 'explode', x: Math.round(b.x), y: Math.round(b.y), z: Math.round(b.z), site: b.site });
       this.fx.push({ kind: 'burst', x: b.x, y: b.y, r: 1200, t: this.t, ttl: 1.5 });
       this._end('T', 'bomb_exploded');
-      // C4 blast (CS: 500 damage, radius 1750 = 3.5 x 500, Gaussian falloff sigma = radius / 3), armor applies
       for (const p of this.players) {
         if (!p.alive) continue;
         const d = Math.hypot(p.x - b.x, p.y - b.y, p.z - b.z);
-        let dmg = 500 * Math.exp(-(d * d) / (2 * (1750 / 3) ** 2));
-        if (p.armor > 0) dmg *= 0.5;
-        dmg = Math.floor(dmg);
-        if (dmg >= 1) this.applyDamage(p, null, 49, d, 'chest', dmg);
+        const c4 = c4Blast(d, p.armor);
+        if (c4.health >= 1) this.applyDamage(p, null, 49, d, 'generic', c4.health, c4.armor);
       }
     }
   }
@@ -559,6 +562,18 @@ export class World {
     this.over = true; this.winner = winner; this.reason = reason; this.endT = this.t;
     this.emit({ type: 'round_end', winner, reason });
   }
+}
+
+// C4 blast damage at distance d (u) to a player with `armor` points (docs/SIM.md "World and round").
+//  - raw = 500 x exp(-d^2 / (2 sigma^2)), sigma = 1750 / 3 (the CS:GO formula: damage 500, radius 3.5 x 500);
+//  - armor: health takes 0.5 x raw when the player has any armor, and the armor itself is never reduced. Measured on the
+//    pros (40 annotated matches, 72 explosions): all 206 C4 hurts have dmg_armor 0 and none of the 184 armored survivors
+//    lost armor, unlike guns (combat.js, CCSPlayer::OnTakeDamage with its armor cap) and HE (armor takes 40%). So the
+//    gun rule with the cap does not apply to the C4 in CS2. The 0.5 is the CS:GO armor ratio of the blast; the data
+//    cannot check it (8 unarmored survivors).
+export function c4Blast(d, armor) {
+  const raw = 500 * Math.exp(-(d * d) / (2 * (1750 / 3) ** 2));
+  return { health: Math.floor(armor > 0 ? raw * 0.5 : raw), armor: 0 };
 }
 
 // Scenario utility { smoke, flash, he, molotov } (or a list of names; 'incendiary' = molotov), clamped to the
