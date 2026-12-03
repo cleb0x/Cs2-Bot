@@ -46,8 +46,9 @@ FOURIER_F = (1.0, 2.0, 4.0, 8.0)
 WGROUPS = ("pistol", "smg", "rifle", "sniper", "other")
 # contact gate (the situations in which the rule brain lets the measured model choose instead of the plan): the best
 # setting of decisions_study.GRID by the val log-likelihood over all decisions (`decisions gate`, gate.json); the former
-# hand-set gate was age_s 4, dist 1600, hurt_s 2, mate_death_s 2.5, mate_death_dist 1000
+# hand-set gate (the triggers of the former score table) is kept for the comparison
 CONTACT = dict(age_s=4.0, dist=1200.0, hurt_s=10.0, mate_death_s=10.0, mate_death_dist=1000.0)
+FORMER_CONTACT = dict(age_s=4.0, dist=1600.0, hurt_s=2.0, mate_death_s=2.5, mate_death_dist=1000.0)
 RECENT = dict(window_s=10.0, mate_death_dist=1000.0, hurt_sum_s=3.0, smoke_dist=1000.0, fire_dist=400.0,
               nade_dist=1500.0, nade_s=3.0, info_recent_s=5.0, e1_max_age_s=10.0, near_hp_dist=1500.0,
               bomb_near_dist=300.0, bomb_near_age_s=2.0)
@@ -989,8 +990,9 @@ def cmd_gate(args):
     P_all = {k: np.load(run_all / f"probs_all_{k}.npy").astype(np.float64) for k in ("val", "test")}
     P_gate = ({k: np.load(run_gate / f"probs_all_{k}.npy").astype(np.float64) for k in ("val", "test")}
               if (run_gate / "probs_all_val.npy").exists() and run_gate != run_all else None)
-    out = DSt.gate_study(splits, P_all, prior, dict(CONTACT), P_gate, proxy="route")
-    out["previous_label_proxy"] = {k: v for k, v in DSt.gate_study(splits, P_all, prior, dict(CONTACT), P_gate, proxy="previous").items() if k != "grid"}
+    # 'former' = the former hand-set gate, scored with the same model inside it (and with the model of --gate-run)
+    out = DSt.gate_study(splits, P_all, prior, dict(FORMER_CONTACT), P_gate, proxy="route")
+    out["previous_label_proxy"] = {k: v for k, v in DSt.gate_study(splits, P_all, prior, dict(FORMER_CONTACT), P_gate, proxy="previous").items() if k != "grid"}
     # the training population: the gated MLP against the all-decisions MLP on the decisions in contact (current gate)
     pop = {}
     for k in ("val", "test"):

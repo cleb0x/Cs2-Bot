@@ -99,7 +99,7 @@ GRID = dict(age_s=(1, 2, 3, 4, 5, 6, 8), dist=(800, 1000, 1200, 1400, 1600, 2000
 
 def gate_study(splits: dict, P_all: dict, prior: np.ndarray, former: dict, P_gate: dict | None = None, proxy: str = "route") -> dict:
     """splits: {'train'|'val'|'test': all decisions (load_split(contact_only=False))}; P_all: {'val'|'test': model
-    probabilities of every decision}; P_gate: optional probabilities of the model trained on the former gate's
+    probabilities of every decision}; P_gate: optional probabilities of the model trained on one gate's
     decisions. proxy: 'previous' = the pro's own label over the previous 2 s (smoothed with eps x prior, eps on train);
     'route' = the plan layers' plan on the pro's own round, holding an area or not (build_tplans / build_ctplans hold
     rule, dataset `hold_area`), with the pros' train intent mix of each. Returns the comparison and the best gate
