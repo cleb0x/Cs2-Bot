@@ -66,13 +66,21 @@ const summary = agg.summary({
     decide_ms: decideN ? Math.round(decideMs / decideN * 100) / 100 : null, note: 'ms_per_tick includes the recorder (LOS for intent labels at 8 Hz)' },
 });
 summary.reference = proReference(sim.ctx.combat, sim.ctx.proRef, sim.scenario.reference || 'all', sim.ctx.utility, sim.ctx.behaviour, sim.ctx.aim);
-if (moveRecs.length) { summary.movement = movementSummary(moveRecs, sim.ctx.nav); summary.reference.movement = movementReference(sim.ctx.movement); }
+if (moveRecs.length) {
+  summary.movement = movementSummary(moveRecs, sim.ctx.nav);
+  // the validation targets of the scenario's reference group (movement.json groups; the fits stay those of all rounds)
+  const MV = sim.ctx.movement, grp = summary.reference.group, mg = grp && grp !== 'all' && MV && MV.groups && MV.groups[grp];
+  summary.reference.movement = movementReference(mg ? { ...MV, ...mg } : MV);
+  if (summary.reference.movement) summary.reference.movement.group = mg ? grp : 'all';
+  summary.reference.groups_used.movement = mg ? grp : 'all';
+}
 if (ctRecs.length) {
   summary.ct_plans = ctPlanSummary(ctRecs, ctThrows);
   const V = sim.ctx.ctplans.doc;
   const full = (summary.reference.group === 'full_buy' && V.validation.full_buy);
   summary.reference.ct_plans = { ...(full ? V.validation.full_buy : V.validation.all), reactive_throws_per_round: full ? V.throws.per_round_full_buy : V.throws.per_round,
     source: `web/data/stats/ctplans.json (40 matches, ${full ? 'rounds where both teams bought fully' : 'all rounds'})` };
+  summary.reference.groups_used.ct_plans = full ? 'full_buy' : 'all';
 }
 if (out) {
   const p = resolve(root, out);
