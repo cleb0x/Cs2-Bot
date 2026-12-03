@@ -656,7 +656,10 @@ await test('stability: a rule-brain CT holding his spot for 10 s does not oscill
   let yawRevMax = 0;
   for (let cdf = Math.exp(-lam), pk = cdf; cdf < 0.999; ) { yawRevMax++; pk *= lam / yawRevMax; cdf += pk; }
   const yawRevs = [];
-  for (const seed of [1, 2, 3, 4, 5, 6]) {
+  // seeds 1-12: the bounds below are on the population of holders, and 6 seeds gave too few of them (14-16) for a
+  // share: over seeds 1-24, 8 of 52 holders on main 029df54 and 8 of 56 with the stats files rebuilt on the 803
+  // rounds are above the back-and-forth limit, but seeds 1-6 alone had 3 of 16 and 5 of 14
+  for (const seed of [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12]) {
     sim.loadScenario(sc, { seed });
     const w = sim.world;
     const track = new Map();
