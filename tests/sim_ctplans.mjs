@@ -263,25 +263,22 @@ await test('area lookups are exact: a seed gives the same rotation features alon
   assert.deepEqual(r1, r0);
 });
 
-await test('a CT saver copies the pro saver nearest to his position at the plant, not where he decides to save', async () => {
+// [postplant] the CT saver's destination moved to the post-plant layer: postplant.json ct_save keys the copy on where he
+// begins to save (ctplans.json's copy keyed on the plant position scored worse on val + test; docs/SIM.md "Post-plant")
+await test('a CT saver copies one of the k pro savers nearest to where he begins to save (postplant.json ct_save)', async () => {
   const sim = await createSim({ ctx });
   await sim.loadScenarioByName('b_retake_2v3', { seed: 1 });
   const w = sim.world, b = w.brainList.find((x) => x.team === 'CT');
-  let at = null;
-  for (let k = 0; k < 64 && !(b.plan && b.plan.retake); k++) { at = new Map(w.players.map((p) => [p.pid, { x: p.x, y: p.y, z: p.z }])); sim.step(1); }
-  const R = b.plan.retake;
+  for (let k = 0; k < 64 && !(b.plan && b.plan.retake); k++) sim.step(1);
+  const R = b.plan.retake, P = ctx.postplant.doc.ct_save;
   const pid = b.pids.find((q) => w.byPid.get(q).alive);
-  const p = w.byPid.get(pid), q = at.get(pid);
-  assert.ok(R.atPlant.get(pid) && Math.hypot(R.atPlant.get(pid).x - q.x, R.atPlant.get(pid).y - q.y) < 30, 'position at the plant recorded');
-  const L = D.postplant.saves[R.site];
-  let best = null, bd = Infinity;
-  for (const r of L) { const d = Math.hypot(r[0] - q.x, r[1] - q.y) + Math.abs(r[2] - q.z) * 2; if (d < bd) { bd = d; best = r; } }
-  // move him 1,500 u away before he decides: the copy stays keyed on the plant position
+  const p = w.byPid.get(pid);
   const [x0, y0] = [p.x, p.y];
   p.x += 1500;
+  const near = P.library[R.site].map((e) => [Math.hypot(e[0] - p.x, e[1] - p.y) + Math.abs(e[2] - p.z) * 2, e]).sort((a, c) => a[0] - c[0]).slice(0, P.k);
   const s = b._saveSpot(p, b._situation(p));
   p.x = x0; p.y = y0;
-  assert.ok(s && Math.hypot(s.x - best[3], s.y - best[4]) < 300, `save spot ${JSON.stringify(s)} vs pro end ${best.slice(3, 6)}`);
+  assert.ok(s && near.some(([, e]) => Math.hypot(s.x - e[3], s.y - e[4]) < 300), `save spot ${JSON.stringify(s)}`);
 });
 
 await test('buy class: the first round of a match half is pistol (round index), single scenarios by their equipment', async () => {

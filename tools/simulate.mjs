@@ -9,6 +9,7 @@ import { createSim, makeFileFetch } from '../web/js/sim/index.js';
 import { attachRecorder, Aggregator, proReference } from '../web/js/sim/recorder.js';
 import { attachMoveRecorder, movementSummary, movementReference } from '../web/js/sim/movestats.js';
 import { attachCtMetrics, ctPlanSummary } from '../web/js/sim/ctmetrics.js';
+import { attachPostplantMetrics, postplantSummary } from '../web/js/sim/ppmetrics.js';   // [postplant]
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const argv = process.argv.slice(2);
@@ -37,11 +38,13 @@ const wall0 = performance.now();
 let decideMs = 0, decideN = 0;
 const moveRecs = [];
 const ctRecs = [], ctThrows = [];
+const ppRecs = [];   // [postplant]
 for (let i = 0; i < rounds; i++) {
   await sim.loadScenarioByName(scenario, { seed: seed0 + i });
   const rec = attachRecorder(sim.world, { labels: !flag('no-labels') });
   const mrec = flag('no-movement') ? null : attachMoveRecorder(sim.world, sim.ctx.movement);
   const crec = attachCtMetrics(sim.world);
+  const prec = attachPostplantMetrics(sim.world);   // [postplant]
   const t0 = performance.now();
   sim.run();
   simMs += performance.now() - t0;
@@ -50,6 +53,7 @@ for (let i = 0; i < rounds; i++) {
   const r = rec.finish();
   agg.add(r);
   if (mrec) moveRecs.push(mrec.finish());
+  ppRecs.push(prec.finish());   // [postplant]
   if (crec) {
     ctRecs.push(crec.finish());
     const th = {};
@@ -81,6 +85,13 @@ if (ctRecs.length) {
   summary.reference.ct_plans = { ...(full ? V.validation.full_buy : V.validation.all), reactive_throws_per_round: full ? V.throws.per_round_full_buy : V.throws.per_round,
     source: `web/data/stats/ctplans.json (40 matches, ${full ? 'rounds where both teams bought fully' : 'all rounds'})` };
   summary.reference.groups_used.ct_plans = full ? 'full_buy' : 'all';
+}
+// [postplant] post-plant targets (docs/SIM.md "Post-plant, retake and defuse"; pro: postplant.json, same definitions)
+if (ppRecs.length && sim.ctx.postplant) {
+  summary.postplant = postplantSummary(ppRecs);
+  const full = summary.reference.group === 'full_buy';
+  const { samples, ...pro } = sim.ctx.postplant.doc.pro[full ? 'full_buy' : 'all'];
+  summary.reference.postplant = { ...pro, source: `web/data/stats/postplant.json (40 matches, planted rounds${full ? ' where both teams bought fully' : ''})` };
 }
 if (out) {
   const p = resolve(root, out);

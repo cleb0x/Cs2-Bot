@@ -10,18 +10,18 @@
     "n": 430,
     "events": 8,
     "predicted_economy": 12.2,
-    "predicted_retake": 70.6,
+    "predicted_retake": 68.6,
     "logloss_economy": 0.086,
-    "logloss_retake": 0.2371,
+    "logloss_retake": 0.2355,
     "logloss_base_rate": 0.0972
    },
    "val+test|CT_post|B": {
     "n": 402,
     "events": 64,
     "predicted_economy": 11.0,
-    "predicted_retake": 58.5,
+    "predicted_retake": 55.8,
     "logloss_economy": 0.5118,
-    "logloss_retake": 0.3666,
+    "logloss_retake": 0.3558,
     "logloss_base_rate": 0.4447
    },
    "val+test|T_pre|A": {
@@ -46,18 +46,18 @@
     "n": 1897,
     "events": 66,
     "predicted_economy": 65.1,
-    "predicted_retake": 376.0,
+    "predicted_retake": 358.8,
     "logloss_economy": 0.1495,
-    "logloss_retake": 0.3154,
+    "logloss_retake": 0.3106,
     "logloss_base_rate": 0.151
    },
    "train|CT_post|B": {
     "n": 1796,
     "events": 365,
     "predicted_economy": 62.0,
-    "predicted_retake": 293.2,
+    "predicted_retake": 274.2,
     "logloss_economy": 0.6386,
-    "logloss_retake": 0.4342,
+    "logloss_retake": 0.4276,
     "logloss_base_rate": 0.5048
    },
    "train|T_pre|A": {
@@ -84,10 +84,10 @@
     "n": 218,
     "events": 50,
     "predicted_economy": 3.3,
-    "predicted_retake": 48.2,
+    "predicted_retake": 47.8,
     "logloss_economy": 0.9894,
-    "logloss_retake": 0.3619,
-    "logloss_base_rate": 0.5539
+    "logloss_retake": 0.3399,
+    "logloss_base_rate": 0.5583
    },
    "val+test|T_pre|C": {
     "n": 142,
@@ -102,10 +102,10 @@
     "n": 956,
     "events": 248,
     "predicted_economy": 13.0,
-    "predicted_retake": 260.6,
+    "predicted_retake": 253.7,
     "logloss_economy": 1.4265,
-    "logloss_retake": 0.358,
-    "logloss_base_rate": 0.5782
+    "logloss_retake": 0.3449,
+    "logloss_base_rate": 0.581
    },
    "train|T_pre|C": {
     "n": 659,
@@ -159,14 +159,14 @@
   },
   "team_saves_per_round": {
    "rounds": 803,
-   "ct_save_rounds": 185,
+   "ct_save_rounds": 186,
    "t_save_rounds": 64,
-   "ct": 0.2304,
+   "ct": 0.2316,
    "t": 0.0797,
-   "both": 0.3101
+   "both": 0.3113
   }
  },
- "seconds": 78.6,
+ "seconds": 265.5,
  "license": "CC BY-NC 4.0 (non-commercial); derived from third-party data, see NOTICE",
  "attribution": "Pro match data: CounterStrike-Dataset by Anirudhh Ramesh (CC BY-NC 4.0), https://huggingface.co/datasets/ArnieRamesh/CounterStrike-Dataset; map data: awpy-data; Counter-Strike 2 and Dust2 are Valve's."
 }

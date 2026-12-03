@@ -80,6 +80,8 @@ def round_geometry(mid: str, wanted: dict) -> dict:
             dbomb = np.hypot(a["pos_x"] - bx, a["pos_y"] - by)
             dt = np.where(a["has_defuser"], BR.KIT_S, BR.NOKIT_S)
             iend_post = iend if rd.bomb_end is None else min(iend, rd.bomb_end[1] - rd.start_tick)
+            path = BR.ct_paths(rd, iplant, iend_post)          # the need of build_retake.py (postplant.js defuseNeed)
+            _, v_ret, explode = BR.need_setup()
         dsite = np.minimum(np.hypot(a["pos_x"] - BR.SITES["A"][0], a["pos_y"] - BR.SITES["A"][1]),
                            np.hypot(a["pos_x"] - BR.SITES["B"][0], a["pos_y"] - BR.SITES["B"][1]))
         carried = rd.bomb_state == BC.BOMB_STATES.index("carried")
@@ -92,8 +94,8 @@ def round_geometry(mid: str, wanted: dict) -> dict:
             planted = iplant is not None and iplant <= i - 1
             if planted and i <= iend_post:
                 cts = np.nonzero(ct & alive[i])[0]
-                left = BC.C4_SECONDS - (i - iplant) / BC.TICK_RATE
-                need = float(np.min(dbomb[i, cts] * BR.PATH_K / BR.SPEED + dt[i, cts])) if len(cts) else math.inf
+                left = explode - (i - iplant) / BC.TICK_RATE
+                need = float(np.min(path[i, cts] / v_ret + dt[i, cts])) if len(cts) else math.inf
                 later = slice(i, iend_post + 1)
                 went = {}
                 for j in cts:

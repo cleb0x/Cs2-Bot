@@ -316,6 +316,25 @@ function buildRun(file, S, proHeat, combat) {
       for (const g of ['flash', 'he', 'molotov']) rows.value(GC, `${side} reactive ${g === 'he' ? 'HE grenades' : g === 'flash' ? 'flashes' : 'molotovs / incendiaries'} per round`, get(CP, `reactive_throws_per_round.${side}.${g}`), get(RCP, `reactive_throws_per_round.${side}.${g}`), 'landing within the kind\'s reactive radius of an enemy the thrower located (<= 5 s)', 'per round');
     }
   }
+  // [postplant] after the plant (docs/SIM.md "Post-plant, retake and defuse"; pro: data/stats/postplant.json, same definitions)
+  const PP = S.postplant, RPP = R.postplant;
+  if (PP && RPP && PP.planted_rounds) {
+    const GP = 'After the plant';
+    const n = `per planted round (bot n ${PP.planted_rounds}, pro n ${RPP.rounds})`;
+    rows.share(GP, 'Planted rounds defused', PP.defused_share, RPP.defused_share, n);
+    rows.value(GP, 'Defuse attempts per planted round', PP.attempts_per_round, RPP.attempts_per_round, 'a CT starts defusing (completed, a tap or interrupted)', 'per round');
+    rows.quantiles(GP, 'Time left at the start of a completed defuse', PP.left_at_defuse_start ? Object.fromEntries(QS.map((k, i) => [k, PP.left_at_defuse_start[i]])) : null,
+      RPP.left_at_defuse_start ? Object.fromEntries(QS.map((k, i) => [k, RPP.left_at_defuse_start[i]])) : null, 'seconds to the explosion', 's');
+    rows.share(GP, 'Retake: no CT ever within 600 u of the bomb', get(PP, 'retake_start.never'), get(RPP, 'retake_start.never'), 'planted rounds with a CT alive at the plant');
+    rows.quantiles(GP, 'Retake start (first CT within 600 u) after the plant', PP.retake_start && PP.retake_start.s_after_plant ? Object.fromEntries(QS.map((k, i) => [k, PP.retake_start.s_after_plant[i]])) : null,
+      RPP.retake_start && RPP.retake_start.s_after_plant ? Object.fromEntries(QS.map((k, i) => [k, RPP.retake_start.s_after_plant[i]])) : null, 'rounds where it starts after the plant', 's');
+    rows.quantiles(GP, 'T distance to the bomb at the explosion', PP.t_dist_at_explosion ? Object.fromEntries(QS.map((k, i) => [k, PP.t_dist_at_explosion[i]])) : null,
+      RPP.t_dist_at_explosion ? Object.fromEntries(QS.map((k, i) => [k, RPP.t_dist_at_explosion[i]])) : null, 'Ts alive at the explosion', 'u');
+    for (const side of ['T', 'CT']) {
+      rows.value(GP, `${side} alive at the plant`, get(PP, `alive_at_plant.${side}`), get(RPP, `alive_at_plant.${side}`), n, 'players');
+      rows.value(GP, `${side} deaths after the plant`, get(PP, `deaths_after_plant.${side}`), get(RPP, `deaths_after_plant.${side}`), n, 'per planted round');
+    }
+  }
   // movement, view and grenade reactions at 64 Hz (docs/SIM.md "Movement and view"; pro: data/stats/behaviour.json)
   const B = S.behaviour, RB = R.behaviour;
   rows.pg = pg('behaviour');

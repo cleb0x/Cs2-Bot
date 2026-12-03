@@ -10,9 +10,12 @@ Decision points: every pro round with a plant (the 40 annotated matches, rounds 
 the plant, at every later change of the alive counts and when the slack (below) changes sign, while the bomb is
 planted, with at least one CT and one T alive and at least 1 s on the bomb timer.
 
-Inputs (what the CT team knows; the same definitions as rulebrain.js _retakeGroup / _defuseNeed): CTs alive, Ts
-alive (scoreboard), bomb time left, the team's defuse need = the minimum over living CTs of straight distance to the
-bomb x 1.25 / 225 u/s + defuse time (5 s with a kit, 10 s without), slack = time left - need, the CTs' mean HP.
+Inputs (what the CT team knows; the same definitions as postplant.js defuseNeed): CTs alive, Ts alive (scoreboard),
+bomb time left = the time to the explosion (41.0 s after the plant event in the pro data, combat.json
+bomb.plant_to_explosion_s; the sim's 40 s timer starts at its plant), the team's defuse need = the minimum over living
+CTs of his path to the bomb (nav area graph, build_postplant.py) / the retakers' measured closing speed (postplant.json
+speed.v) + defuse time (5 s with a kit, 10 s without), slack = time left - need, the CTs' mean HP. (Before the
+post-plant pass the need was straight distance x 1.25 / 225 u/s and the time left 40 s minus the time since the plant.)
 
 Label (what the team did until the round ended): RETAKE if a CT alive at the decision came within 800 u of the bomb
 or at least 600 u closer to it than he was at the decision (about 2.7 s of running toward it) before the round ended;
@@ -42,7 +45,7 @@ from . import common as SC
 OUT = SC.OUT_DIR / "retake.json"
 APPROACH_U = 800.0
 CLOSE_U = 600.0
-SPEED, PATH_K, KIT_S, NOKIT_S = 225.0, 1.25, 5.0, 10.0      # rulebrain.js _defuseNeed (game defuse times)
+KIT_S, NOKIT_S = 5.0, 10.0                                  # game defuse times (postplant.js defuseNeed)
 FEATURES = ["bias", "n_ct", "n_t", "slack_10", "late_10", "hp_mean"]
 T_FEATURES = ["bias", "n_t", "n_ct", "left_10", "site_dist_1000", "bomb_carried", "hp_mean"]
 T_WINDOW_S = 40.0          # T decision points from 40 s left on (before the plant)
@@ -56,6 +59,36 @@ def features(n_ct, n_t, slack, hp_mean):
     return np.stack([np.ones_like(s), n_ct, n_t, s / 10.0, np.minimum(s, 0.0) / 10.0, hp_mean / 100.0], -1)
 
 
+def _need_setup():
+    """The need's path field and speed: postplant.json (speed.v, explode_s) and the nav area graph."""
+    from . import ctplans_extract as E
+    pp = json.loads((SC.OUT_DIR / "postplant.json").read_text())
+    return E.nav(), float(pp["speed"]["v"]), float(pp["explode_s"])
+
+
+_NEED = None
+
+
+def need_setup():
+    global _NEED
+    if _NEED is None:
+        _NEED = _need_setup()
+    return _NEED
+
+
+def ct_paths(rd, i0, iend):
+    """[n, 10] path distance (nav area graph, postplant.js) from the bomb to every living CT at ticks i0..iend, inf else."""
+    N = need_setup()[0]
+    a = rd.a
+    F = N.dist_field(rd.plant["x"], rd.plant["y"], rd.plant["z"])
+    path = np.full(a["player_alive"].shape, np.inf)
+    for j in np.nonzero(rd.team == "CT")[0]:
+        for i in range(i0, iend + 1):
+            if a["player_alive"][i, j]:
+                path[i, j] = F[N.find(float(a["pos_x"][i, j]), float(a["pos_y"][i, j]), float(a["pos_z"][i, j]))]
+    return path
+
+
 def round_points(rd) -> list[dict]:
     if rd.plant is None:
         return []
@@ -64,6 +97,7 @@ def round_points(rd) -> list[dict]:
     i0 = rd.plant["tick"] - rd.start_tick
     if not (0 <= i0 < n):
         return []
+    N, v_ret, explode = need_setup()
     iend = n - 1
     if rd.bomb_end is not None:
         iend = min(iend, rd.bomb_end[1] - rd.start_tick)
@@ -75,12 +109,13 @@ def round_points(rd) -> list[dict]:
     dist = np.hypot(a["pos_x"] - bx, a["pos_y"] - by)
     nct = alive[:, ct].sum(1)
     nt = alive[:, t].sum(1)
-    # the team's defuse need at every tick (living CTs; inf when none)
+    # the team's defuse need at every tick (living CTs; inf when none): path over the nav area graph / measured speed
+    path = ct_paths(rd, i0, iend)
     dt = np.where(a["has_defuser"], KIT_S, NOKIT_S)
-    need_all = np.where(alive & ct[None, :], dist * PATH_K / SPEED + dt, np.inf).min(1)
+    need_all = np.where(alive & ct[None, :], path / v_ret + dt, np.inf).min(1)
     pts, last = [], None
     for i in range(i0, iend + 1):
-        left = BC.C4_SECONDS - (i - i0) / BC.TICK_RATE
+        left = explode - (i - i0) / BC.TICK_RATE
         sig = (int(nct[i]), int(nt[i]), bool(left - need_all[i] < 0))
         if sig == last:
             continue
@@ -245,7 +280,8 @@ def main(argv=None) -> int:
                    window_s=T_WINDOW_S, sites={k: list(v) for k, v in SITES.items()}, eval=tev, examples=tex)
     doc = dict(version=1, source="cs2bot/stats/build_retake.py",
                definitions=__doc__.strip().split("\n\n", 1)[1],
-               constants=dict(approach_u=APPROACH_U, close_u=CLOSE_U, speed=SPEED, path_k=PATH_K, kit_s=KIT_S, nokit_s=NOKIT_S),
+               constants=dict(approach_u=APPROACH_U, close_u=CLOSE_U, speed=need_setup()[1], explode_s=need_setup()[2], kit_s=KIT_S,
+                              nokit_s=NOKIT_S, need="nav area-graph path to the bomb / speed + defuse time (postplant.json)"),
                model=dict(kind="logistic", target="save", features=FEATURES, coef=[round(float(v), 5) for v in w],
                           fitted_on="train"),
                eval=ev, calibration=cal, observed_train=table, examples=ex, t_model=t_model,
