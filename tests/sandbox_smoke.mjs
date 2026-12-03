@@ -329,9 +329,18 @@ try {
           const st = sim.state({ paths: false });
           const g = (st.projectiles || []).find((q) => q.kind === 'flash' && q.t_left > 0.6 && q.t_left < 1.0);
           if (g) {
+            // the figure's subject is the flash and its arc: select the thrower (or the nearest living player), centre the
+            // view on the arc flown so far and zoom so that it spans about half the map's width; the seed field shows
+            // the seed of the round on screen
             const near = st.players.filter((p) => p.alive).sort((a, b) => Math.hypot(a.x - g.x, a.y - g.y) - Math.hypot(b.x - g.x, b.y - g.y))[0];
-            A.select(near.pid); A.view.centerOn(g.x, g.y, 2.2); A.S.dirty = true;
-            return { seed, t: Math.round(sim.world.t * 100) / 100, kind: g.kind, team: g.team, arc: g.arc.length, t_left: Math.round(g.t_left * 100) / 100, pending: sim.world.nades.pending.length, n: st.projectiles.length };
+            const thrower = st.players.find((p) => p.pid === g.by && p.alive) || near;
+            const [x0, y0] = g.arc[0], cx = (x0 + g.x) / 2, cy = (y0 + g.y) / 2;
+            A.view.centerOn(cx, cy, 1);
+            const r = document.querySelector('#sandbox .sb-map').getBoundingClientRect(), [ax, ay] = A.view.worldToScreen(x0, y0), [bx, by] = A.view.worldToScreen(g.x, g.y);
+            const zoom = Math.min(6, Math.max(2.5, 0.45 * Math.min(r.width, r.height) / Math.max(20, Math.hypot(bx - ax, by - ay))));
+            A.select(thrower.pid); A.view.centerOn(cx, cy, zoom); A.S.dirty = true;
+            document.querySelector('#sandbox .sb-seed').value = String(seed);
+            return { seed, t: Math.round(sim.world.t * 100) / 100, kind: g.kind, team: g.team, by: g.by, sel: thrower.pid, zoom: Math.round(zoom * 100) / 100, arc: g.arc.length, t_left: Math.round(g.t_left * 100) / 100, pending: sim.world.nades.pending.length, n: st.projectiles.length };
           }
         }
       }
@@ -348,7 +357,17 @@ try {
         return [d[0], d[1], d[2]];
       });
       check(`${tag}: the grenade is drawn on the map`, px[0] > 220 && px[1] > 220 && px[2] > 220, JSON.stringify(px));
-      if (shotsDir) { await page.evaluate(() => window.scrollTo(0, 0)); await sleep(300); await page.screenshot({ path: resolve(shotsDir, tag === 'desktop' ? 'sandbox_grenade.png' : 'sandbox_grenade_mobile.png') }); }
+      if (shotsDir) {
+        // the whole page on the desktop (the T / CT panels and the footer are not clipped); on the phone the header and the
+        // map column down to the keyboard hint (the side cards follow below it)
+        await page.evaluate(() => window.scrollTo(0, 0)); await sleep(300);
+        const out = resolve(shotsDir, tag === 'desktop' ? 'sandbox_grenade.png' : 'sandbox_grenade_mobile.png');
+        if (tag === 'desktop') await page.screenshot({ path: out, fullPage: true });
+        else {
+          const bottom = await page.evaluate(() => Math.ceil(document.querySelector('#sandbox .stage-col').getBoundingClientRect().bottom + window.scrollY + 12));
+          await page.screenshot({ path: out, fullPage: true, clip: { x: 0, y: 0, width: 390, height: bottom } });
+        }
+      }
     }
     if (tag === 'desktop') {
       const st0 = await page.evaluate(() => { cs2Sandbox.setPlaying(false); const c = document.querySelector('#sandbox .o-cones'); c.focus(); return c.checked; });
