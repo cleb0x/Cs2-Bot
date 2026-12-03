@@ -9,8 +9,10 @@
 Rows 1-2: T and CT positions after the plant (heatmaps, each map divided by its maximum): pros (heatmaps.json), bots
 before, bots after, with the Pearson r of the bots' map with the pros'. Row 3: the retake start (the first CT within
 600 u of the bomb) as the cumulative share of the planted rounds with a CT alive at the plant, by the seconds after the
-plant; the time left at the start of the completed defuses (cumulative share of the planted rounds); outcomes per
-planted round. Pros: the full-buy planted rounds of postplant.json (all 40 matches).
+plant; the time left at the start of the completed defuses (cumulative share of the planted rounds); the outcomes of
+the planted rounds with a CT alive: pros, pros reweighted to the bots' alive counts at the plant (postplant.json
+pro.full_buy.by_alive, the comparison of ppmetrics.js reweightedComparison), bots before and after. Pros: the full-buy
+planted rounds of postplant.json (all 40 matches).
 """
 from __future__ import annotations
 
@@ -98,32 +100,46 @@ def main(argv=None):
     ax.set_xlabel("time left at the start of a completed defuse (s)"); ax.set_ylabel("share of planted rounds defused, started by then")
     ax.set_title("defuse start (completed defuses)", fontsize=10)
     ax.grid(alpha=0.3); ax.legend(fontsize=8, loc="upper left")
-    # outcomes per planted round
+    # outcomes per planted round with a CT alive: pros, pros reweighted to the bots' alive counts at the plant, bots
     ax = fig.add_subplot(gs[2, 2])
+    keys = ["save", "never", "defused", "exploded", "ct_killed", "deaths_T", "deaths_CT"]
+    labs = ["CT team saves", "no CT within\n600 u of the bomb", "defused", "exploded", "every CT dead", "T deaths", "CT deaths"]
+    BA = PP["by_alive"]
 
-    def nums(chk_sum, P):
-        return [chk_sum["alive_at_plant"]["T"], chk_sum["alive_at_plant"]["CT"], chk_sum["deaths_after_plant"]["T"],
-                chk_sum["deaths_after_plant"]["CT"]]
+    def bot_vals(chk):
+        P = [r for r in chk["rounds_list"] if r["plant"] and r["plant"]["CT"] > 0]
+        f = dict(save=lambda r: bool(r.get("diag") and r["diag"]["save"]), never=lambda r: r.get("start") is None,
+                 defused=lambda r: r["reason"] == "bomb_defused", exploded=lambda r: r["reason"] == "bomb_exploded",
+                 ct_killed=lambda r: r["reason"] == "ct_killed", deaths_T=lambda r: r["post"]["T"], deaths_CT=lambda r: r["post"]["CT"])
+        return P, [float(np.mean([f[k](r) for r in P])) for k in keys]
 
-    def pooled(paths):
-        cc = [json.loads(open(p).read()) for p in paths]
-        w = [len([r for r in c["rounds_list"] if r["plant"]]) for c in cc]
-        out = {}
-        for k in ("alive_at_plant", "deaths_after_plant"):
-            out[k] = {s: sum(c[k][s] * n for c, n in zip(cc, w)) / max(1, sum(w)) for s in ("T", "CT")}
-        return out
-    vb, va = nums(pooled(a.before_check), None), nums(pooled(a.after_check), None)
-    vp = [PP["alive_at_plant"]["T"], PP["alive_at_plant"]["CT"], PP["deaths_after_plant"]["T"], PP["deaths_after_plant"]["CT"]]
-    labs = ["T alive\nat the plant", "CT alive\nat the plant", "T deaths\nafter the plant", "CT deaths\nafter the plant"]
-    xs = np.arange(len(labs))
-    for off, vals, c, lab in ((-0.27, vp, PRO, "pros"), (0, vb, BEFORE, "before"), (0.27, va, AFTER, "after")):
-        ax.bar(xs + off, vals, 0.27, color=c, label=lab)
-        for x, v in zip(xs, vals):
-            ax.text(x + off, v + 0.03, f"{v:.2f}", ha="center", fontsize=7)
-    ax.set_xticks(xs); ax.set_xticklabels(labs, fontsize=8)
-    ax.set_ylim(0, 4.3); ax.set_ylabel("per planted round")
-    ax.set_title("numbers at and after the plant", fontsize=10)
-    ax.legend(fontsize=8, loc="upper right", ncol=3); ax.grid(alpha=0.3, axis="y")
+    def cell(nct, nt):
+        c = BA.get(f"{nct}-{nt}")
+        if c and c["n"] >= 3:
+            return c
+        same = [v for k, v in BA.items() if int(k.split("-")[0]) == nct]
+        n = sum(v["n"] for v in same)
+        return {k: sum(v[k] * v["n"] for v in same) / n for k in keys} if n else None
+
+    Pa, va = bot_vals(ca)
+    _, vb = bot_vals(cb)
+    cells = [cell(r["plant"]["CT"], r["plant"]["T"]) for r in Pa]
+    vr = [float(np.mean([c[k] for c in cells if c])) for k in keys]
+    tot = sum(v["n"] for v in BA.values())
+    vp = [sum(v[k] * v["n"] for v in BA.values()) / tot for k in keys]
+    ys = np.arange(len(labs))[::-1]
+    for off, vals, c, lab in ((0.3, vp, "#8a8a8a", f"pros, full buy ({tot})"), (0.1, vr, PRO, "pros at the bots' alive counts"),
+                              (-0.1, vb, BEFORE, f"bots before ({len(Pa)})"), (-0.3, va, AFTER, "bots after")):
+        ax.barh(ys + off, vals, 0.2, color=c, label=lab)
+        for y, v in zip(ys, vals):
+            ax.text(v + 0.01, y + off, f"{v:.2f}", va="center", fontsize=6.5)
+    ax.set_yticks(ys); ax.set_yticklabels(labs, fontsize=8)
+    ax.set_xlim(0, 1.45); ax.set_xlabel("share / deaths per planted round with a CT alive")
+    al = lambda P: (np.mean([r["plant"]["T"] for r in P]), np.mean([r["plant"]["CT"] for r in P]))
+    ta, cta = al(Pa)
+    ax.set_title(f"after the plant (alive at it T / CT: pros {PP['alive_at_plant']['T']:.2f} / {PP['alive_at_plant']['CT']:.2f}, "
+                 f"bots {ta:.2f} / {cta:.2f})", fontsize=9)
+    ax.legend(fontsize=7, loc="upper right", framealpha=0.95); ax.grid(alpha=0.3, axis="x")
     fig.suptitle("Post-plant, retake and defuse from measured mechanisms (postplant.js): pros against the bots before / after", fontsize=13, y=0.985)
     fig.savefig(a.out, dpi=80, bbox_inches="tight")
     print("wrote", a.out)

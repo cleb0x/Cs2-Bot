@@ -82,3 +82,29 @@ export function postplantSummary(recs) {
     throws_per_planted_round: Object.fromEntries(Object.entries(th).sort().map(([k, v]) => [k, r3(v / nP)])),
   };
 }
+
+// The bots' outcomes after the plant next to the pros' reweighted to the bots' alive counts at the plant (postplant.json
+// pro.full_buy.by_alive, cells "CTs-Ts"; a cell with fewer than 3 pro rounds pools the pro rounds with the same CT count):
+// planted rounds with a CT alive; save = the team's save choice (retake.json) at any point (bots: recs[i].diag.save).
+export function reweightedComparison(recs, byAlive) {
+  const P = recs.filter((r) => r.plant && r.plant.CT > 0);
+  const keys = ['never', 'save', 'defused', 'exploded', 'ct_killed', 'deaths_T', 'deaths_CT'];
+  const bot = {
+    never: (r) => r.start == null, save: (r) => !!(r.diag && r.diag.save), defused: (r) => r.reason === 'bomb_defused',
+    exploded: (r) => r.reason === 'bomb_exploded', ct_killed: (r) => r.reason === 'ct_killed', deaths_T: (r) => r.post.T, deaths_CT: (r) => r.post.CT,
+  };
+  const cell = (nct, nt) => {
+    const c = byAlive[`${nct}-${nt}`];
+    if (c && c.n >= 3) return c;
+    const same = Object.entries(byAlive).filter(([k]) => +k.split('-')[0] === nct).map(([, v]) => v);
+    const n = same.reduce((s, v) => s + v.n, 0);
+    return n ? Object.fromEntries([['n', n], ...keys.map((k) => [k, same.reduce((s, v) => s + v[k] * v.n, 0) / n])]) : null;
+  };
+  const out = { rounds: P.length, bots: {}, pro_reweighted: {} };
+  for (const k of keys) {
+    out.bots[k] = r3(P.reduce((s, r) => s + Number(bot[k](r)), 0) / Math.max(1, P.length));
+    const v = P.map((r) => cell(r.plant.CT, r.plant.T)).filter(Boolean).map((c) => c[k]);
+    out.pro_reweighted[k] = r3(v.reduce((s, x) => s + x, 0) / Math.max(1, v.length));
+  }
+  return out;
+}

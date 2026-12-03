@@ -5,6 +5,7 @@ import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createSim, loadContext, makeFileFetch } from '../web/js/sim/index.js';
 import { distField } from '../web/js/sim/ctplan.js';
+import { reweightedComparison } from '../web/js/sim/ppmetrics.js';
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const ctx = await loadContext({ base: root + '/web/', fetch: makeFileFetch((p) => fs.readFile(p)) });
@@ -130,6 +131,19 @@ await test('T copy: at the plant each T copies one of the k pro Ts of the site n
   }
   console.log(`     ${checked} copies checked in ${planted} planted rounds`);
   assert.ok(checked > 0);
+});
+
+await test('pros reweighted to the bots\' alive counts at the plant (thin cells pool the same CT count)', async () => {
+  const z = { never: 0, save: 0, defused: 0, exploded: 0, ct_killed: 0, deaths_T: 0, deaths_CT: 0 };
+  const byAlive = { '2-3': { ...z, n: 10, never: 0.5 }, '2-4': { ...z, n: 2, never: 1 }, '1-3': { ...z, n: 4, never: 0.25 } };
+  const rec = (CT, T, start) => ({ plant: { CT, T }, start, reason: 'bomb_exploded', diag: { save: false }, post: { T: 0, CT: 1 } });
+  const out = reweightedComparison([rec(2, 3, null), rec(2, 4, 5), rec(1, 3, null), rec(0, 3, null), { plant: null }], byAlive);
+  assert.equal(out.rounds, 3);
+  // 2-3: 0.5; 2-4 has 2 rounds < 3, so the 2-CT cells pool: (10 x 0.5 + 2 x 1) / 12; 1-3: 0.25
+  assert.ok(Math.abs(out.pro_reweighted.never - (0.5 + 7 / 12 + 0.25) / 3) < 1e-3);
+  assert.equal(out.bots.never, 0.667);
+  assert.equal(out.bots.exploded, 1);
+  assert.equal(out.bots.deaths_CT, 1);
 });
 
 await test('save spots: a saver goes to the last position of one of the k pro savers nearest to him', async () => {

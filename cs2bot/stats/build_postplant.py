@@ -1049,7 +1049,35 @@ def pro_block(R, borders):
                          left_at_defuse_start=q(left_def), t_dist_at_explosion=q(dist_exp),
                          samples=dict(retake_start_s=[r3(v) for v in sorted(rs)], left_at_defuse_start=[r3(v) for v in sorted(left_def)]),
                          throws_per_planted_round={k: r3(v / n) for k, v in sorted(th.items())})
+        out[name]["by_alive"] = by_alive(rr)
     return out
+
+
+def by_alive(rr):
+    """The pro outcomes after the plant by the alive counts at it ("CTs-Ts": n, then shares / means per planted round with
+    a CT alive), so that a simulated run can be compared with the pros reweighted to its own counts at the plant (what
+    comes into the plant is the T execute's and the fights' before it, not this layer's): no CT ever within 600 u of the
+    bomb, the team's save label (build_retake.py) at any decision point, defused, exploded with a CT alive, every CT dead
+    first, deaths after the plant until the round's end."""
+    cells = defaultdict(Counter)
+    for r in rr:
+        ps, ct = r["ps"], r["team"] == "CT"
+        al = r["alive"][ps]
+        nct, nt = int((al & ct).sum()), int((al & ~ct).sum())
+        if not nct:
+            continue
+        c = cells[f"{nct}-{nt}"]
+        c["n"] += 1
+        c["never"] += next((s for s in range(ps, r["end"]) if (r["alive"][s] & ct & (r["d2"][s] < AT_BOMB)).any()), None) is None
+        c["save"] += bool((r["lab"][ps:r["end"]] == 1).any())
+        c["defused"] += any(a["done"] for a in r["attempts"])
+        c["exploded"] += bool(r["bomb_end"] and r["bomb_end"][0] == "exploded" and r["bomb_first"])
+        c["ct_killed"] += bool(not r["bomb_first"] and not (r["alive"][min(r["end"], r["S"] - 1)] & ct).any())
+        for d in r["deaths"]:
+            if r["plant"]["t"] <= d[0] <= r["over_t"] + 0.1:
+                c["deaths_CT" if ct[d[1]] else "deaths_T"] += 1
+    keys = ("never", "save", "defused", "exploded", "ct_killed", "deaths_T", "deaths_CT")
+    return {k: dict(n=c["n"], **{q: r3(c[q] / c["n"]) for q in keys}) for k, c in sorted(cells.items())}
 
 
 # ============================================================================ main

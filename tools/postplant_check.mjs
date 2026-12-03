@@ -9,6 +9,7 @@
 //     or interrupted), the time left at the start of the completed ones;
 //   deaths after the plant and alive at the plant per planted round; the Ts' distance to the bomb at the explosion;
 //   grenades detonating after the plant per planted round by the thrower's side and kind;
+//   the outcomes of the planted rounds with a CT alive next to the pros' reweighted to the bots' alive counts at the plant;
 // and prints them next to the pro numbers of web/data/stats/postplant.json (full-buy planted rounds, all 40 matches).
 import fs from 'node:fs/promises';
 import { dirname, resolve } from 'node:path';
@@ -92,6 +93,7 @@ const summary = {
   ...PPM.postplantSummary(res),
   commit_share: r3(res.filter((r) => r.commit).length / res.length),
   team_save_share: (() => { const d = withCT.filter((r) => r.diag); return d.length ? r3(d.filter((r) => r.diag.save).length / d.length) : null; })(),
+  reweighted: pro.full_buy.by_alive ? PPM.reweightedComparison(res, pro.full_buy.by_alive) : null,
   rounds_list: res.map((r) => ({ seed: r.seed, winner: r.winner, reason: r.reason, plant: r.plant, start: r.start, diag: r.diag, post: r.post, commit: r.commit,
     att: r.att.map((a) => ({ kind: a.kind, left: r3(a.left), kit: a.kit, dur: r3(a.dur) })) })),
 };
@@ -107,6 +109,11 @@ console.log(`defused / planted ${summary.defused_share}  attempts ${summary.atte
 console.log(`left at the defuse start ${f(summary.left_at_defuse_start)}   pro ${f(F.left_at_defuse_start)}`);
 console.log(`T distance at the explosion ${f(summary.t_dist_at_explosion)}   pro ${f(F.t_dist_at_explosion)}`);
 console.log(`throws per planted round ${JSON.stringify(summary.throws_per_planted_round)}`);
+if (summary.reweighted) {
+  const RW = summary.reweighted;
+  console.log(`planted rounds with a CT alive (${RW.rounds}), bots / pros reweighted to the bots' alive counts at the plant:`);
+  console.log('  ' + Object.keys(RW.bots).map((k) => `${k} ${RW.bots[k]} / ${RW.pro_reweighted[k]}`).join('   '));
+}
 if (out) { await fs.writeFile(resolve(out), JSON.stringify(summary)); console.log(`wrote ${out}`); }
 if (agg) {
   const S = agg.summary({ created: new Date().toISOString().slice(0, 10), scenario, brains: { T: 'rules', CT: 'rules' }, seed: seed0, smoke_model: null, perf: null });
