@@ -521,7 +521,7 @@ const countText = (c) => `${c.close} close, ${c.off} off, ${c.far} far of ${c.to
 function runMarkdown(run, detail) {
   const out = [];
   const c = run.counts, cc = run.counts_calibrated, co = run.counts_other_group;
-  out.push(`**Independent rows: ${countText(c)}.** Calibration checks (not counted above): ${countText(cc)}. Rows against another pro group (no pro reference of this group exists): ${countText(co)}. ${run.rounds} rounds of \`${run.scenario}\`, seed ${run.seed}, pro reference group \`${run.reference_group}\`.`);
+  out.push(`**Independent rows: ${countText(c)}.** Calibration checks (not counted above): ${countText(cc)}.${co.total ? ` Rows against another pro group (no pro reference of this group exists): ${countText(co)}.` : ''} ${run.rounds} rounds of \`${run.scenario}\`, seed ${run.seed}, pro reference group \`${run.reference_group}\`.`);
   if (run.smoke_model) out.push('', '> Smoke-test model: the learned brain was trained for a few steps only to prove the pipeline. These numbers say nothing about a real training run, and with this few rounds they are noisy.');
   out.push('');
   if (!detail) return out;

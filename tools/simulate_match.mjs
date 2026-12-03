@@ -192,7 +192,7 @@ if (out) {
 }
 const R = summary.reference.economy || {};
 const pct = (v) => (v == null ? '  -  ' : (v * 100).toFixed(1).padStart(5) + '%');
-console.log(`\n${results.length} matches, ${allRounds} rounds (${agg.rounds.length} full vs full), wall ${wall.toFixed(0)} s, ${summary.perf ? summary.perf.ms_per_tick : '-'} ms/tick`);
+console.log(`\n${results.length} matches, ${allRounds} rounds (${agg.rounds.length} recorded, ${summary.match.full_buy_rounds} full vs full), wall ${wall.toFixed(0)} s, ${summary.perf ? summary.perf.ms_per_tick : '-'} ms/tick`);
 console.log('                         sim      pro');
 for (const side of ['T', 'CT']) for (const [b] of BUCKETS.slice(1, 4)) {
   const s = mix[side][b], p = R.class_mix ? R.class_mix[side][b] : {};
