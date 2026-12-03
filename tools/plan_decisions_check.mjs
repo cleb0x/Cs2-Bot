@@ -13,7 +13,8 @@
 //     thresholds, so 'before' and 'after' are compared on one definition, the pro samples' `contact` flag), his
 //     picked intent and decision mode, and his labelled intent (pro label rules, recorder.js labelIntents, 4 Hz);
 //   - round-end reasons, plants, deaths before / after the plant per side, trades within 5 s, kills per round;
-//   - the rule brain's own cost (ms per tick of RuleBrain.tick).
+//   - the rule brain's own cost (ms per tick of RuleBrain.tick);
+//   - with the CT plan layer's ctmetrics.js: rotations by the pros' event definition (also in the runner summary).
 import fs from 'node:fs/promises';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -28,6 +29,8 @@ const imp = (p) => import(pathToFileURL(resolve(root, p)).href);
 const { createSim, makeFileFetch } = await imp('web/js/sim/index.js');
 const REC = await imp('web/js/sim/recorder.js');
 let MOV = null; try { MOV = await imp('web/js/sim/movestats.js'); } catch { MOV = null; }
+// the CT plan layer's metrics recorder (ctplans.json definitions: rotations as pros' events), as tools/simulate.mjs
+let CTM = null; try { CTM = await imp('web/js/sim/ctmetrics.js'); } catch { CTM = null; }
 // the contact definition of the comparison and the label rules come from THIS checkout (one definition for both runs)
 const DEC = await import(pathToFileURL(resolve(here, 'web/js/sim/decide.js')).href);
 const { labelIntents } = await import(pathToFileURL(resolve(here, 'web/js/sim/recorder.js')).href);
@@ -48,7 +51,7 @@ const ROT = ctDoc.rotation.definition;
 const fields = sim.ctx.ctplans && sim.ctx.ctplans.fields;
 if (!fields) throw new Error('plan_decisions_check: the checkout has no CT plan layer (ctx.ctplans.fields)');
 const agg = new REC.Aggregator(sim.ctx);
-const moveRecs = [];
+const moveRecs = [], ctRecs = [], ctThrows = [];
 const INT = DEC.INTENTS;
 
 const res = [];
@@ -60,6 +63,7 @@ for (let i = 0; i < rounds; i++) {
   const w = sim.world;
   const rec = REC.attachRecorder(w, { labels: true });
   const mrec = MOV ? MOV.attachMoveRecorder(w, sim.ctx.movement) : null;
+  const crec = CTM ? CTM.attachCtMetrics(w) : null;
   const recent = new DEC.RecentEvents(w, G.M.recent);
   const team = new Map(w.players.map((p) => [p.pid, p.team]));
   const kills = [];
@@ -117,6 +121,14 @@ for (let i = 0; i < rounds; i++) {
   }
   agg.add(rec.finish());
   if (mrec) moveRecs.push(mrec.finish());
+  let ctEv = null;
+  if (crec) {
+    ctEv = crec.finish();
+    ctRecs.push(ctEv);
+    const th = {};
+    for (const b of w.brainList) if (b.util && b.util.stats) th[b.team] = b.util.stats.reactive_def;
+    ctThrows.push(th);
+  }
   off();
   let traded = { T: [0, 0], CT: [0, 0] }, before = { T: 0, CT: 0 }, after = { T: 0, CT: 0 };
   for (const k of kills) {
@@ -129,7 +141,8 @@ for (let i = 0; i < rounds; i++) {
   }
   res.push({ seed: seed0 + i, winner: w.winner, reason: w.reason, release, arrive: arriveAtRelease, entry, plant_t: plantT != null ? plantT - w.t0 : null,
     plant_site: w.bomb.state === 'planted' || plantT != null ? w.bomb.site : null, kills: kills.length, before, after, traded,
-    rotations: rot.map((r) => ({ t: Math.round(r.t * 100) / 100, site: r.site, how: r.how || 'open', dur: r.end != null ? Math.round((r.end - r.t) * 100) / 100 : null })) });
+    rotations: rot.map((r) => ({ t: Math.round(r.t * 100) / 100, site: r.site, how: r.how || 'open', dur: r.end != null ? Math.round((r.end - r.t) * 100) / 100 : null })),
+    rotation_events: ctEv ? ctEv.rotations.length : null });
   if (!quiet) console.log(`round ${i + 1}/${rounds} seed ${seed0 + i}: ${w.winner} ${w.reason} release ${release != null ? release.toFixed(1) : '-'} entry ${entry ? entry.t.toFixed(1) : '-'} plant ${plantT != null ? (plantT - w.t0).toFixed(1) : '-'} rotations ${rot.length} (${rot.filter((r) => r.how === 'reached').length} reached)`);
 }
 
@@ -178,7 +191,9 @@ const summary = {
     timeouts_no_release: res.filter((r) => r.reason === 'time_ran_out' && r.release == null).length },
   ct_rotations: { started_per_round: r3(rot.length / res.length), reached_per_round: r3(rot.filter((r) => r.how === 'reached').length / res.length),
     reached_share: share(rot, (r) => r.how === 'reached'), died_share: share(rot, (r) => r.how === 'died'), rounds_with_reached: share(res, (r) => r.rotations.some((x) => x.how === 'reached')),
-    reach_time: q(rot.filter((r) => r.how === 'reached').map((r) => r.dur)) },
+    reach_time: q(rot.filter((r) => r.how === 'reached').map((r) => r.dur)),
+    // rotations by the pros' event definition (ctmetrics.js: left a station, reached the site or died on the way)
+    events_per_round: ctRecs.length ? r3(sum((r) => r.rotation_events || 0) / res.length) : null },
   by_phase: byPhase,
   rounds_list: res,
 };
@@ -198,6 +213,13 @@ if (out) { await fs.mkdir(dirname(resolve(out)), { recursive: true }); await fs.
 const S2 = agg.summary({ created: new Date().toISOString().slice(0, 10), scenario, brains: { T: 'rules', CT: 'rules' }, seed: seed0, smoke_model: null, perf: null });
 S2.reference = REC.proReference(sim.ctx.combat, sim.ctx.proRef, sim.scenario.reference || 'all', sim.ctx.utility, sim.ctx.behaviour, sim.ctx.aim);
 if (moveRecs.length) { S2.movement = MOV.movementSummary(moveRecs, sim.ctx.nav); S2.reference.movement = MOV.movementReference(sim.ctx.movement); }
+if (ctRecs.length) {
+  S2.ct_plans = CTM.ctPlanSummary(ctRecs, ctThrows);
+  const V = sim.ctx.ctplans.doc;
+  const full = S2.reference.group === 'full_buy' && V.validation.full_buy;
+  S2.reference.ct_plans = { ...(full ? V.validation.full_buy : V.validation.all), reactive_throws_per_round: full ? V.throws.per_round_full_buy : V.throws.per_round,
+    source: `web/data/stats/ctplans.json (40 matches, ${full ? 'rounds where both teams bought fully' : 'all rounds'})` };
+}
 if (summaryOut) { await fs.mkdir(dirname(resolve(summaryOut)), { recursive: true }); await fs.writeFile(resolve(summaryOut), JSON.stringify(S2)); }
 const { rounds_list, ...brief } = summary;
 console.log(JSON.stringify(brief, null, 1));

@@ -632,7 +632,7 @@ RUN = OUT_DIR / os.environ.get("CS2_DECISIONS_RUN", "run")      # training run d
 # The shipped model does not read the player's own current motion (DEFAULT_DROP, docs/SIM.md "Why no own-motion inputs");
 # the same MLP with every input is trained in run_allinputs (train --drop with no names) and evaluated alongside.
 DEFAULT_DROP = ("speed", "v_toward", "ducking", "walking")
-ABLATIONS = {"run_allinputs": "mlp_all_inputs"}                 # run dir -> key in the evaluation
+ABLATIONS = {"run_allinputs_v2": "mlp_all_inputs", "run_noplan_v2": "mlp_no_plan"}   # run dir -> key in the evaluation (features v2)
 EXPORT = C.ROOT / "web" / "data" / "brain" / "decisions.json"
 NI = len(C.INTENTS)
 
@@ -907,7 +907,7 @@ def evaluate_run(tr=None, va=None, te=None, baseline=None):
             row = dict(n=int(msk.sum()), pros={k: round(float(v), 4) for k, v in zip(C.INTENTS, np.eye(NI)[y[msk]].mean(0))} if msk.any() else None)
             for k, pr in P.items():
                 ok = msk & np.isfinite(pr).all(1)
-                if ok.any() and k in ("prior", "mlp", "logistic", "former_shipped"):
+                if ok.any() and k in ("prior", "mlp", "logistic", "former_shipped", "mlp_no_plan", "mlp_all_inputs"):
                     row[k] = {kk: round(float(v), 4) for kk, v in zip(C.INTENTS, pr[ok].mean(0))}
                     row[k + "_log_loss"] = round(float(-np.log(np.maximum(pr[ok][np.arange(int(ok.sum())), y[ok]], 1e-12)).mean()), 4)
             ph[nm] = row
@@ -1108,18 +1108,20 @@ def cmd_figure(args):
     ev = res["eval"]
     INK, INK2, GRID = "#191919", "#666666", "#e6e6e6"
     COL = {"pros": "#257de0", "mlp": "#f47230", "mlp_all_inputs": "#f9b48c", "logistic": "#00b894", "hand_set_rules": "#f2a600",
-           "brain_smoke_v1": "#ee7fac", "brain_smoke_v2": "#6a4ce2", "prior": "#9c9c9c"}
+           "brain_smoke_v1": "#ee7fac", "brain_smoke_v2": "#6a4ce2", "prior": "#9c9c9c", "former_shipped": "#ec4647", "mlp_no_plan": "#c9a227"}
     LAB = {"pros": "Pros (observed)", "mlp": "Measured model (MLP, shipped)", "logistic": "Main effects only (logistic)",
            "hand_set_rules": "Former hand-set weights", "brain_smoke_v1": "Learned brain, smoke v1 (main; its rows only)",
-           "brain_smoke_v2": "Learned brain, smoke v2 (this branch)", "prior": "Constant prior",
-           "mlp_all_inputs": "MLP with the player's own current motion (not shipped)"}
+           "brain_smoke_v2": "Learned brain, smoke v2 (main)", "prior": "Constant prior",
+           "mlp_all_inputs": "MLP with the player's own current motion (not shipped)",
+           "former_shipped": "Former shipped model (no plan inputs, labels.py hold)", "mlp_no_plan": "MLP without the plan inputs (not shipped)"}
     plt.rcParams.update({"font.size": 9, "axes.edgecolor": INK2, "axes.labelcolor": INK, "xtick.color": INK2,
                          "ytick.color": INK2, "text.color": INK, "axes.spines.top": False, "axes.spines.right": False})
     fig = plt.figure(figsize=(15, 10.5), dpi=110)
     gs = fig.add_gridspec(3, 4, height_ratios=[1.0, 1.0, 1.0], hspace=0.55, wspace=0.28)
     # ---- (a) log-loss per model, val and test
     ax = fig.add_subplot(gs[0, :2])
-    keys = [k for k in ("prior", "hand_set_rules", "brain_smoke_v1", "brain_smoke_v2", "logistic", "mlp_all_inputs", "mlp") if k in ev["test"]]
+    keys = [k for k in ("prior", "hand_set_rules", "brain_smoke_v1", "brain_smoke_v2", "former_shipped", "logistic", "mlp_no_plan", "mlp_all_inputs", "mlp")
+            if k in ev["test"]]
     xs = np.arange(len(keys))
     for o, split in ((-0.18, "val"), (0.18, "test")):
         vals = [ev[split][k]["log_loss"] for k in keys]
@@ -1127,10 +1129,11 @@ def cmd_figure(args):
                       alpha=1.0 if split == "test" else 0.55)
         for x_, v in zip(xs + o, vals):
             ax.text(x_, v + 0.02, f"{v:.2f}", ha="center", va="bottom", fontsize=7.5, color=INK2)
-    SHORT = {"prior": "Constant\nprior", "hand_set_rules": "Former\nhand-set\nweights", "brain_smoke_v1": "Learned brain\nsmoke v1 (main)\n*its rows only",
-             "brain_smoke_v2": "Learned brain\nsmoke v2\n(this branch)", "logistic": "Main effects\nonly\n(logistic)",
-             "mlp_all_inputs": "MLP + own\ncurrent motion\n(not shipped)", "mlp": "Measured\nmodel (MLP,\nshipped)"}
-    ax.set_xticks(xs, [SHORT[k] for k in keys], fontsize=7.5)
+    SHORT = {"prior": "Constant\nprior", "hand_set_rules": "Former\nhand-set\nweights", "brain_smoke_v1": "Learned brain\nsmoke v1\n*its rows only",
+             "brain_smoke_v2": "Learned brain\nsmoke v2 (main)", "logistic": "Main effects\nonly\n(logistic)",
+             "mlp_all_inputs": "MLP + own\ncurrent motion\n(not shipped)", "mlp": "Measured\nmodel (MLP,\nshipped)",
+             "former_shipped": "Former model\n(main: no plan,\nlabels.py hold)", "mlp_no_plan": "MLP without\nplan inputs\n(not shipped)"}
+    ax.set_xticks(xs, [SHORT[k] for k in keys], fontsize=6.8 if len(keys) > 7 else 7.5)
     ax.set_ylabel("log-loss (lower is better)")
     ax.set_title("(a) Held-out log-loss of the pro's next intent in contact (light: val, dark: test)", loc="left", fontsize=10)
     ax.yaxis.grid(True, color=GRID)
@@ -1165,6 +1168,10 @@ def cmd_figure(args):
     combs = list(ev["test"]["combinations"].keys())
     show = ["peek", "push", "fall_back", "rotate"]          # hold is the rest (printed in the panel)
     series = [k for k in ("pros", "mlp", "logistic", "hand_set_rules") if k == "pros" or k in ev["test"]]
+    # one y scale for every combination panel and the what-if: the largest shown share, rounded up to 0.05
+    YMAX = max([0.25] + [ev[sp]["combinations"][c][k][q] + 0.06 for sp in ("val", "test") for c in combs for k in series
+                         if ev[sp]["combinations"][c].get(k) for q in show])
+    YMAX = float(np.ceil(YMAX * 20) / 20)
     for ci, cname in enumerate(combs):
         ax = fig.add_subplot(gs[1 + ci // 3, ci % 3 if ci // 3 == 0 else ci % 3])
         rows = [ev[sp]["combinations"][cname] for sp in ("val", "test")]
@@ -1179,7 +1186,7 @@ def cmd_figure(args):
             ax.bar(np.arange(len(show)) + (si - (len(series) - 1) / 2) * width, vals, width=width * 0.92,
                    color=COL[k], label=LAB[k] if ci == 0 else None, edgecolor="white", linewidth=1)
         ax.set_xticks(np.arange(len(show)), [s_.replace("_", " ") for s_ in show], fontsize=8)
-        ax.set_ylim(0, 0.25)
+        ax.set_ylim(0, YMAX)
         ax.yaxis.grid(True, color=GRID)
         ax.set_axisbelow(True)
         hold = {k: (sum(r["n"] * r[k]["hold"] for r in rows if r.get(k)) / max(1, sum(r["n"] for r in rows if r.get(k)))) for k in series}
@@ -1200,12 +1207,12 @@ def cmd_figure(args):
         for si, (k, col, lab) in enumerate((("mate_300u", COL["mlp"], "teammate 300 u away"), ("alone", "#3a3a3a", "nobody within 1000 u"))):
             ax.bar(xs + (si - 0.5) * 0.38, [wi[k][q] for q in show], width=0.36, color=col, edgecolor="white", label=lab)
         ax.set_xticks(xs, [s_.replace("_", " ") for s_ in show], fontsize=8)
-        ax.set_ylim(0, 0.25)
+        ax.set_ylim(0, YMAX)
         ax.text(0.01, 0.97, f"hold: {wi['mate_300u']['hold'] * 100:.0f}% / {wi['alone']['hold'] * 100:.0f}%", transform=ax.transAxes,
                 ha="left", va="top", fontsize=7.5, color=INK2)
         ax.yaxis.grid(True, color=GRID)
         ax.set_axisbelow(True)
-        ax.legend(frameon=False, fontsize=7.5, loc="upper right", bbox_to_anchor=(1.0, 0.88))
+        ax.legend(frameon=False, fontsize=7.5, loc="upper left", bbox_to_anchor=(0.0, 0.9))
         ax.set_title(f"(i) What-if, measured model, HP <= 20 · enemy\nHP <= 50: only the teammate moves (n {wi['n']:,})", loc="left", fontsize=8.5)
     ax_extra = fig.add_subplot(gs[2, 3])
     ax_extra.axis("off")
@@ -1214,16 +1221,18 @@ def cmd_figure(args):
            "enemies = own perception + calls after",
            f"{C.CALL_DELAY_S:.4g} s, known damage, scoreboard,",
            "clock, bomb, recent deaths / kills / hits,",
-           "smokes, fires and flashes near him).",
+           "smokes, fires and flashes near him,",
+           "his own team's plan (release, entry, rotation).",
            "Target: the pro's labelled intent over the",
-           "next 2 s (docs/BRAIN.md rules), in contact.",
+           "next 2 s (docs/BRAIN.md rules; hold = stays",
+           f"within {TARGET_HOLD_U:.0f} u), in contact.",
            f"Fit on {res['n']['train']:,} train decisions (30 matches);",
            *(["not read: his own current motion"] if res.get("dropped_inputs") else []),
            f"val {res['n']['val']:,} / test {res['n']['test']:,} (5 + 5 matches).",
            "(c)-(h): mean predicted distribution over",
            "the decisions of that combination (val + test)",
            "vs the pros' actual choices; hold = the rest",
-           "(pros / MLP / logistic / hand-set)."]
+           "(" + " / ".join({"pros": "pros", "mlp": "MLP", "logistic": "logistic", "hand_set_rules": "hand-set"}[k] for k in series) + ")."]
     ax_extra.text(0.0, 1.0, "\n".join(txt), va="top", ha="left", fontsize=8.5, color=INK, family="DejaVu Sans")
     fig.suptitle("Measured decisions: what pros chose in the same combination of circumstances", fontsize=13, x=0.01, ha="left")
     out = Path(args.out)
