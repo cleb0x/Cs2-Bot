@@ -3,8 +3,9 @@
   python -m cs2bot.brain.decisions_plan_figure --former <earlier decisions.json> --before 'runs/before_*.json' \
       --after 'runs/after_*.json' [--out docs/img/decisions_plan.png]
 
-(a) held-out pros (val + test) in contact by plan phase: their labelled intent (labels.py), the former shipped model,
-    their intent with the model's target (hold = stays within 150 u), the shipped model (decisions.json);
+(a) held-out pros (val + test) in contact (contact = the former gate, as in (b)) by plan phase: their labelled intent
+    (labels.py), the former shipped model, their intent with the model's target (hold = stays within 150 u), the shipped
+    model (decisions.json);
 (b) the same phases in the simulator: the bots' labelled intents in contact (pro label rules, the former gate as the
     contact definition, tools/plan_decisions_check.mjs) before / after, next to the pros' (val + test);
 (c) how rounds end: pros (full-buy rounds), bots before / after;
@@ -162,8 +163,9 @@ def main(argv=None) -> int:
     ax.set_ylim(0, 1.12)
     ax.set_yticks([0, 0.25, 0.5, 0.75, 1.0])
     ax.set_ylabel("share of decisions in contact")
-    ax.set_title("(a) Held-out pros (val + test) in contact, by plan phase. P: pros, label rules; F: former model;\n"
-                 "    P*: pros, the model's target (hold = stays within 150 u); M: shipped model (mean prediction)", loc="left", fontsize=9.5)
+    ax.set_title("(a) Held-out pros (val + test) in contact (contact = the former gate, as in (b)), by plan phase.\n"
+                 "    P: pros, label rules; F: former model; P*: pros, the model's target (hold = stays within\n"
+                 "    150 u); M: shipped model (mean prediction)", loc="left", fontsize=9.5)
     ax.yaxis.grid(True, color=GRID)
     ax.set_axisbelow(True)
     ax.legend(handles=intent_handles(), loc="upper center", bbox_to_anchor=(0.5, -0.17), ncol=6, frameon=False, fontsize=8)
