@@ -5,6 +5,7 @@
 //   node tools/pros_vs_bots.mjs --rounds 8          # quick: first 8 rounds of each set
 //   options: --data <dir> --workers 2 --modes rules,still --out web/data/pvb/summary.json --no-shipped --seed 1
 //            --shots <aim_v2 shots.json> (per-shot check against the ballistics replay; default $CS2_PROCESSED/stats/aim_v2)
+//            --shots-only (only the recorded-shot validation, val+test, about 1 min; for checks, no summary file layout)
 //            --cache <dir> --budget <s>: keep each round's results in <dir>/<set>/<round id>.json, skip rounds already
 //            there and start no new round after <s> seconds; run the same command again until it writes the summary
 //            (each run stays short on a shared machine). Clear <dir> after any code or data change.
@@ -74,8 +75,8 @@ async function worker() {
     const out = { id: e.id, windows: [], rounds: [], shots: [], flash: {}, timing: { ms: 0, windows: 0, rounds: 0 } };
     const { rec, rf } = await load(e);
     validateShots(rec, ctx, out.shots, makeRng(hash(e.id) ^ job.seed), RS);
-    await validateFlashes(rec, sim, PvbRound, out.flash);
-    for (const side of ['T', 'CT']) {
+    if (!job.shotsOnly) await validateFlashes(rec, sim, PvbRound, out.flash);
+    for (const side of job.shotsOnly ? [] : ['T', 'CT']) {
       // the other round for the 'random other pro' baseline: a different round of the set, seeded
       const rng = makeRng(hash(e.id + side) ^ job.seed);
       const others = job.all.filter((o) => o.id !== e.id && o.match_id !== e.match_id);
@@ -156,7 +157,10 @@ async function worker() {
 // (recordedShot: the export's 64 Hz fire fields, the weapon state from the shot history, the other players at their
 // 16 Hz poses interpolated to the lag-compensated moment), SHOT_DRAWS Monte Carlo draws each, against the real players.
 // One row per shot: [key, category, real enemy hit 0/1, real hitgroup, real victim, P(trace hit), P(head | trace),
-// P(same victim | trace), in the replay population 0/1]. Population (tools/aim_ballistics.mjs): an enemy within 10 deg of
+// P(same victim | trace), in the replay population 0/1, the real hurt carries another weapon id than the shot 0/1].
+// A real hit is a gun hurt of an enemy by the shooter at the shot's tick (every gun hurt of the export is at the tick of
+// one of its attacker's shots). The weapon id is not compared: the M4A1-S, USP-S, MP5-SD and R8 hurts carry the id
+// of the M4A4, P2000, MP7 and Deagle in the data. Population (tools/aim_ballistics.mjs): an enemy within 10 deg of
 // the view at the shot (head or chest reference point) and no wallbang hurt by the shot.
 function validateShots(rec, ctx, rows, rng, RS) {
   const W = ctx.weapons, hz = rec.hz;
@@ -199,7 +203,7 @@ function validateShots(rec, ctx, rows, rng, RS) {
       const pop = !pen && !!RS.coneTarget(s.eye, s.yaw, s.pitch, now, isEnemy);
       const key = `${rec.match_id}:${rec.start_tick != null ? rec.start_tick + RS.fireTick(f, hz) : 'r' + rec.round_idx + 't' + RS.fireTick(f, hz)}:${pid}`;
       rows.push([key, W[String(f.weapon)].category, real ? 1 : 0, real ? real.hg || null : null, real ? real.pid : null,
-        pHit / SHOT_DRAWS, pHead / SHOT_DRAWS, pSame / SHOT_DRAWS, pop ? 1 : 0]);
+        pHit / SHOT_DRAWS, pHead / SHOT_DRAWS, pSame / SHOT_DRAWS, pop ? 1 : 0, real && real.weapon !== f.weapon ? 1 : 0]);
     }
   }
 }
@@ -365,17 +369,27 @@ async function replayCheck(rows, splits) {
     let p = 0;
     for (let d = 0; d < N; d++) if (RS.recordedShot(s, { players: lagged, isEnemy: enemy, rng, settings, shooter: r[col.pid], los, coneDist: cone.dist }).hits.length) p++;
     const key = `${doc.matches[r[col.match]]}:${r[col.tick]}:${r[col.pid]}`;
-    res.push({ key, cat: w.category, hit: enemyHits.length > 0 ? 1 : 0, p: p / N, pvb: byKey.get(key) || null });
+    res.push({ key, cat: w.category, wid, hit: enemyHits.length > 0 ? 1 : 0, p: p / N, pvb: byKey.get(key) || null });
   }
   const agg = (z) => {
     const n = z.length, m = (f) => r3(z.reduce((a, x) => a + f(x), 0) / (n || 1));
     const j = z.filter((x) => x.pvb);
     const mj = (f) => r3(j.reduce((a, x) => a + f(x), 0) / (j.length || 1));
     return { shots: n, actual: m((x) => x.hit), replay: m((x) => x.p),
-      joined: { shots: j.length, actual: mj((x) => x.hit), replay: mj((x) => x.p), pvb: mj((x) => x.pvb[5]), mean_abs_diff: mj((x) => Math.abs(x.p - x.pvb[5])) } };
+      // actual: the hits of shots.json (build_aim.py attributes a hurt only to a shot of the same weapon id);
+      // actual_pvb: the real hits of the Pros vs bots validation (any gun hurt by the shooter at the shot's tick)
+      joined: { shots: j.length, actual: mj((x) => x.hit), actual_pvb: mj((x) => x.pvb[2]), replay: mj((x) => x.p), pvb: mj((x) => x.pvb[5]),
+        mean_abs_diff: mj((x) => Math.abs(x.p - x.pvb[5])),
+        hits_only_in_pvb: j.filter((x) => x.pvb[2] && !x.hit).length, of_them_other_weapon_id: j.filter((x) => x.pvb[2] && !x.hit && x.pvb[9]).length,
+        hits_only_in_shots_json: j.filter((x) => !x.pvb[2] && x.hit).length } };
   };
   const out = { source: path.basename(path.dirname(SHOTS)) + '/' + path.basename(SHOTS), splits, draws_per_shot: N, settings, all: agg(res) };
   for (const c of ['pistol', 'smg', 'rifle', 'sniper']) out[c] = agg(res.filter((x) => x.cat === c));
+  out.by_weapon = {};
+  for (const wid of [...new Set(res.map((x) => x.wid))].sort((a, b) => a - b)) {
+    const z = res.filter((x) => x.wid === wid);
+    if (z.length >= 300) out.by_weapon[W[String(wid)].name] = agg(z);
+  }
   const c = aim.ballistics && aim.ballistics.calibration ? aim.ballistics.calibration.val_test : null;
   out.aim_json_val_test = c ? { shots: c.n, actual: c.actual, replay: c.pred } : null;
   return out;
@@ -466,7 +480,7 @@ async function runSet(name, dir, entries, all, shipped, deadline) {
     if (!ch.length) return res();
     const outFile = path.join(tmp, `part${wi}.json`);
     files.push(outFile);
-    const job = { wi, dir, entries: ch, all, shipped, modes: MODES, seed: SEED, outFile, cacheDir, deadline, near: Object.fromEntries(ch.map((e) => [e.id, near[e.id] || {}])) };
+    const job = { wi, dir, entries: ch, all, shipped, modes: MODES, seed: SEED, outFile, cacheDir, deadline, shotsOnly: flag('shots-only'), near: Object.fromEntries(ch.map((e) => [e.id, near[e.id] || {}])) };
     const jobFile = path.join(tmp, `job${wi}.json`);
     writeFileSync(jobFile, JSON.stringify(job));
     const cp = fork(fileURLToPath(import.meta.url), ['--worker'], { env: { ...process.env, PVB_JOB_FILE: jobFile }, stdio: ['ignore', 'inherit', 'inherit', 'ipc'] });
@@ -503,6 +517,12 @@ async function main() {
   const main = NROUNDS ? idx.slice(0, NROUNDS) : idx;
   console.log(`pros vs bots: ${main.length} val+test rounds from ${DATA}, modes ${MODES.join(', ')}, ${WORKERS} workers`);
   const deadline = BUDGET_S ? t0 + BUDGET_S * 1000 : 0;
+  if (flag('shots-only')) {
+    const A = await runSet('val+test', DATA, main, idx, false, 0);
+    await fs.writeFile(OUT, JSON.stringify({ kind: 'cs2bot-pvb-shot-check', command: 'node tools/pros_vs_bots.mjs' + commandArgs(), shot_validation: A.summary.shot_validation }, null, 1));
+    console.log(JSON.stringify(A.summary.shot_validation, null, 1));
+    return;
+  }
   const A = await runSet('val+test', DATA, main, idx, false, deadline);
   let B = null;
   if (!flag('no-shipped')) {
