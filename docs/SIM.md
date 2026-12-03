@@ -59,7 +59,7 @@ python -m cs2bot.stats.build_behaviour --jobs 2          # behaviour.json (3 min
 python -m cs2bot.stats.build_comms --jobs 2              # comms.json: the callout delay (30 s cached; 5 min cold)
 python -m cs2bot.stats.build_aim                         # aim.json (75 s cached, 3.5 min cold; runs tools/aim_ballistics.mjs)
 node tools/aim_ballistics.mjs --recoil-check             # recoil axis grid on pro sprays, 30 s (--fit: replay settings and hitbox search, 4 min)
-python -m cs2bot.stats.build_movement                    # movement.json (2 min cached, 8 min cold)
+python -m cs2bot.stats.build_movement                    # movement.json (2 min cached, 11 min cold here)
 python -m cs2bot.stats.build_tplans                      # tplans.json (10 s from the caches; needs the movement cache of version 2: run build_movement first if it says so)
 python -m cs2bot.stats.build_ctplans --jobs 2            # ctplans.json (2 min cached, 7 min cold)
 python -m cs2bot.stats.build_postplant --jobs 2          # postplant.json (2 min; then build_retake)
