@@ -7,6 +7,7 @@ Environment variables (all optional):
     CS2_PROCESSED   pipeline outputs.                Default: $CS2BOT_DATA/processed
     CS2_BRAIN_DIR   brain features and runs.         Default: $CS2_PROCESSED/brain
     AWPY_DATA_DIR   awpy map data (release 2000951). Default: $CS2BOT_DATA/awpy-data
+    CS2_STATS_CACHE per-match caches of the stats builders (cs2bot/stats). Default: $CS2_PROCESSED/stats
 """
 import os
 from pathlib import Path
@@ -23,6 +24,7 @@ HF_SAMPLE_DIR = DATA_ROOT / "hf-sample"
 PROCESSED = _p("CS2_PROCESSED", DATA_ROOT / "processed")
 BRAIN_DIR = _p("CS2_BRAIN_DIR", PROCESSED / "brain")
 AWPY_DIR = _p("AWPY_DATA_DIR", DATA_ROOT / "awpy-data")
+STATS_CACHE = _p("CS2_STATS_CACHE", PROCESSED / "stats")
 GT_DIR = DATA_ROOT / "gt"
 LOS_CASES = _p("LOS_CASES", DATA_ROOT / "los_cases.json")
 

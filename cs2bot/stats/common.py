@@ -19,7 +19,7 @@ from cs2bot.data import load as L
 ROOT = Path(__file__).resolve().parents[2]
 ASSETS = ROOT / "web" / "assets"
 OUT_DIR = ROOT / "web" / "data" / "stats"
-PROC = PATHS.PROCESSED / "stats"
+PROC = PATHS.STATS_CACHE
 TPS = 64
 MS_PER_TICK = 1000.0 / TPS
 GUN_CATS = ["pistol", "smg", "rifle", "sniper", "shotgun", "mg"]
@@ -171,3 +171,51 @@ def matches(include_extra: bool = False, limit: int | None = None):
         ms = ms[ms.split != "extra"]
     ms = ms.reset_index(drop=True)
     return ms if limit is None else ms.head(limit)
+
+
+# ---------------------------------------------------------------- reference groups (one definition for every builder)
+# 'full_buy': both teams have at least 4 players with armor and a rifle or sniper in the inventory 1 s (64 ticks) after
+# freeze end; 'other' = every other valid round (pistol, eco, force, half buys). The simulator's full_round_rifles
+# scenario (every player with a rifle and armor) is compared with 'full_buy' (docs/SCORECARD.md, docs/STATS.md).
+FULL_BUY_MIN_PLAYERS = 4
+FULL_BUY_AT_TICKS = 64
+GROUPS = ("all", "full_buy", "other")
+
+
+def _primary_ids() -> set[int]:
+    w = json.loads((ASSETS / "weapons.json").read_text())
+    return {int(k) for k, v in w.items() if v["category"] in ("rifle", "sniper")}
+
+
+def full_buy_flags(match_id: str, rounds: pd.DataFrame | None = None) -> dict[int, bool]:
+    """round_idx -> True if the round is a full buy (definition above) for the given rounds (default: the valid ones).
+
+    Cached per match in $CS2_STATS_CACHE/full_buy/<match>.json together with the round list it was computed for, so a
+    different round population (loader change) recomputes it."""
+    rounds = valid_rounds(match_id) if rounds is None else rounds
+    want = sorted(int(r) for r in rounds.round_idx)
+    f = PROC / "full_buy" / f"{match_id}.json"
+    if f.exists():
+        c = json.loads(f.read_text())
+        if c.get("rounds") == want and c.get("version") == 1:
+            return {int(k): bool(v) for k, v in c["flags"].items()}
+    prim = _primary_ids()
+    st = L.load_ticks(match_id, columns=["tick", "player_id", "round_idx", "inventory_ids", "armor_value"])
+    out = {}
+    for r in rounds.itertuples():
+        t = st.filter((pl.col("round_idx") == r.round_idx) & (pl.col("tick") == r.start_tick + FULL_BUY_AT_TICKS)).to_dicts()
+        n = {"T": 0, "CT": 0}
+        for q in t:
+            team = r.teams.get(q["player_id"])
+            if team is None or q["player_id"] >= 10:
+                continue
+            if (q["armor_value"] or 0) > 0 and any(int(i) in prim for i in (q["inventory_ids"] or [])):
+                n[team] += 1
+        out[int(r.round_idx)] = n["T"] >= FULL_BUY_MIN_PLAYERS and n["CT"] >= FULL_BUY_MIN_PLAYERS
+    f.parent.mkdir(parents=True, exist_ok=True)
+    f.write_text(json.dumps({"version": 1, "rounds": want, "flags": {str(k): v for k, v in out.items()}}))
+    return out
+
+
+def in_group(group: str, full_buy: bool) -> bool:
+    return group == "all" or (group == "full_buy") == bool(full_buy)
