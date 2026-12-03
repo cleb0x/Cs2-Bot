@@ -593,11 +593,22 @@ await test('no wallhack (self-test): injected wallhacks in a body, the rule brai
       br._command = function (p, d) { const q = nearestEnemy(w, p); if (q) void (q.x + q.y); return orig(p, d); };
     }, ['rules', 'learned']],
   ];
+  // each wallhack needs its occasion in the first 25 s (the event-log read needs a T shot): which seeds give one depends
+  // on every measured input (with the stats files rebuilt on the 803 rounds the first T shot of seed 3 comes at 33.9 s),
+  // so a case may take the next seed of the list; a checker that misses the read misses it in every round
+  const SEEDS = [3, 4, 1, 2, 8, 9];
+  const caughtAt = [];
   for (const [what, re, inject, brains] of cases) {
-    const { probe } = await probeRound({ seed: 3, brains, maxSeconds: 25, inject });
-    assert.ok(probe.violations.some((v) => re.test(v)), `not caught: ${what} (got ${JSON.stringify(probe.violations.slice(0, 3))})`);
+    let got = [], seedCaught = null;
+    for (const seed of SEEDS) {
+      const { probe } = await probeRound({ seed, brains, maxSeconds: 25, inject });
+      if (probe.violations.some((v) => re.test(v))) { seedCaught = seed; break; }
+      got = probe.violations.slice(0, 3);
+    }
+    assert.ok(seedCaught != null, `not caught in seeds ${SEEDS.join(', ')}: ${what} (got ${JSON.stringify(got)})`);
+    caughtAt.push(seedCaught);
   }
-  console.log(`     ${cases.length} injected wallhacks, all reported`);
+  console.log(`     ${cases.length} injected wallhacks, all reported (seeds ${caughtAt.join(', ')})`);
 });
 
 // ------------------------------------------------------------------ callouts + measured decisions
