@@ -207,7 +207,7 @@ def main(argv=None) -> int:
     ax = fig.add_subplot(gs[1, 1])
     ev = B.get("rot_events") is not None and A.get("rot_events") is not None
     rk = "rot_events" if ev else "rot_reached"
-    mets = [("commit", "first T on the\ntarget site (share)"), ("plant", "plants\n(share)"), ("timeout", "time-outs\n(share)"),
+    mets = [("commit", "P(commit): first T on the\ntarget site (Kaplan-Meier)"), ("plant", "plants\n(share)"), ("timeout", "time-outs\n(share)"),
             (rk, "CT rotations per round\n(pros' event definition)" if ev else "CT rotations reaching\nthe site per round")]
     vals = {"pros": [PRO["commit"], PRO["plant"], PRO["reasons"]["time_ran_out"], PRO["rot_reached"]],
             "before": [B["commit"], B["plant"], B["reasons"]["time_ran_out"], B[rk]],
