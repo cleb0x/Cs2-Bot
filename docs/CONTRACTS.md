@@ -155,9 +155,11 @@ const out = brain.decide(world, memory)                  // ~8 times per second;
 // out.team = { win_prob, enemy_belief: Float32Array(64*64) on the heatmap grid, enemy_belief_coarse: Float32Array(32*32) }
 // out.smoke = true when the loaded model is a smoke-test model (not a real training run)
 ```
-`world` = `{ t, bomb: { state, x, y, z, site, planted_t }, players: [{ pid, team, x, y, z, vx, vy, vz, yaw, pitch, hp, armor, helmet, weapon_id, alive, has_bomb, has_defuser, flash, ducking, walking, scoped, grounded? }] }`.
+`world` = `{ t, bomb: { state, x, y, z, site, planted_t }, players: [{ pid, team, x, y, z, vx, vy, vz, yaw, pitch, hp, armor, helmet, weapon_id, alive, has_bomb, has_defuser, flash, flash_total?, ducking, walking, scoped, grounded? }] }`.
 - `t`: round time in seconds since `round_freeze_end`. `bomb.state` is one of `none, carried, dropped, planted, defused, exploded`; `bomb.x/y/z` its position (the carrier's while carried); `site` `'A'|'B'|null`; `planted_t` the round time of the plant (`null` before).
-- `flash`: remaining full-blind seconds (0 when not flashed). `ducking`, `walking` (walk key held), `scoped`, `alive`, `helmet`, `has_*`: booleans. `grounded` is optional (if absent, `|vz| < 1` counts as grounded). `weapon_id`: item definition index of the active weapon.
+- `flash`: remaining full-blind seconds (0 when not flashed).
+- `flash_total` (optional): the total blind seconds of the flash behind `flash`. The knowledge model's blind rule (docs/BRAIN.md "Blind") needs it; when it is absent or 0, the observer is never treated as blind. The simulator state uses `flashTotal`.
+- `ducking`, `walking` (walk key held), `scoped`, `alive`, `helmet`, `has_*`: booleans. `grounded` is optional (if absent, `|vz| < 1` counts as grounded). `weapon_id`: item definition index of the active weapon.
 - The brain reads only the deciding team's own players from `world`; everything about enemies comes from `memory`.
 
 `seenPairs` = list of `[observer_pid, target_pid]` pairs where the target is visible to the observer (field of view + line of sight + smokes). `brain.computeSeenPairs(world, los, smokes)` computes them with the rule the model was trained with (`los` from `web/js/los.js`, `smokes` = active smoke centres `[{x,y,z}]`).
