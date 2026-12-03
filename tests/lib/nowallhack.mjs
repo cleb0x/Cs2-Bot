@@ -14,7 +14,7 @@
 //    lastSeen, seenPairs) and hearing (heard), the raw sound lists, the world's fires / grenades in flight / detonation
 //    lists outside the grenade API (Grenades methods), render effects and event positions of enemies (an event about an
 //    enemy is readable only if an own player shot him), the bomb's position / carrier before a CT team may know it,
-//    and the scenario's enemy set-up.
+//    the scenario's enemy set-up, and the recorders' hooks and the event listeners (what they collected).
 // A turn is: RuleBrain / LearnedBrain tick and onKill (reader = the team), Body update and its event callbacks
 // (onAppear, onHurt, onFlash, onNadePerceived, shotIndexInPull; reader = that player). World code outside a turn is not
 // checked; the grenade API runs as world code (its outputs are checked by the perception tests in sim_engine.mjs).
@@ -204,8 +204,13 @@ export function instrumentWorld(w, opts = {}) {
   // ---------------------------------------------------------------- turns
   // a world listener registered during a turn (e.g. decide.js RecentEvents in the rule brain's constructor) runs as part
   // of that turn whenever an event is emitted
-  const on = w.on.bind(w);
+  const on = asWorld(w.on.bind(w));
   w.on = (fn) => on(cur ? asReader(cur, fn) : fn);
+  // the recorders' per-tick hooks and the event listeners hold what they collected (all players): off limits in a turn
+  for (const name of ['hooks', 'listeners']) {
+    raw[name] = w[name];
+    Object.defineProperty(w, name, { configurable: true, enumerable: true, get() { if (cur) flag(`read world.${name}`); return raw[name]; }, set(v) { raw[name] = v; } });
+  }
   const brainReader = (team, kind) => ({ kind: 'brain', team, label: `${team} ${kind} brain` });
   const wrapBrain = (br) => {
     const r = brainReader(br.team, br.kind);
