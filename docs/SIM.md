@@ -1250,14 +1250,14 @@ Two measured save models were built on separate branches: the team models of `re
 
 | Decision points (val + test), label | n (events) | retake.json | economy hazard | Base rate |
 |---|---|---|---|---|
-| CT after the plant, per player: he never goes for the bomb again | 402 (64) | **0.367** | 0.512 | 0.445 |
+| CT after the plant, per player: he never goes for the bomb again | 402 (64) | **0.356** | 0.512 | 0.445 |
 | T before the plant, ≤ 40 s left, per player: he never goes for a site again, no plant | 293 (13) | **0.183** | 0.229 | 0.183 |
-| CT after the plant, per team: nobody goes (the hazard: all players draw a save) | 218 (50) | **0.362** | 0.989 | 0.554 |
+| CT after the plant, per team: nobody goes (the hazard: all players draw a save) | 218 (50) | **0.340** | 0.989 | 0.558 |
 | T before the plant, per team | 142 (22) | **0.407** | 1.723 | 0.445 |
-| CT after the plant, per player: the economy outcome label | 430 (8) | 0.237 | **0.086** | 0.097 |
+| CT after the plant, per player: the economy outcome label | 430 (8) | 0.236 | **0.086** | 0.097 |
 | T before the plant, per player: the economy outcome label | 354 (1) | 0.070 | **0.021** | 0.020 |
 
-(log-loss; predicted events per row, retake / hazard: 58.5 / 11.0, 9.0 / 1.1, 48.2 / 3.3, 10.7 / 0.1, 70.6 / 12.2, 17.1 / 1.4.)
+(log-loss; predicted events per row, retake / hazard: 55.8 / 11.0, 9.0 / 1.1, 47.8 / 3.3, 10.7 / 0.1, 68.6 / 12.2, 17.1 / 1.4. The CT rows are those of the `retake.json` refitted with the path need in the post-plant pass; before it: 0.367, 0.362 and 0.237, predicted 58.5, 48.2 and 70.6.)
 
 - **What the simulator decides** is the behaviour: whether a bot gives up the bomb or the site and runs to a save spot. On that label the team models win in both contexts, per player and per team; drawn per player, the hazard almost never makes a whole team save (3.3 team saves predicted against 50 on the CT points). The hazard wins only on its own outcome label, which is what the simulator should produce (who survives a lost round with his weapon), not what it chooses.
 - **Double counting outside the overlap.** 116 of the 153 CT save starts the hazard places before the plant (all splits) are players who then did not go for the bomb at the plant, the retake decision; 37 went (they survived without dealing damage, not a save of behaviour). Of the 26 T starts before the 40 s window, 11 did not go at a later point, 5 went, and 10 had no later kill point, where the simulator's window-entry draw decides. A start is the first point after which nothing happened, not when the player chose to save.
