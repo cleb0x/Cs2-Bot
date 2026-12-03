@@ -30,8 +30,36 @@ PHASES = [("T default", "T_default", "T before\nthe release"), ("T left, not ent
           ("T entered", "T_entered", "T on the\nsite (pre-plant)"), ("CT rotating", "CT_rotating", "CT\nrotating"),
           ("CT not rotating", "CT_setup", "CT not\nrotating")]
 FORMER_GATE = dict(age_s=4.0, dist=1600.0, hurt_s=2.0, mate_death_s=2.5, mate_death_dist=1000.0)
-PRO = dict(reasons={"bomb_exploded": 0.198, "bomb_defused": 0.113, "time_ran_out": 0.055, "ct_killed": 0.310, "t_killed": 0.324},
-           commit=0.92, plant=0.569, rot_reached=1.08)
+PRO = None   # pro_reference(), set in main
+
+
+def pro_reference() -> dict:
+    """The pros' numbers of panels (c) and (d): round ends and plants of full-buy rounds (web/data/sim/pro_reference.json,
+    the runner's reference), P(commit) (tplans.json, Kaplan-Meier, full buy, train) and CT rotations per round by the
+    event definition (ctplans.json validation, full buy)."""
+    ref = json.loads((C.ROOT / "web" / "data" / "sim" / "pro_reference.json").read_text())["groups"]["full_buy"]
+    tp = json.loads((C.ROOT / "web" / "data" / "stats" / "tplans.json").read_text())
+    ct = json.loads((C.ROOT / "web" / "data" / "stats" / "ctplans.json").read_text())
+    return dict(reasons=ref["reasons"], plant=ref["plant_rate"], commit=tp["commit"]["full"]["train"]["km_p_commit"],
+                rot_reached=ct["validation"]["full_buy"]["rotations_per_round"])
+
+
+def km_p_commit(R):
+    """Kaplan-Meier P(commit) over rounds: event = the commit (r['commit']), censored at r['censor']."""
+    T = np.array([r["commit"]["t"] if r.get("commit") else r["censor"] for r in R], float)
+    E = np.array([bool(r.get("commit")) for r in R])
+    o = np.argsort(T, kind="stable")
+    T, E = T[o], E[o]
+    S, k, n = 1.0, 0, len(T)
+    while k < n:
+        j = k
+        while j < n and T[j] == T[k]:
+            j += 1
+        d = int(E[k:j].sum())
+        if d:
+            S *= 1 - d / (n - k)
+        k = j
+    return 1 - S
 
 
 def pool(files):
@@ -48,10 +76,15 @@ def pool(files):
         out["by_phase"][key] = (mix / max(1, n), n)
     R = [r for s in S for r in s["rounds_list"]]
     out["reasons"] = {k: sum(r["reason"] == k for r in R) / len(R) for k in PRO["reasons"]}
-    out["commit"] = sum(r["entry"] is not None for r in R) / len(R)
+    # P(commit): Kaplan-Meier of the commit time (build_tplans / tools/tplans_check.mjs; the pros' 0.92 is this estimate),
+    # else the observed share of rounds with a first entry (check outputs without the censoring times)
+    out["commit"] = km_p_commit(R) if all("censor" in r for r in R) else sum(r["entry"] is not None for r in R) / len(R)
     out["plant"] = sum(r["plant_t"] is not None for r in R) / len(R)
     out["rot_reached"] = sum(sum(x["how"] == "reached" for x in r["rotations"]) for r in R) / len(R)
     out["rot_started"] = sum(len(r["rotations"]) for r in R) / len(R)
+    # rotations by the pros' event definition (ctmetrics.js, recorded by the check tool when the checkout has it)
+    ev = [r.get("rotation_events") for r in R]
+    out["rot_events"] = sum(ev) / len(R) if all(e is not None for e in ev) else None
     return out
 
 
@@ -83,6 +116,11 @@ def pro_mixes(former_path):
     return out
 
 
+def intent_handles():
+    from matplotlib.patches import Patch
+    return [Patch(facecolor=c, edgecolor="white", label=k.replace("_", " ")) for k, c in INT_COL.items()]
+
+
 def stack(ax, x, mix, width, label_once=None):
     b = 0.0
     for k, col in INT_COL.items():
@@ -102,30 +140,32 @@ def main(argv=None) -> int:
     ap.add_argument("--after", required=True, help="glob of plan_decisions_check outputs of this code")
     ap.add_argument("--out", default=str(C.ROOT / "docs" / "img" / "decisions_plan.png"))
     a = ap.parse_args(argv)
+    global PRO
+    PRO = pro_reference()
     B, A = pool(sorted(glob.glob(a.before))), pool(sorted(glob.glob(a.after)))
     P = pro_mixes(a.former)
     plt.rcParams.update({"font.size": 9, "axes.edgecolor": INK2, "axes.labelcolor": INK, "xtick.color": INK2, "ytick.color": INK2,
                          "text.color": INK, "axes.spines.top": False, "axes.spines.right": False})
     fig = plt.figure(figsize=(15, 10.2), dpi=110)
-    gs = fig.add_gridspec(2, 2, height_ratios=[1.15, 1.0], hspace=0.42, wspace=0.16)
+    gs = fig.add_gridspec(2, 2, height_ratios=[1.15, 1.0], hspace=0.48, wspace=0.12)
     # (a) held-out pros and the models
     ax = fig.add_subplot(gs[0, 0])
     W = 0.19
-    series = [("pros_labels", "pros (labels)"), ("former", "former model"), ("pros_target", "pros (target)"), ("model", "shipped model")]
+    series = [("pros_labels", "P"), ("former", "F"), ("pros_target", "P*"), ("model", "M")]
     for i, (nm, _, short) in enumerate(PHASES):
         for j, (k, lab) in enumerate(series):
             if k in P[nm]:
                 stack(ax, i + (j - 1.5) * (W + 0.02), P[nm][k], W, label_once=(i == 0 and j == 0))
-                ax.text(i + (j - 1.5) * (W + 0.02), 1.015, lab.replace(" (", "\n("), ha="center", va="bottom", fontsize=6.2, color=INK2, rotation=0)
+                ax.text(i + (j - 1.5) * (W + 0.02), 1.015, lab, ha="center", va="bottom", fontsize=7.5, color=INK2, rotation=0)
     ax.set_xticks(range(len(PHASES)), [f"{s}\n(n {P[nm]['n']:,})" for nm, _, s in PHASES], fontsize=8)
     ax.set_ylim(0, 1.12)
     ax.set_yticks([0, 0.25, 0.5, 0.75, 1.0])
     ax.set_ylabel("share of decisions in contact")
-    ax.set_title("(a) Held-out pros (val + test) in contact, by plan phase: what they did and what each model predicts\n"
-                 "    target = the model's 'hold': stays within 150 u (a slower walk is 'rotate', moving on with the plan)", loc="left", fontsize=9.5)
+    ax.set_title("(a) Held-out pros (val + test) in contact, by plan phase. P: pros, label rules; F: former model;\n"
+                 "    P*: pros, the model's target (hold = stays within 150 u); M: shipped model (mean prediction)", loc="left", fontsize=9.5)
     ax.yaxis.grid(True, color=GRID)
     ax.set_axisbelow(True)
-    ax.legend(loc="upper center", bbox_to_anchor=(0.5, -0.17), ncol=6, frameon=False, fontsize=8)
+    ax.legend(handles=intent_handles(), loc="upper center", bbox_to_anchor=(0.5, -0.17), ncol=6, frameon=False, fontsize=8)
     # (b) bots in the simulator
     ax = fig.add_subplot(gs[0, 1])
     W = 0.25
@@ -134,14 +174,15 @@ def main(argv=None) -> int:
             x = i + (j - 1) * (W + 0.03)
             stack(ax, x, mix, W, label_once=(i == 0 and j == 0))
             ax.text(x, 1.015, lab, ha="center", va="bottom", fontsize=6.8, color=INK2)
-    ax.set_xticks(range(len(PHASES)), [f"{s}\n(bots {B['by_phase'][k][1]:,} / {A['by_phase'][k][1]:,})" for _, k, s in PHASES], fontsize=8)
+    ax.set_xticks(range(len(PHASES)), [f"{s}\nbots n {B['by_phase'][k][1]:,}\n/ {A['by_phase'][k][1]:,}" for _, k, s in PHASES], fontsize=7.5)
     ax.set_ylim(0, 1.12)
     ax.set_yticks([0, 0.25, 0.5, 0.75, 1.0])
-    ax.set_title(f"(b) In the simulator: labelled intents in contact by plan phase (pro label rules, former gate as contact)\n"
-                 f"    pros val + test; bots before / after, {B['rounds']} / {A['rounds']} rounds of full_round_rifles", loc="left", fontsize=9.5)
+    ax.set_title(f"(b) In the simulator: labelled intents in contact by plan phase (pro label\n"
+                 f"    rules; contact = the former gate); pros val + test, bots before / after\n"
+                 f"    ({B['rounds']} / {A['rounds']} rounds of full_round_rifles)", loc="left", fontsize=9.5)
     ax.yaxis.grid(True, color=GRID)
     ax.set_axisbelow(True)
-    ax.legend(loc="upper center", bbox_to_anchor=(0.5, -0.17), ncol=6, frameon=False, fontsize=8)
+    ax.legend(handles=intent_handles(), loc="upper center", bbox_to_anchor=(0.5, -0.17), ncol=6, frameon=False, fontsize=8)
     # (c) round ends
     ax = fig.add_subplot(gs[1, 0])
     REAS = [("bomb_exploded", "exploded"), ("bomb_defused", "defused"), ("time_ran_out", "time-out"), ("ct_killed", "CTs eliminated"), ("t_killed", "Ts eliminated")]
@@ -163,10 +204,13 @@ def main(argv=None) -> int:
     ax.legend(loc="upper center", bbox_to_anchor=(0.5, -0.2), ncol=5, frameon=False, fontsize=8)
     # (d) the plan carried out
     ax = fig.add_subplot(gs[1, 1])
-    mets = [("commit", "first T on the\ntarget site (share)"), ("plant", "plants\n(share)"), ("timeout", "time-outs\n(share)"), ("rot_reached", "CT rotations reaching\nthe site per round")]
+    ev = B.get("rot_events") is not None and A.get("rot_events") is not None
+    rk = "rot_events" if ev else "rot_reached"
+    mets = [("commit", "first T on the\ntarget site (share)"), ("plant", "plants\n(share)"), ("timeout", "time-outs\n(share)"),
+            (rk, "CT rotations per round\n(pros' event definition)" if ev else "CT rotations reaching\nthe site per round")]
     vals = {"pros": [PRO["commit"], PRO["plant"], PRO["reasons"]["time_ran_out"], PRO["rot_reached"]],
-            "before": [B["commit"], B["plant"], B["reasons"]["time_ran_out"], B["rot_reached"]],
-            "after": [A["commit"], A["plant"], A["reasons"]["time_ran_out"], A["rot_reached"]]}
+            "before": [B["commit"], B["plant"], B["reasons"]["time_ran_out"], B[rk]],
+            "after": [A["commit"], A["plant"], A["reasons"]["time_ran_out"], A[rk]]}
     W = 0.26
     for j, k in enumerate(("pros", "before", "after")):
         xs = np.arange(len(mets)) + (j - 1) * (W + 0.02)
@@ -174,10 +218,12 @@ def main(argv=None) -> int:
         for x, v in zip(xs, vals[k]):
             ax.text(x, v + 0.02, f"{v:.2f}", ha="center", va="bottom", fontsize=7.5, color=INK2)
     ax.set_xticks(range(len(mets)), [m[1] for m in mets], fontsize=8)
-    ax.set_title(f"(d) The plan carried out (rotations started per round: before {B['rot_started']:.2f}, after {A['rot_started']:.2f})", loc="left", fontsize=9.5)
+    ax.set_title(f"(d) The plan carried out (CT rotations started / reaching the site in 25 s per round:\n    before {B['rot_started']:.2f} / {B['rot_reached']:.2f}, "
+                 f"after {A['rot_started']:.2f} / {A['rot_reached']:.2f})", loc="left", fontsize=9.5)
     ax.yaxis.grid(True, color=GRID)
     ax.set_axisbelow(True)
-    ax.legend(frameon=False, fontsize=8, loc="upper left")
+    ax.set_ylim(0, max(max(v) for v in vals.values()) * 1.18)
+    ax.legend(frameon=False, fontsize=8, loc="upper center", ncol=3)
     fig.suptitle("Plan-aware measured decisions: the model knows its team's plan (release, entry, rotation), pros vs bots", fontsize=12.5, x=0.01, ha="left")
     out = Path(a.out)
     out.parent.mkdir(parents=True, exist_ok=True)

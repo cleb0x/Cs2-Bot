@@ -78,6 +78,10 @@ for (let i = 0; i < rounds; i++) {
   }
   const rot = [];            // { pid, site, t, end, how }
   let rotSeen = 0, release = null, arriveAtRelease = null, entry = null, plantT = null;
+  // build_tplans.commit_of / tools/tplans_check.mjs: the first T on each site (16 Hz, before the plant), the last T death
+  const siteEntry = { A: null, B: null };
+  let lastTDeath = null;
+  const tDead = new Set();
   const S = new Map();       // `${pid}:${tick}` -> sample index
   while (!w.over && w.t < 200) {
     sim.step(1); ticks++;
@@ -85,6 +89,15 @@ for (let i = 0; i < rounds; i++) {
     if (P && P.commitAt != null && release == null) { release = P.commitAt; arriveAtRelease = P.arrive; }
     if (P && P.entered != null && entry == null) entry = { t: P.entered, site: P.site };
     if (w.bomb.state === 'planted' && plantT == null) plantT = w.bomb.planted_t ?? w.t;
+    if (w.tick % 4 === 0) {
+      for (const p of w.players) {
+        if (p.team !== 'T') continue;
+        if (!p.alive) { if (!tDead.has(p.pid)) { tDead.add(p.pid); lastTDeath = w.t; } continue; }
+        if (plantT != null) continue;
+        const s = onSite(w, p);
+        if (s && siteEntry[s] == null) siteEntry[s] = w.t;
+      }
+    }
     const RS = bC && bC.ct && bC.ct.stats ? bC.ct.stats.rotations : [];
     for (; rotSeen < RS.length; rotSeen++) rot.push({ pid: RS[rotSeen].pid, site: RS[rotSeen].site, t: RS[rotSeen].t, end: null, how: null });
     for (const r of rot) {
@@ -139,7 +152,14 @@ for (let i = 0; i < rounds; i++) {
     if (k.attacker == null || team.get(k.attacker) === vt) continue;
     if (kills.find((q) => q.victim === k.attacker && q.t > k.t && q.t - k.t <= 5 && q.attacker != null && team.get(q.attacker) === vt)) traded[vt][1]++;
   }
-  res.push({ seed: seed0 + i, winner: w.winner, reason: w.reason, release, arrive: arriveAtRelease, entry, plant_t: plantT != null ? plantT - w.t0 : null,
+  // the commit as build_tplans measures it: the entry onto the plant site, else the first entry; censored at the last T
+  // death when every T died, else at the round end
+  const first = ['A', 'B'].filter((k) => siteEntry[k] != null).sort((a, b) => siteEntry[a] - siteEntry[b])[0] || null;
+  const pSite = plantT != null ? w.bomb.site : null;
+  const commit = pSite ? (siteEntry[pSite] != null ? { site: pSite, t: siteEntry[pSite] } : null) : first ? { site: first, t: siteEntry[first] } : null;
+  const allTDead = w.players.filter((p) => p.team === 'T').every((p) => !p.alive);
+  const censor = allTDead && lastTDeath != null ? Math.min(w.t, lastTDeath) : w.t;
+  res.push({ seed: seed0 + i, winner: w.winner, reason: w.reason, release, arrive: arriveAtRelease, entry, commit, censor, plant_t: plantT != null ? plantT - w.t0 : null,
     plant_site: w.bomb.state === 'planted' || plantT != null ? w.bomb.site : null, kills: kills.length, before, after, traded,
     rotations: rot.map((r) => ({ t: Math.round(r.t * 100) / 100, site: r.site, how: r.how || 'open', dur: r.end != null ? Math.round((r.end - r.t) * 100) / 100 : null })),
     rotation_events: ctEv ? ctEv.rotations.length : null });
@@ -170,6 +190,23 @@ for (const [side, phases] of [['T', ['default', 'left', 'entered', 'save']], ['C
 // label persistence in contact (0.25 s apart, both samples in contact by the former gate): the pros' 0.910 (val)
 const rot = res.flatMap((r) => r.rotations);
 const rel = res.filter((r) => r.release != null);
+// Kaplan-Meier of the commit time (tools/tplans_check.mjs km: the pros' P(commit) 0.92 is this estimate)
+function km(times, events) {
+  const idx = times.map((t, i) => i).sort((a, b) => times[a] - times[b]);
+  let S = 1; const kt = [], ks = [];
+  for (let k = 0; k < idx.length;) {
+    let j = k, d = 0;
+    while (j < idx.length && times[idx[j]] === times[idx[k]]) { d += events[idx[j]] ? 1 : 0; j++; }
+    if (d) { S *= 1 - d / (idx.length - k); kt.push(times[idx[k]]); ks.push(S); }
+    k = j;
+  }
+  if (!kt.length) return { km: null, p_commit: 0 };
+  const F = ks.map((x) => 1 - x), Fe = F[F.length - 1];
+  const o = {};
+  for (const qq of [10, 25, 50, 75, 90]) { const k = F.findIndex((f) => f / Fe >= qq / 100); o['p' + qq] = Math.round(kt[k] * 10) / 10; }
+  return { km: o, p_commit: Math.round(Fe * 1000) / 1000 };
+}
+const KM = km(res.map((r) => (r.commit ? r.commit.t : r.censor)), res.map((r) => !!r.commit));
 const reasons = {};
 for (const r of res) reasons[r.reason] = (reasons[r.reason] || 0) + 1;
 const sum = (f) => res.reduce((a, r) => a + f(r), 0);
@@ -182,6 +219,7 @@ const summary = {
     deaths_after_plant: { T: r3(sum((r) => r.after.T) / res.length), CT: r3(sum((r) => r.after.CT) / res.length) },
     traded: { T: r3(sum((r) => r.traded.T[1]) / Math.max(1, sum((r) => r.traded.T[0]))), CT: r3(sum((r) => r.traded.CT[1]) / Math.max(1, sum((r) => r.traded.CT[0]))) } },
   t_plan: { released: share(res, (r) => r.release != null), entered: share(res, (r) => r.entry != null), commit_share: share(res, (r) => r.entry != null),
+    commit_observed: share(res, (r) => !!r.commit), commit_km: KM.km, commit_km_p: KM.p_commit,
     released_no_entry: rel.filter((r) => r.entry == null).length,
     entry_after_release: q(rel.filter((r) => r.entry).map((r) => r.entry.t - r.release)),
     entry_after_planned: q(rel.filter((r) => r.entry).map((r) => r.entry.t - r.arrive)),
