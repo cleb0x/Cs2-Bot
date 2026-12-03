@@ -10,9 +10,9 @@ node tools/simulate.mjs --scenario full_round_rifles --rounds 4 --seed 1 --brain
     --out web/data/sim/sim_learnedT_vs_rulesCT.json                              # 55 s
 node tests/sim_engine.mjs                                                         # 22 tests, about 25 s
 node tests/sim_aim.mjs                                                            # 10 aim / trigger / ballistics tests, about 2 s
-/home/user/cs2-venv/bin/python -m cs2bot.stats.build_aim                         # web/data/stats/aim.json (1 min from the cache, 3.5 min cold)
+python -m cs2bot.stats.build_aim                         # web/data/stats/aim.json (1 min from the cache, 3.5 min cold)
 node tools/aim_ballistics.mjs --recoil-check                                      # recoil axis grid on pro sprays (--fit: replay settings and hitbox search, 4 min)
-/home/user/cs2-venv/bin/python tools/aim_figure.py                               # docs/img/sim_aim_calibration.png
+python tools/aim_figure.py                               # docs/img/sim_aim_calibration.png
 NODE_PATH=/opt/node22/lib/node_modules node tests/sim_browser.mjs                # the core in headless Chromium
 NODE_PATH=/opt/node22/lib/node_modules node tools/sim_stills.mjs --scenario full_round_rifles --seed 4 \
     --times 12,36.3,50.8,68.2 --trail 12 --out docs/img/sim_round.png             # radar stills
@@ -21,33 +21,33 @@ NODE_PATH=/opt/node22/lib/node_modules node tools/sim_stills.mjs --scenario full
 NODE_PATH=/opt/node22/lib/node_modules node tools/sim_stills.mjs --scenario ten_hp_corner --seed 4 \
     --times 85.05,85.2,85.55 --belief CT --thoughts 5 --zoom 650,2330,2.6 --trail 6 --out docs/img/sim_ten_hp.png \
     --title "10 HP in a corner (ten_hp_corner, seed 4): the CT's measured intent probabilities (thoughts) before and after he sees a T, and the CT team's enemy belief"
-/home/user/cs2-venv/bin/python tools/sim_pro_reference.py                        # web/data/sim/pro_reference.json (3 min)
-/home/user/cs2-venv/bin/python -m cs2bot.stats.build_utility                     # web/data/stats/utility.json (30 s)
-/home/user/cs2-venv/bin/python -m cs2bot.stats.build_behaviour --jobs 4          # web/data/stats/behaviour.json (12 min; 4 s cached)
-/home/user/cs2-venv/bin/python -m cs2bot.stats.build_comms --jobs 2               # web/data/stats/comms.json: callout delay (5 min; 30 s cached)
-/home/user/cs2-venv/bin/python -m cs2bot.brain.decisions build --jobs 2           # decision samples of the 40 matches (6 min)
-/home/user/cs2-venv/bin/python -m cs2bot.brain.decisions dump && node tools/eval_legacy_decisions.mjs   # former hand-set scores (features v1, former gate; not re-run)
-/home/user/cs2-venv/bin/python -m cs2bot.brain.decisions brainprobs --tag smoke_v2  # the learned brain's intent head on the same decisions (3 min)
-CS2_DECISIONS_RUN=run /home/user/cs2-venv/bin/python -m cs2bot.brain.decisions train --pop contact --epochs 10   # MLP on the gate's decisions only (1 min)
-CS2_DECISIONS_RUN=run_all /home/user/cs2-venv/bin/python -m cs2bot.brain.decisions train --pop all --epochs 10  # the shipped MLP: every decision (4 min)
-CS2_DECISIONS_RUN=run_all /home/user/cs2-venv/bin/python -m cs2bot.brain.decisions gate --all-run run_all --gate-run run   # the gate by val likelihood (5 min)
-CS2_DECISIONS_RUN=run_all /home/user/cs2-venv/bin/python -m cs2bot.brain.decisions commit   # the measured commitment (3 min)
-CS2_DECISIONS_RUN=run_allinputs_v2 /home/user/cs2-venv/bin/python -m cs2bot.brain.decisions train --pop all --epochs 10 --drop   # ablation: own motion read
-CS2_DECISIONS_RUN=run_noplan_v2 /home/user/cs2-venv/bin/python -m cs2bot.brain.decisions train --pop all --epochs 10 --drop speed v_toward \
+python tools/sim_pro_reference.py                        # web/data/sim/pro_reference.json (3 min)
+python -m cs2bot.stats.build_utility                     # web/data/stats/utility.json (30 s)
+python -m cs2bot.stats.build_behaviour --jobs 4          # web/data/stats/behaviour.json (12 min; 4 s cached)
+python -m cs2bot.stats.build_comms --jobs 2               # web/data/stats/comms.json: callout delay (5 min; 30 s cached)
+python -m cs2bot.brain.decisions build --jobs 2           # decision samples of the 40 matches (6 min)
+python -m cs2bot.brain.decisions dump && node tools/eval_legacy_decisions.mjs   # former hand-set scores (features v1, former gate; not re-run)
+python -m cs2bot.brain.decisions brainprobs --tag smoke_v2  # the learned brain's intent head on the same decisions (3 min)
+CS2_DECISIONS_RUN=run python -m cs2bot.brain.decisions train --pop contact --epochs 10   # MLP on the gate's decisions only (1 min)
+CS2_DECISIONS_RUN=run_all python -m cs2bot.brain.decisions train --pop all --epochs 10  # the shipped MLP: every decision (4 min)
+CS2_DECISIONS_RUN=run_all python -m cs2bot.brain.decisions gate --all-run run_all --gate-run run   # the gate by val likelihood (5 min)
+CS2_DECISIONS_RUN=run_all python -m cs2bot.brain.decisions commit   # the measured commitment (3 min)
+CS2_DECISIONS_RUN=run_allinputs_v2 python -m cs2bot.brain.decisions train --pop all --epochs 10 --drop   # ablation: own motion read
+CS2_DECISIONS_RUN=run_noplan_v2 python -m cs2bot.brain.decisions train --pop all --epochs 10 --drop speed v_toward \
     ducking walking plan_T_known plan_T_left plan_T_entered plan_T_to_entry plan_T_since_entry plan_T_dist plan_T_on_target \
     plan_CT_rot plan_CT_rot_since plan_CT_rot_dist                               # ablation: no plan inputs
-CS2_DECISIONS_RUN=run_all /home/user/cs2-venv/bin/python -m cs2bot.brain.decisions eval --baseline <main's decisions.json>   # val/test, by plan phase
-CS2_DECISIONS_RUN=run_all /home/user/cs2-venv/bin/python -m cs2bot.brain.decisions export   # web/data/brain/decisions.json
-CS2_DECISIONS_RUN=run_all /home/user/cs2-venv/bin/python -m cs2bot.brain.decisions figure   # docs/img/decisions_examples.png
+CS2_DECISIONS_RUN=run_all python -m cs2bot.brain.decisions eval --baseline <main's decisions.json>   # val/test, by plan phase
+CS2_DECISIONS_RUN=run_all python -m cs2bot.brain.decisions export   # web/data/brain/decisions.json
+CS2_DECISIONS_RUN=run_all python -m cs2bot.brain.decisions figure   # docs/img/decisions_examples.png
 node tools/plan_decisions_check.mjs --rounds 100 --seed 1 [--root <checkout of the 'before' code>] --out check_1.json \
     --summary-out check_1.sum.json --quiet                                       # plan phases, commit, rotations, outcomes (5 min)
-/home/user/cs2-venv/bin/python -m cs2bot.brain.decisions_plan_figure --former <main's decisions.json> \
+python -m cs2bot.brain.decisions_plan_figure --former <main's decisions.json> \
     --before 'before_*.json' --after 'after_*.json'                              # docs/img/decisions_plan.png
 node tests/sim_plan_decisions.mjs                                                 # 4 plan-decision tests, about 20 s
-/home/user/cs2-venv/bin/python -m cs2bot.stats.build_retake --jobs 2             # web/data/stats/retake.json: measured CT / T saves (1 min)
-/home/user/cs2-venv/bin/python -m cs2bot.brain.decide_fixtures && node tests/decide_parity.mjs
+python -m cs2bot.stats.build_retake --jobs 2             # web/data/stats/retake.json: measured CT / T saves (1 min)
+python -m cs2bot.brain.decide_fixtures && node tests/decide_parity.mjs
 node tools/decisions_report.mjs --rounds 100 --seed 1 [--root <checkout of the 'before' code>] --out report.json   # before/after (also --rounds 200 --seed 101)
-/home/user/cs2-venv/bin/python -m cs2bot.stats.build_ctplans --jobs 2            # web/data/stats/ctplans.json (2 min cached, 7 min fresh)
+python -m cs2bot.stats.build_ctplans --jobs 2            # web/data/stats/ctplans.json (2 min cached, 7 min fresh)
 node tests/sim_ctplans.mjs                                                        # 14 CT plan / throw tests, about 15 s
 node tools/sim_compare.mjs web/data/sim/sim_rules.json                           # realism targets + heatmap correlations
 node tools/sim_timeline.mjs web/data/sim/sim_rules.json                          # deaths by phase, alive at the plant vs pros
@@ -737,7 +737,7 @@ The pro deaths per round for full buys in the reference block (pre-plant T 3.02 
 
 ## Pro utility (`web/data/stats/utility.json`)
 
-Built by `python -m cs2bot.stats.build_utility` (30 s; per-match samples cached in `/home/user/cs2-data/processed/stats/utility/`) from the 40 annotated matches, 768 valid rounds (349 full buy). The method of each block is in its `notes`.
+Built by `python -m cs2bot.stats.build_utility` (30 s; per-match samples cached in `$CS2_PROCESSED/stats/utility/`, see `cs2bot/paths.py`) from the 40 annotated matches, 768 valid rounds (349 full buy). The method of each block is in its `notes`.
 
 ```
 { version: 1, source, rounds: { all, full_buy },
@@ -769,12 +769,12 @@ Built by `python -m cs2bot.stats.build_utility` (30 s; per-match samples cached 
 The owner: "do the movement the same way, measure it." The physics above (friction, acceleration, mode speeds) is the game's. What was hand-set is how the bots *drive* it: when they walk or crouch, how they take corners, how they stop, how they peek, what they do at a hold and after a kill. Each of these is now a mechanism with parameters measured from the pros' 64 Hz states and key inputs:
 
 ```
-/home/user/cs2-venv/bin/python -m cs2bot.stats.build_movement     # web/data/stats/movement.json (2 min cached, 8 min fresh)
+python -m cs2bot.stats.build_movement     # web/data/stats/movement.json (2 min cached, 8 min fresh)
 node tools/movement_geometry.mjs <windows.f32> <out.json>          # called by it: path geometry with the sim's own nav code
 node tests/sim_movement.mjs                                         # 11 tests, about 15 s
 node tools/simulate.mjs ... [--no-gait] [--gait-off walk,crouch,shuffle,stops,corners,peek,afterKill]
 node tools/movement_traj.mjs --out traj_after.json [--no-gait]      # trajectories for the figure
-/home/user/cs2-venv/bin/python -m cs2bot.stats.movement_figure --after-traj ... --before-traj ... --after ... --before ...
+python -m cs2bot.stats.movement_figure --after-traj ... --before-traj ... --after ... --before ...
 ```
 
 **Data.** The 40 annotated matches (766 rounds, 8.0 M samples): every alive player in the live window (freeze end to round end) at the 16 Hz knowledge steps of `cs2bot.brain.knowledge` (tick 4 k). What a player knows is his **team memory** (`TeamMemory` in `web/js/brain/knowledge.js`: seen by any teammate, heard footsteps and shots, last known position, the spawn centroid when nothing is known), the same object the bots read, so a threshold fitted on it applies to the simulator unchanged. Every parameter the bots draw from is fitted on the 30 train matches, with the val / test values next to it: the walk logit and its habit (`gait`), the hold shuffle and duck (`hold.fit`), the stop shares (`stops.fit`), the post-kill knots (`post_kill.3s.fit`), the corner knots and line, the peek library; `by_split` gives train / val / test. Descriptive pro distributions (the validation targets) pool all 40. The bots are measured by `web/js/sim/movestats.js` with the same definitions (one code path for the path geometry: `windowGeometry`, run on pro windows by `tools/movement_geometry.mjs`).
@@ -854,12 +854,12 @@ Reading it:
 The owner: "skip the most probability tables that isnt needed and can be done with mesure ments instead". The T side of the plan layer was a hand-set table: 6 plans with weights (0.26 / 0.17 / 0.07 / 0.24 / 0.17 / 0.09), roles, place routes, hold spots weighted by exp(−1.5 × exposure), hold releases (at least 2-5 s, team-correlated first-arrival draws), lurks leaving 4-12 s after the execute, a rush window of 22-38 s, an execute time drawn from the plant times minus 5 s, capped at 80 s "because the measured times include tactical pauses", and a forced execute in the last 28 s. All of it is replaced by what pro T teams did, copied whole, with two measured hazards that let the copy react to the round the bots are playing.
 
 ```
-/home/user/cs2-venv/bin/python -m cs2bot.stats.build_tplans        # web/data/stats/tplans.json (10 s from caches; needs the movement cache)
-/home/user/cs2-venv/bin/python -m cs2bot.stats.build_movement      # movement.json, now with the peek hold (hold_s) in the peek library
+python -m cs2bot.stats.build_tplans        # web/data/stats/tplans.json (10 s from caches; needs the movement cache)
+python -m cs2bot.stats.build_movement      # movement.json, now with the peek hold (hold_s) in the peek library
 node tests/sim_tplans.mjs                                          # 7 tests, about 10 s
-/home/user/cs2-venv/bin/python -m pytest tests/test_tplans.py      # 6 tests
+python -m pytest tests/test_tplans.py      # 6 tests
 node tools/tplans_check.mjs --rounds 300 --seed 1 --out check.json [--root <other checkout>]   # the plan targets of a run
-/home/user/cs2-venv/bin/python -m cs2bot.stats.tplans_figure --before ... --after ... --before-check ... --after-check ...
+python -m cs2bot.stats.tplans_figure --before ... --after ... --before-check ... --after-check ...
 ```
 
 **No tactical pauses in live time.** Pro rounds without a plant end by 115.0 s of live time (the round clock; 766 rounds), so the old reason for the 80 s cap does not hold: rounds longer than 115 s are rounds with a plant (40 s bomb timer), and the plant times need no cap.
@@ -966,9 +966,9 @@ Reading it:
 The owner: "skip the most probability tables that isnt needed and can be done with mesure ments instead of probability". Until this pass the CT half of the rule brain's plan layer was hand-set: four `CT_SETUPS` with weights 0.55 / 0.15 / 0.15 / 0.15, info plays with per-zone chances (Long doors 0.45, Middle 0.3, Catwalk 0.35 / 0.3, upper tunnel 0.2) and timers (go at 3-12 s, hold 3-10 s), the main spot after 12-30 s, a 35% reposition at 35-60 s, a rotation score table (seen 1, heard 0.7, teammate killed 0.8, grenade 0.6) with thresholds 1.6 / 2.6 / 3.5, 1-2 rotators after 0.5-2.5 s, the regroup rule (≥ 2 more CTs, ≤ 3 Ts), staging 850 u before the bomb, six hand-picked save anchors; in `utility.js` a reactive chance of 0.08 per check scaled per side and kind, 4 / 6 / 10 s cooldowns, a per-round budget and lineups drawn with min(0.95, rate × early share) or rate / 0.5; and the displayed `win_prob` and `survive` heuristics. Each is replaced by a mechanism whose parameters are measured from pro rounds, or by a copy of what a pro did in the same situation:
 
 ```
-/home/user/cs2-venv/bin/python -m cs2bot.stats.build_ctplans --jobs 2     # web/data/stats/ctplans.json (2 min cached, 7 min fresh)
+python -m cs2bot.stats.build_ctplans --jobs 2     # web/data/stats/ctplans.json (2 min cached, 7 min fresh)
 node tests/sim_ctplans.mjs                                                   # 14 tests, about 15 s
-/home/user/cs2-venv/bin/python -m cs2bot.stats.ctplans_figure --before 'runs/main_s*.json' --after 'runs/ct_s*.json'
+python -m cs2bot.stats.ctplans_figure --before 'runs/main_s*.json' --after 'runs/ct_s*.json'
                                                                              # docs/img/sim_ct_plans.png (the 300-round runs below)
 ```
 
@@ -1084,10 +1084,10 @@ Reading it:
 The owner: "do the economy and buys the same way, measure it ... do everything that way." So the money rules come from the game files (checked against every round of the pro data), and every economic choice (the team's buy, each player's purchase, drops, pickups) is drawn from a distribution fitted to what pros chose in the same situation; saves are the measured team decisions of `retake.json` (see "Saves: one mechanism per decision" below). There is no hand-set buy threshold, weight or save rule; the few numbers that are not fitted are listed under "Proxies".
 
 ```
-/home/user/cs2-venv/bin/python -m cs2bot.stats.build_economy            # web/data/stats/economy.json (1 min; 2-3 min without the per-match caches)
-/home/user/cs2-venv/bin/python tools/sim_pro_reference.py --economy-only  # the pro economy reference in pro_reference.json (1 min)
+python -m cs2bot.stats.build_economy            # web/data/stats/economy.json (1 min; 2-3 min without the per-match caches)
+python tools/sim_pro_reference.py --economy-only  # the pro economy reference in pro_reference.json (1 min)
 node tools/simulate_match.mjs --matches 40 --seed 1 --workers 2 --out web/data/sim/sim_match.json   # 40 matches, 8-13 min
-/home/user/cs2-venv/bin/python tools/sim_economy_figure.py                # docs/img/sim_economy.png
+python tools/sim_economy_figure.py                # docs/img/sim_economy.png
 node tests/sim_economy.mjs [--quick]                                      # 10 tests (9 with --quick)
 ```
 

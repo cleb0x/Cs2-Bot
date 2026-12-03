@@ -327,7 +327,7 @@ Written by `node tools/scorecard.mjs` (method and thresholds in `docs/SCORECARD.
 ## Pros vs bots: `web/js/sim/recorded.js`, `web/data/pvb/`
 Owned by the Pros vs bots part; method and numbers in `docs/PROS_VS_BOTS.md`.
 
-**Recording extras.** Optional fields on replay format v1 (a v1 reader ignores them), written by `python -m cs2bot.data.export_pvb --rounds` for the val+test rounds to `/home/user/cs2-data/processed/pvb/` (not in git; `index.json` rows: `id, match_id, round_idx, split, winner, reason, duration, plant_t, armor_share, file`):
+**Recording extras.** Optional fields on replay format v1 (a v1 reader ignores them), written by `python -m cs2bot.data.export_pvb --rounds` for the val+test rounds to `$CS2_PROCESSED/pvb/` (default `$CS2BOT_DATA/processed/pvb/`, `cs2bot/paths.py`; not in git; `index.json` rows: `id, match_id, round_idx, split, winner, reason, duration, plant_t, armor_share, file`):
 - top level: `id`, `split`, `round_end_f` (frame of `round_end`), `plant_f` (first plant, or null);
 - `fire` events: `yaw`, `pitch` (exact 64 Hz view at the fire tick), `spd` (2-D speed), `duck` (duck_amount 0-1), `sc` (scoped at the fire tick or the tick before), `air` (not grounded);
 - `hurt` events: `hg` (hitgroup: `head, chest, stomach, left_arm, ..., generic`);

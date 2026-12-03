@@ -1,6 +1,6 @@
 """Build web/data/stats/economy.json: CS2 money rules checked on pro data, and how pros buy, drop and save.
 
-    /home/user/cs2-venv/bin/python -m cs2bot.stats.build_economy [--no-cache]
+    python -m cs2bot.stats.build_economy [--no-cache]
 
 Matches: the 40 annotated 1k-release matches (cs2bot.data.load.list_matches(), never the 'extra' ones). Per-match
 samples (money, inventory, armor, kit at the buy start and at freeze end; kills, plants, defuses; save decision

@@ -9,7 +9,7 @@ NODE_PATH=/opt/node22/lib/node_modules node tools/pvb_figure.mjs       # docs/im
 node tests/pvb_engine.mjs                                              # 10 engine tests (6 s)
 NODE_PATH=/opt/node22/lib/node_modules node tests/pvb_smoke.mjs [--shots docs/img]   # the tab in Chromium (40 s)
 # data, only needed again when the data or the shot measurement change (the bots play no part in them):
-python -m cs2bot.data.export_pvb --rounds    # val+test rounds -> /home/user/cs2-data/processed/pvb/ (162 rounds, 72 MB, 3 min)
+python -m cs2bot.data.export_pvb --rounds    # val+test rounds -> $CS2_PROCESSED/pvb/ (cs2bot/paths.py; 162 rounds, 72 MB, 3 min)
 python -m cs2bot.data.export_pvb --shipped   # web/data/pvb/extras.json (exact shot angles and kits of the 24 shipped replays)
 python -m cs2bot.data.pvb_shots              # web/data/pvb/shot_model.json (train split, 3 passes, about 6 min)
 ```
