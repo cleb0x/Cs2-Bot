@@ -66,8 +66,11 @@ export class PostPlant {
     return q ? { x: q.x, y: q.y, z: q.z, ai: q.ai } : null;
   }
 
-  // ------------------------------------------------------------------ shared (8 Hz team layer, after the plant)
+  // ------------------------------------------------------------------ shared (8 Hz team layer, from the round's start)
+  // the hold history and the own sightings: kept before the plant too, so that holding() and the sighting input are
+  // defined at the plant as in the pros' records (build_postplant.py online_hold runs over the whole round); no RNG
   track() {
+    if (!this.M) return;
     const w = this.w, H0 = this.M.hold.window_s;
     for (const pid of this.b.pids) {
       const p = w.byPid.get(pid);

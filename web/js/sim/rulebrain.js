@@ -159,13 +159,16 @@ export class RuleBrain {
   _teamLayer() {
     const w = this.w;
     const bomb = w.bombView(this.team);
+    // [postplant] the hold history (last 2 s, 8 Hz) and the own sightings, kept from the round's start so that a player
+    // holding at the plant is holding at once, as in the pros' online hold (build_postplant.py online_hold); no RNG
+    this.pp.track();
     if (this.team === 'T') {
       const P = this.plan;
       if (bomb.state === 'planted' && P.phase !== 'planted') {
         P.phase = 'planted'; P.site = bomb.site;
         this.pp.initT(bomb);   // [postplant] copied post-plant tracks
       } else if (P.phase === 'default' && w.t >= P.arrive - 8) P.phase = 'execute';
-      if (P.phase === 'planted') { this.pp.track(); this.pp.tickT(DECIDE_EVERY / 64); }   // [postplant] the leave hazard
+      if (P.phase === 'planted') this.pp.tickT(DECIDE_EVERY / 64);   // [postplant] the leave hazard
       // [t-plans] the team's first entry onto the target site and the measured switch hazard (tplan.js); no forced
       // execute: the routes carry the pros' timing to the plant
       if (P.phase !== 'planted') this.tplan.team();
@@ -261,8 +264,7 @@ export class RuleBrain {
       R.pSave = pSave;
       if (pSave != null && this.rng() < pSave) R.save = true;
     }
-    // [postplant] going in (approach hazard), who goes for the bomb, the defuse start (postplant.js)
-    this.pp.track();
+    // [postplant] going in (approach hazard), who goes for the bomb, the defuse start (postplant.js; track() in _teamLayer)
     this.pp.tickCT(R, alive, DECIDE_EVERY / 64);
   }
 
