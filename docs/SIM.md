@@ -8,7 +8,7 @@ node tools/simulate.mjs --scenario full_round_rifles --rounds 4 --seed 1 --brain
     --out web/data/sim/sim_learned.json                                          # 95 s
 node tools/simulate.mjs --scenario full_round_rifles --rounds 4 --seed 1 --brainT learned --brainCT rules \
     --out web/data/sim/sim_learnedT_vs_rulesCT.json                              # 55 s
-node tests/sim_engine.mjs                                                         # 22 tests, about 25 s
+node tests/sim_engine.mjs                                                         # 26 tests, about 2 min (--quick about 1 min)
 node tests/sim_aim.mjs                                                            # 10 aim / trigger / ballistics tests, about 2 s
 python -m cs2bot.stats.build_aim                         # web/data/stats/aim.json (1 min from the cache, 3.5 min cold)
 node tools/aim_ballistics.mjs --recoil-check                                      # recoil axis grid on pro sprays (--fit: replay settings and hitbox search, 4 min)
@@ -49,7 +49,7 @@ python -m cs2bot.brain.decide_fixtures && node tests/decide_parity.mjs
 node tools/decisions_report.mjs --rounds 100 --seed 1 [--root <checkout of the 'before' code>] --out report.json   # before/after (also --rounds 200 --seed 101)
 python -m cs2bot.stats.build_ctplans --jobs 2            # web/data/stats/ctplans.json (2 min cached, 7 min fresh)
 node tests/sim_ctplans.mjs                                                        # 14 CT plan / throw tests, about 15 s
-/home/user/cs2-venv/bin/python -m cs2bot.stats.build_postplant --jobs 2          # web/data/stats/postplant.json (2 min cached; then build_retake)
+python -m cs2bot.stats.build_postplant --jobs 2          # web/data/stats/postplant.json (2 min cached; then build_retake)
 node tests/sim_postplant.mjs                                                      # 10 post-plant / retake / defuse tests, about 60 s
 node tools/postplant_check.mjs --rounds 150 --seed 1 --out check.json [--summary-out runner.json] [--root <checkout>]
 node tools/sim_compare.mjs web/data/sim/sim_rules.json                           # realism targets + heatmap correlations
@@ -100,6 +100,7 @@ The second round (seed 24, "B rush") starts with CT HE grenades on the T approac
 | `web/js/sim/match.js` | A full MR12 match with overtimes: buy phase → round → rewards → next round |
 | `tools/simulate.mjs` | Headless runner |
 | `tools/simulate_match.mjs` | Headless runner of full matches with the economy (`web/data/sim/sim_match.json`) |
+| `tools/sametick_check.mjs` | Same-tick shots by side: who fires first when shots of both sides fall in one tick (section "Correctness pass") |
 | `cs2bot/stats/build_economy.py`, `econ_extract.py`, `econ_pickups.py` | Money rules checked on the pro data and the pros' buys, drops, saves and pickups, written to `web/data/stats/economy.json` |
 | `cs2bot/stats/build_postplant.py`, `postplant_extract.py`, `postplant_figure.py`; `tools/postplant_check.mjs` | The post-plant, retake and defuse mechanisms measured from pro rounds (`web/data/stats/postplant.json`), the bots' post-plant targets with the same definitions, `docs/img/sim_postplant.png` |
 | `cs2bot/stats/compare_saves.py` | The team save models of `retake.json` against the per-player save hazard of `economy.json` on the same held-out decision points (`web/data/stats/save_models.json`) |
@@ -1090,12 +1091,12 @@ Reading it:
 The owner: "skip the most probability tables that isnt needed and can be done with mesure ments instead of probability" and "do everything that way". Until this pass the rule brain's play after the plant was hand-set: the Ts took `T_hold_post` heatmap spots within 1,300 u of the bomb spaced 220 u, a T more than 1,600 u away held and then returned to arrive 12 s before the explosion, and every T within 1,900 u ran out when 7 s were left; the CTs went when all were within 160 u of their staging point or 900 u of the bomb (or when left < need + 7 s), pushed in walking from 700 u and stopped 220 u short, the kit holder closest to the bomb defused when every T was "accounted for" (known < 5 s old and > 1,500 u away, none seen within 1,100 u in 1.2 s) from 400 u, or was forced at left < need + 4 s; every CT with a flash within 2,200 u flashed in the 2 s after the go (70% / 55% / 85% of the way, 140 u up), a known fire on the bomb was smoked out, the need was straight distance × 1.25 / 225 u/s, and T savers ran to T spawn (−760, −700) ± 300 / 100 u. Each is replaced by a mechanism measured from pro rounds or by a copy of what a pro did in the same situation:
 
 ```
-/home/user/cs2-venv/bin/python -m cs2bot.stats.build_postplant --jobs 2   # web/data/stats/postplant.json (2 min; the first run extracts the defuse attempts, 1 min)
-/home/user/cs2-venv/bin/python -m cs2bot.stats.build_retake --jobs 2      # retake.json with the new need (2.5 min), then
-/home/user/cs2-venv/bin/python -m cs2bot.stats.compare_saves --jobs 2     # save_models.json (4.5 min)
+python -m cs2bot.stats.build_postplant --jobs 2   # web/data/stats/postplant.json (2 min; the first run extracts the defuse attempts, 1 min)
+python -m cs2bot.stats.build_retake --jobs 2      # retake.json with the new need (2.5 min), then
+python -m cs2bot.stats.compare_saves --jobs 2     # save_models.json (4.5 min)
 node tests/sim_postplant.mjs                                                # 10 tests, about 60 s
 node tools/postplant_check.mjs --rounds 150 --seed 1|151 --quiet --out check_s1.json --summary-out run_s1.json [--root <before checkout>]
-/home/user/cs2-venv/bin/python -m cs2bot.stats.postplant_figure --before run_b*.json --after run_a*.json \
+python -m cs2bot.stats.postplant_figure --before run_b*.json --after run_a*.json \
     --before-check check_b*.json --after-check check_a*.json            # docs/img/sim_postplant.png
 ```
 
@@ -1442,7 +1443,51 @@ Gaps:
 
 ## Results: rule brain on `full_round_rifles`
 
-`sim_rules.json` is the committed 100-round run (seeds 1-100, intent labels on); with the measured decisions merged on top of the movement pass it gives T 54%, plants 43%, deaths traded 13.1 / 6.0% (T / CT); with the economy merged it gives T 55%, plants 44%, time-outs 17% (main `86fda8d`); with the T plans copied from pro rounds on top T 52%, plants 48%, time-outs 27%, deaths traded 20.6 / 6.4%, against T 49.3% and plants 46% over seeds 1-300; with the trigger pass on top T 43%, plants 44%, time-outs 28%, deaths traded 18.3 / 10.9%, against T 46.3% and plants 45.7% over seeds 1-300 (seeds 1-100 are a low draw of T wins); with the CT plan layer merged on top (the committed file) T 55%, plants 43%, time-outs 24%, deaths traded 20.3 / 11.8%, against T 55.0% and plants 47.0% over seeds 1-300 (section "CT plan layer and throw choices, measured"); 300-round comparisons below. A 100-round win rate has a standard error of about 5 points, so each before/after comparison uses more rounds: 300 rounds for the aim pass (seeds 1-100 and 20001-20200) and for the behaviour pass (seeds 1-300), and 1,200 rounds (seeds 20001-21200, `--no-labels`) for the earlier pass (main `5b5a62e` against its result; there the code before that pass gave a T win rate of 56.1 ± 1.4%, and the 51% of the earlier `sim_rules.json` was a favourable draw of seeds 1-100). The comparison group is the pro **full-buy** rounds (both teams with at least 4 players with armor and a rifle or sniper); pro durations and plant times are live time, so they include tactical pauses (17% of full-buy rounds last more than 120 s). With the plan-aware decisions on top of the CT plan layer: T 55%, plants 44%, time-outs 19%, deaths traded 24.0 / 11.4% (T / CT), against T 58.0% and plants 47.0% over seeds 1-300. With the measured post-plant layer merged on top of the plan-aware decisions (the committed file, identical to the after chunk of seeds 1-100 of its 300-round validation): T 54%, plants 44%, explosions 22%, defuses 7%, CT eliminations 32%, time-outs 19%, deaths traded 22.7 / 11.9% (T / CT), against T 57.7% and plants 47.0% over seeds 1-300 (section "Post-plant, retake and defuse").
+`sim_rules.json` is the committed 100-round run (seeds 1-100, intent labels on); with the measured decisions merged on top of the movement pass it gives T 54%, plants 43%, deaths traded 13.1 / 6.0% (T / CT); with the economy merged it gives T 55%, plants 44%, time-outs 17% (main `86fda8d`); with the T plans copied from pro rounds on top T 52%, plants 48%, time-outs 27%, deaths traded 20.6 / 6.4%, against T 49.3% and plants 46% over seeds 1-300; with the trigger pass on top T 43%, plants 44%, time-outs 28%, deaths traded 18.3 / 10.9%, against T 46.3% and plants 45.7% over seeds 1-300 (seeds 1-100 are a low draw of T wins); with the CT plan layer merged on top (the committed file) T 55%, plants 43%, time-outs 24%, deaths traded 20.3 / 11.8%, against T 55.0% and plants 47.0% over seeds 1-300 (section "CT plan layer and throw choices, measured"); 300-round comparisons below. A 100-round win rate has a standard error of about 5 points, so each before/after comparison uses more rounds: 300 rounds for the aim pass (seeds 1-100 and 20001-20200) and for the behaviour pass (seeds 1-300), and 1,200 rounds (seeds 20001-21200, `--no-labels`) for the earlier pass (main `5b5a62e` against its result; there the code before that pass gave a T win rate of 56.1 ± 1.4%, and the 51% of the earlier `sim_rules.json` was a favourable draw of seeds 1-100). The comparison group is the pro **full-buy** rounds (both teams with at least 4 players with armor and a rifle or sniper); pro durations and plant times are live time, so they include tactical pauses (17% of full-buy rounds last more than 120 s). With the plan-aware decisions on top of the CT plan layer: T 55%, plants 44%, time-outs 19%, deaths traded 24.0 / 11.4% (T / CT), against T 58.0% and plants 47.0% over seeds 1-300. With the measured post-plant layer merged on top of the plan-aware decisions (the committed file, identical to the after chunk of seeds 1-100 of its 300-round validation): T 54%, plants 44%, explosions 22%, defuses 7%, CT eliminations 32%, time-outs 19%, deaths traded 22.7 / 11.9% (T / CT), against T 57.7% and plants 47.0% over seeds 1-300 (section "Post-plant, retake and defuse"). With the correctness pass merged on top (the committed file): T 61%, plants 47%, explosions 26%, defuses 6%, CT eliminations 35%, time-outs 11%, deaths traded 25.2 / 11.6% (T / CT), identical to the first 100 rounds of the 300-round validation, against T 57.0% and plants 48.7% over seeds 1-300 (section "Correctness pass").
+
+### Correctness pass: before / after
+
+The integration pass's correctness fixes, nothing tuned: the tick's shots resolve in the order of their sub-tick moment instead of pid order, and a plant or defuse completes after the tick's shots ("Architecture", step 7); the body presses use within the world's defuse range (62 u, measured) instead of 50 u, and the learned-brain adapter walks the CT to the bomb and defuses within the same range ("World and round", "Learned brain adapter"); a body that loses sight of its target turns to where it last saw him, not to his true position (found by the no-wallhack probe, "Perception and knowledge"); the C4 hurt is `generic` with the measured armor rule (its health damage is unchanged); and the training knowledge has the simulator's blind rule (the simulator's own rule did not change). `full_round_rifles`, rules against rules, 300 rounds each (seeds 1-300, `node tools/simulate.mjs --scenario full_round_rifles --rounds 300 --seed 1 --no-labels`). "Before" = main `92b8981` (PR #28 merged; run in a copy of it), which reproduces main's published 300-round numbers (T 57.7%, explosions / defuses / time-outs 27.0 / 6.0 / 13.3%); "after" = this branch merged with it. 66 of the 300 rounds are identical (winner, reason, duration, plant, kills) and 214 have the same winner: a round is the same until its first tick with shots of both sides or its first defuse start between 50 and 62 u, and from there it diverges. ± = binomial standard error of one run. Pro: full-buy rounds (`pro_reference.json`), `comms.json` (trades), `postplant.json` `pro.full_buy` (after the plant).
+
+| Measure | Before (main `92b8981`) | After | Pro |
+|---|---|---|---|
+| T win | 57.7 ± 2.9% | 57.0 ± 2.9% | 50.8% |
+| Plant rate; A share of the plants | 47.0%; 56.7% | 48.7%; 61.0% | 56.9%; 58.0% |
+| `ct_killed` / `t_killed` | 30.7 / 23.0% | 31.3 / 23.7% | 31.0 / 32.4% |
+| `bomb_exploded` / `bomb_defused` / `time_ran_out` | 27.0 / 6.0 / 13.3% | 25.7 / 6.0 / 13.3% | 19.8 / 11.3 / 5.5% |
+| Kills per round | 6.66 | 6.86 | 6.69 |
+| Deaths per round before the plant, T / CT | 2.65 / 3.05 | 2.71 / 3.11 | 3.02 / 2.42 |
+| Deaths per round after the plant, T / CT | 0.47 / 0.49 | 0.53 / 0.51 | 0.55 / 0.70 |
+| Deaths traded within 5 s, T / CT victims | 23.1 / 10.9% | 21.7 / 11.4% | 24.1 / 20.5% |
+| Shots per kill; rifle headshot kills | 19.4; 46.3% | 19.3; 48.1% | 16.7; 54.0% |
+| Reaction p50; already aimed at the appearance | 375 ms; 0.549 | 375 ms; 0.549 | 297 ms; 0.653 |
+| Duels won by the still side against a moving one | 0.725 (433) | 0.706 (452) | 0.734 (2,597) |
+| Planted rounds; defused share of the plants; defuse attempts / taps per plant | 141; 12.8%; 0.17 / 0.028 | 146; 12.3%; 0.15 / 0.014 | -; 20.2%; 0.32 / 0.043 |
+| Time left at the start of a completed defuse p10 / p25 / p50 / p75 / p90 (s) | 8.5 / 15.1 / 17.1 / 19.5 / 21.2 | 9.7 / 11.8 / 15.2 / 19.0 / 23.9 | 10.4 / 14.9 / 21.8 / 29.7 / 33.0 |
+| Deaths after the plant per planted round, T / CT | 1.01 / 1.04 | 1.08 / 1.05 | 0.97 / 1.24 |
+
+**Same-tick shots** (`node tools/sametick_check.mjs --rounds 300 --seed 1 [--root <before checkout>]`, the same rounds; the tool draws no random numbers): before, the shots of a tick resolved in pid order (every T before every CT), so of the players killed on a tick on which their body had decided to fire, without firing, 67 were CTs and 1 a T (his weapon was not ready). After, each shot carries its sub-tick moment (mean 0.507 for the T shots and 0.509 for the CT shots; 20,231 and 18,580 shots), on the 1,394 ticks with shots of both sides the first shot was a T's on 712 (51.1%) and a CT's on 682, and the players killed before their decided shot are 33 T and 49 CT (the CTs die more often, 3.11 against 2.71 deaths before the plant per round). Mutual exchanges (two enemies deciding on the same tick to fire at each other) 1,016 → 1,045; one killed the other on 108 → 128 of them (T killer 55 → 71, CT killer 53 → 57; the rounds diverge, so these are different fights), never both.
+
+**The learned brain defuses** (learned CTs against rule-brain Ts, `node tools/simulate.mjs --rounds 20 --seed 1 --brainT rules --brainCT learned --no-labels`): the shipped smoke-test model does not retake, so these rounds cannot show the fix: in 20 rounds (13 → 15 plants) the learned CTs came within 600 u of the planted bomb in 1 → 2 of the planted rounds and picked 'defuse' on no decision, before or after (0 defuse attempts in both). The mechanism is checked by test 14 (the model's pick fixed to 'defuse': a lone CT defuses from 45, 56 and 61 u and walking in from 200 and 300 u; on main the same script defuses from 45 u only: from 56 and 61 u he stood still until the explosion, and from 200 and 300 u he followed the model's move instead of walking to the bomb).
+
+**Full matches** (`node tools/simulate_match.mjs --matches 40 --seed 1 --workers 2`, the committed `web/data/sim/sim_match.json`, 855 rounds, 874 s with 2 workers on the shared machine; before = main's committed run on `92b8981`, 947 rounds; the runner's recorder covers the rounds where both teams bought fully):
+
+| Measure | Before (main) | After | Pro |
+|---|---|---|---|
+| Full-buy rounds: T win / plants / time-outs | 58.7 / 47.4 / 13.2% (576) | 56.5 / 45.7 / 10.4% (481) | 50.8 / 56.9 / 5.5% |
+| Full-buy rounds: `ct_killed` / `t_killed` / exploded / defused | 32.6 / 22.9 / 26.0 / 5.2% | 32.4 / 26.6 / 24.1 / 6.4% | 31.0 / 32.4 / 19.8 / 11.3% |
+| Full-buy rounds: kills per round; trades T / CT | 6.69; 23.3 / 9.7% | 6.87; 22.5 / 10.3% | 6.69; 24.2 / 20.4% |
+| Pistol round T win (80); pistol winner wins round 2 | 70.0%; 82.5% | 60.0%; 73.4% | 47.9%; 76.7% |
+| Round 2 buys, T eco / force / full | 16.3 / 15.0 / 68.8% | 20.3 / 21.5 / 58.2% | 28.7 / 17.5 / 53.7% |
+| Round 2 buys, CT eco / force / full | 37.5 / 32.5 / 30.0% | 40.5 / 20.3 / 39.2% | 26.3 / 22.5 / 51.2% |
+| T win, first / second half | 62.3 / 62.8% | 59.6 / 58.3% | 49.6 / 51.2% |
+| Force against full: win; eco against full | 36.0%; 13.2% | 35.8%; 17.5% | 30.1%; 12.5% |
+| Survivors per lost round, T / CT | 0.54 / 0.50 | 0.44 / 0.47 | 0.10 / 0.60 |
+| Team saves per round, T / CT | 0.063 / 0.309 | 0.051 / 0.277 | 0.080 / 0.230 |
+| Rounds per match; matches with overtime | 23.7; 9 | 21.4; 3 | 20.4 (35 complete matches; 10 overtime rounds) |
+| Scorecard close / off / far, match run (135 rows) | 48 / 62 / 25 | 59 / 52 / 24 | |
+
+Reading it: every change is within about 1.5 standard errors (300 rounds: 2.9 points for a win rate; 40 matches: about 5.5 points for the 80 pistol rounds, 2.2 for the full-buy T win), so these runs show no outcome effect beyond noise. The pistol rounds (70.0 → 60.0% T, pro 47.9%), the halves and the round-2 buys all move toward the pros, the direction expected when the CT no longer loses every same-tick exchange, but no single one is significant. The 9 → 3 overtime matches explain most of the fewer rounds per match (regulation rounds 21.8 → 20.9 per match). The mechanism checks are the tests (sub-tick order, learned-brain defuse, C4 armor rule, no-wallhack probe) and the same-tick tool above. The runner's cost is unchanged (0.479 → 0.473 ms per tick on the loaded machine). Scorecard: the match run 48 / 62 / 25 → 59 / 52 / 24 close / off / far of 135 rows (18 rows to a better status, 6 to a worse one); the rules run (`sim_rules.json`, seeds 1-100) 57 / 66 / 30 → 56 / 70 / 27 of 153 (19 better, 17 worse), where the 100 seeds carry the noise: their T win moves 54 → 61% while the 300 rounds give 57.7 → 57.0%, and their post-plant rows (defused 15.9 → 12.8% of the plants, attempts 0.23 → 0.19 per plant, no CT within 600 u 52 → 62%) move by more than the 300 rounds' (12.8 → 12.3%, 0.17 → 0.15, 58 → 61%).
 
 ### Plan-aware decisions pass: before / after
 
