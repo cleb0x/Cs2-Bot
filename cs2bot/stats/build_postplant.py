@@ -108,10 +108,23 @@ def prep(R, N, xs):
         r["hold"] = hold_local(r["pos"], r["alive"])
         r["oh"] = online_hold(r["pos"], r["alive"])
         r["left"] = xs - (r["t"] - p["t"])
+        # the round is over at the explosion, the defuse or the death of the last CT, whichever is first: the records run on
+        # to the official end (a median 6.75 s after the last CT's death), and nothing after the round's end is post-plant play
         end = r["S"]
+        ct = r["team"] == "CT"
+        gone = np.flatnonzero(~(r["alive"][r["ps"]:] & ct).any(axis=1))
+        elim = r["ps"] + int(gone[0]) if len(gone) else None
+        r["bomb_first"] = False   # the round reached the explosion or the defuse with a CT alive
         if r["bomb_end"]:
-            end = min(end, int(round((r["bomb_end"][1] - r["t"][0]) * HZ)))
+            b = int(round((r["bomb_end"][1] - r["t"][0]) * HZ))
+            r["bomb_first"] = elim is None or b <= elim
+            end = min(end, b)
+        if elim is not None:
+            end = min(end, elim)
         r["end"] = max(r["ps"] + 1, min(end, r["S"]))
+        ct_deaths = [d[0] for d in r["deaths"] if ct[d[1]] and r["alive"][r["ps"], d[1]]]
+        t_elim = max(ct_deaths) if elim is not None and ct_deaths else math.inf
+        r["over_t"] = min(r["bomb_end"][1] if r["bomb_end"] else math.inf, t_elim)   # the round's end (s, the records' clock)
         own_events(r)
         r["dl"] = r["deaths"]
 
@@ -155,9 +168,11 @@ def approach_segments(r):
             if not (r["oh"][s, j] and r["d2"][s, j] >= AT_BOMB and not r["oh"][s + 1, j]):
                 continue
             u, res = s + 1, "none"
-            while u < end:
+            while u < min(end + 1, r["S"]):   # the sample at the round's end still shows the last CT's death
                 if not r["alive"][u, j]:
                     res = "died_closer" if r["dP"][u - 1, j] <= r["dP"][s, j] - DIED_CLOSER else "died"
+                    break
+                if u >= end:
                     break
                 if r["d2"][u, j] < AT_BOMB:
                     res = "arrive"
@@ -575,18 +590,20 @@ def defuser_select(rows, variants):
 LEAVE_GAIN = 400.0         # the last departure: from a hold, outward until the end (never 50 u closer), at least this far
 LEAVE_TOL = 50.0
 K_CHOICES = (1, 3, 5, 10, 30)
+# no "no CT alive" input: with no CT alive the round is over (pros and the sim), so the samples hold none
 TLEAVE_FEATURES = ["bias", "left_10", "left_lt_10", "left_lt_5", "own_d_km", "ct_on_bomb_1_5s", "cts_near_bomb_3s", "cts_alive",
-                   "ts_alive", "no_cts", "hp_100", "since_plant_lt_5"]
+                   "ts_alive", "hp_100", "since_plant_lt_5"]
 
 
 def last_departure(r, j):
     """(s, u): the last hold of T j after the plant that he leaves outward for good (never LEAVE_TOL closer again, at
-    least LEAVE_GAIN farther at his last sample), and where that move ended (his next hold, or his last sample); None."""
+    least LEAVE_GAIN farther at the bomb's end), and where that move ended (his next hold, or his position at the bomb's
+    end); None. Only known when the round reached the bomb's end (explosion or defuse) with him alive: when the CTs
+    died first (or he did), a later departure is censored (an early reposition is not a departure for good)."""
     ps = r["ps"]; end = min(r["end"], r["S"]) - 1
-    al = np.flatnonzero(r["alive"][ps:end + 1, j])
-    if not len(al):
+    if not r["bomb_first"] or not r["alive"][end, j]:
         return None
-    last = ps + al[-1]
+    last = end
     d = r["d2"][:last + 1, j]; hold = r["oh"][:last + 1, j]
     for s in range(last - 1, ps - 1, -1):
         if hold[s] and not hold[s + 1]:
@@ -611,7 +628,7 @@ def tleave_x(r, j, s):
     near = int((ok & (age <= 3) & (db < NEAR_BOMB)).sum())
     nct, nt = int((al & ct).sum()), int((al & ~ct).sum())
     return [1.0, left / 10.0, float(left < 10), float(left < 5), float(r["d2"][s, j]) / 1000.0, float(on_bomb), float(near),
-            float(nct), float(nt), float(nct == 0), float(r["hp"][s, j]) / 100.0, float(r["t"][s] - p["t"] < 5.0)]
+            float(nct), float(nt), float(r["hp"][s, j]) / 100.0, float(r["t"][s] - p["t"] < 5.0)]
 
 
 def old_leave(r, j, s):
@@ -664,7 +681,8 @@ def t_block(R):
                            departure_left={k: [r3(v) for v in np.percentile(x, [10, 25, 50, 75, 90])] for k, x in dep_left.items()},
                            note="population: a T alive after the plant, holding (online hold), before his last departure; event: "
                                 "the last departure (he leaves the hold outward for good: never 50 u closer again, at least 400 u "
-                                "farther by his last sample)"),
+                                "farther at the bomb's end), known only when he is alive at the explosion or the defuse; rounds "
+                                "the CTs lost first and Ts who died are censored at that end"),
                 escapes=esc, library=lib)
 
 
@@ -952,14 +970,15 @@ def ct_save_block(R, ctplans):
             continue
         p, ps = r["plant"], r["ps"]
         sd = next((s for s in range(ps, r["end"]) if r["lab"][s] == 1), None)
+        se = min(r["end"], r["S"] - 1)   # the round's end (the explosion or the clock), not the official end ~7 s later
         for j in np.flatnonzero(r["team"] == "CT"):
-            if not r["alive"][ps, j] or not r["alive"][r["S"] - 1, j]:
+            if not r["alive"][ps, j] or not r["alive"][se, j]:
                 continue
-            d = r["d2"][ps:, j]; al = r["alive"][ps:, j]
+            d = r["d2"][ps:se + 1, j]; al = r["alive"][ps:se + 1, j]
             if len(d) == 0 or d[al].min() <= 1200:
                 continue
             k1 = r["pos"][sd if sd is not None and r["alive"][sd, j] else ps, j]
-            rows.append(dict(split=r["split"], match=r["match"], site=p["site"], k0=r["pos"][ps, j], k1=k1, end=r["pos"][r["S"] - 1, j],
+            rows.append(dict(split=r["split"], match=r["match"], site=p["site"], k0=r["pos"][ps, j], k1=k1, end=r["pos"][se, j],
                              bomb=(p["x"], p["y"])))
     tr = [q for q in rows if q["split"] == "train"]
     ev = [q for q in rows if q["split"] != "train"]
@@ -994,13 +1013,13 @@ def pro_block(R, borders):
         th = Counter()
         for r in rr:
             for q in r["throws"]:
-                if q["t_rel"] is not None and q["t_rel"] >= r["plant"]["t"]:
+                if q["t_rel"] is not None and r["plant"]["t"] <= q["t_rel"] <= r["over_t"]:
                     th[f"{q['side']} {q['kind']}"] += 1
             ps, ct = r["ps"], r["team"] == "CT"
             al = r["alive"][ps]
             at["T"].append(int((al & ~ct).sum())); at["CT"].append(int((al & ct).sum()))
             for d in r["deaths"]:
-                if d[0] >= r["plant"]["t"]:
+                if r["plant"]["t"] <= d[0] <= r["over_t"] + 0.1:   # not the kills after the round's end
                     post["CT" if ct[d[1]] else "T"] += 1
             if (al & ct).any():
                 f = next((s for s in range(ps, r["end"]) if (r["alive"][s] & ct & (r["d2"][s] < AT_BOMB)).any()), None)

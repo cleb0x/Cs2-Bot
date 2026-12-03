@@ -102,8 +102,9 @@ await test('b_retake_2v3: CTs go in by the hazard, defuses start next to the bom
 
 await test('T copy: at the plant each T copies one of the k pro Ts of the site nearest to his position (rounds that plant)', async () => {
   const sc = await scenario('full_round_rifles');
-  let checked = 0;
-  for (const seed of [6, 31, 42]) {
+  let checked = 0, planted = 0;
+  // the first full rounds that plant (which seeds plant changes with every other layer of the sim)
+  for (let seed = 1; seed <= 40 && planted < 3; seed++) {
     const sim = await createSim({ ctx });
     sim.loadScenario(sc, { seed });
     const w = sim.world;
@@ -114,6 +115,7 @@ await test('T copy: at the plant each T copies one of the k pro Ts of the site n
       if (at && w.tick % 8 === 0) break;
     }
     if (!at) continue;
+    planted++;
     sim.step(16);
     const tb = w.brainList.find((x) => x.team === 'T');
     const lib = D.t_post.library[w.bomb.site];
@@ -126,7 +128,7 @@ await test('T copy: at the plant each T copies one of the k pro Ts of the site n
       checked++;
     }
   }
-  console.log(`     ${checked} copies checked`);
+  console.log(`     ${checked} copies checked in ${planted} planted rounds`);
   assert.ok(checked > 0);
 });
 
@@ -150,7 +152,7 @@ await test('no wallhack after the plant: the post-plant layer reads enemies only
   const SENSITIVE = new Set(['x', 'y', 'z', 'vx', 'vy', 'vz', 'yaw', 'pitch', 'hp', 'armor', 'weapon_id', 'ai', 'has_bomb', 'has_defuser', 'defusing']);
   let reads = 0, ticks = 0;
   const violations = [];
-  const runs = [['b_retake_2v3', 1], ['b_retake_2v3', 2], ['full_round_rifles', 6], ['full_round_rifles', 31]];
+  const runs = [['b_retake_2v3', 1], ['b_retake_2v3', 2], ['full_round_rifles', 2], ['full_round_rifles', 7]];   // full rounds that plant
   for (const [name, seed] of runs) {
     const sim = await createSim({ ctx });
     sim.loadScenario(await scenario(name), { seed });
@@ -187,7 +189,7 @@ await test('post-plant throws land at a pro landing point, thrown from near the 
   // the hazards made certain (bias +10) so that every bot with a grenade near a pro release point throws after the plant
   const K = D.throws.kinds, saved = Object.fromEntries(Object.keys(K).map((k) => [k, K[k].weights.slice()]));
   for (const k in K) K[k].weights[0] = 10;
-  for (const [name, seed] of [['b_retake_2v3', 1], ['b_retake_2v3', 2], ['full_round_rifles', 6], ['full_round_rifles', 31], ['full_round_rifles', 42], ['full_round_rifles', 49]]) {
+  for (const [name, seed] of [['b_retake_2v3', 1], ['b_retake_2v3', 2], ['full_round_rifles', 2], ['full_round_rifles', 7], ['full_round_rifles', 10], ['full_round_rifles', 13]]) {
     const sim = await createSim({ ctx });
     sim.loadScenario(await scenario(name), { seed });
     const w = sim.world;

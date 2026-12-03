@@ -144,7 +144,7 @@ export class PostPlant {
         if (age <= 3 && d < 1500) nearN++;
       }
       const x = [1, left / 10, left < 10 ? 1 : 0, left < 5 ? 1 : 0, Math.hypot(p.x - B.x, p.y - B.y) / 1000, onBomb, nearN, nct,
-        mine.length, nct === 0 ? 1 : 0, p.hp / 100, w.t - B.t < 5 ? 1 : 0];
+        mine.length, p.hp / 100, w.t - B.t < 5 ? 1 : 0];
       if (this.rng() < stepP(sig(dot(W, x)), dt)) {
         const e = near(M.doc.escapes.library[B.site], p.x, p.y, p.z);
         m.pp.dep = (e && this._snap(e[3], e[4], e[5])) || { x: p.x, y: p.y, z: p.z, ai: p.ai };

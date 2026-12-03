@@ -29,13 +29,15 @@ def test_last_departure_is_the_final_outward_move():
     # hold near the bomb (x = 0), wander, hold again at 300 u, then leave outward for good to 1,200 u
     xs = [0.0] * 12 + [200.0, 300.0] + [300.0] * 12 + [300.0 + 150 * k for k in range(1, 7)] + [1200.0] * 4
     pos, al = _track(xs)
-    r = dict(ps=0, end=len(xs), S=len(xs), alive=al, d2=np.abs(pos[..., 0]), oh=BP.online_hold(pos, al))
+    r = dict(ps=0, end=len(xs), S=len(xs), alive=al, d2=np.abs(pos[..., 0]), oh=BP.online_hold(pos, al), bomb_first=True)
     s, u = BP.last_departure(r, 0)
     assert xs[s] == 300.0 and xs[s + 1] > 300.0 and xs[u] >= 1200.0 - 1e-6
+    # the same track in a round the CTs lost before the explosion: a departure for good is not known (censored)
+    assert BP.last_departure(dict(r, bomb_first=False), 0) is None
     # a T who comes back toward the bomb has no last departure
     xs2 = xs + [600.0] * 4
     pos2, al2 = _track(xs2)
-    r2 = dict(ps=0, end=len(xs2), S=len(xs2), alive=al2, d2=np.abs(pos2[..., 0]), oh=BP.online_hold(pos2, al2))
+    r2 = dict(ps=0, end=len(xs2), S=len(xs2), alive=al2, d2=np.abs(pos2[..., 0]), oh=BP.online_hold(pos2, al2), bomb_first=True)
     assert BP.last_departure(r2, 0) is None
 
 
