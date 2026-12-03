@@ -3,7 +3,7 @@
 // cast from the recorded eye along the recorded view (plus the reconstructed aim punch of the shot sequence) with
 // the CS spread model (Monte Carlo), and the predicted hit / hitgroup is compared with the player_hurt events.
 //
-//   node tools/aim_ballistics.mjs [--shots $CS2_PROCESSED/stats/aim_v2/shots.json] --out <ballistics.json>
+//   node tools/aim_ballistics.mjs [--shots $CS2_PROCESSED/stats/aim_v3/shots.json] --out <ballistics.json>
 //        [--samples 48] [--fit]             (run by `python -m cs2bot.stats.build_aim`, merged into aim.json)
 // --fit re-runs the search of the replay settings and the hitbox-geometry variants (about 2 min) and reports them;
 // without it the settings below (the result of --fit) are used and only the calibration is computed.
@@ -22,14 +22,17 @@ import * as BL from '../web/js/sim/ballistics.js';
 const root = path.join(path.dirname(fileURLToPath(import.meta.url)), '..');
 const argv = process.argv.slice(2);
 const arg = (k, d) => { const i = argv.indexOf('--' + k); return i >= 0 ? argv[i + 1] : d; };
-// default: $CS2_PROCESSED/stats/aim_v2/shots.json ($CS2BOT_DATA/processed, ~/cs2-data/processed; cs2bot/paths.py)
+// default: $CS2_PROCESSED/stats/aim_v3/shots.json ($CS2BOT_DATA/processed, ~/cs2-data/processed; cs2bot/paths.py)
 const processed = process.env.CS2_PROCESSED || path.join(process.env.CS2BOT_DATA || path.join(os.homedir(), 'cs2-data'), 'processed');
-const shotsPath = arg('shots', path.join(processed, 'stats', 'aim_v2', 'shots.json'));
+const shotsPath = arg('shots', path.join(processed, 'stats', 'aim_v3', 'shots.json'));
 const outPath = arg('out', null);
 const NS = +arg('samples', 48);
 
 const t0 = performance.now();
 const doc = JSON.parse(await fs.readFile(shotsPath, 'utf8'));
+// shots.json version 2 (aim cache v3) attributes the M4A1-S, USP-S, MP5-SD and R8 hits (their hurts carry the M4A4,
+// P2000, MP7 and Deagle ids; cs2bot/stats/measure.py HURT_WEAPON_ID); version 1 counts every one of them as a miss
+if (!(doc.version >= 2)) throw new Error(`aim_ballistics: ${shotsPath} is shots.json version ${doc.version}; rebuild it with python -m cs2bot.stats.build_aim (aim cache v3)`);
 const weapons = JSON.parse(await fs.readFile(path.join(root, 'web/assets/weapons.json'), 'utf8'));
 const los = await loadLOS(null, { buffer: await fs.readFile(path.join(root, 'web/assets/de_dust2/geometry.bin')) });
 const HG = doc.hitgroups;

@@ -3,16 +3,17 @@ validation of the simulator's ballistics (web/js/sim/ballistics.js) on real pro 
 
     python -m cs2bot.stats.build_aim [--limit N] [--no-cache] [--no-node]
 
-1. Per match (40 annotated matches, cached in $CS2_PROCESSED/stats/aim/<match>.pkl, cs2bot/paths.py):
+1. Per match (40 annotated matches, cached in $CS2_PROCESSED/stats/aim_v3/<match>.pkl, cs2bot/paths.py):
    - every gun shot with the shooter's eye, view angles around the shot tick, movement state, the shot history
-     (recoil / accuracy state) and every player near the line of fire, plus the hurts it caused (victim, hitgroup);
+     (recoil / accuracy state) and every player near the line of fire, plus the hurts it caused (victim, hitgroup;
+     a hurt is the shot's when it carries the weapon id of that shot's hurts, measure.hurt_weapon_id);
    - every appearance (an enemy becomes visible after >= 0.5 s unseen, the visibility rule of build_combat.py)
      with the angular error of the crosshair to the enemy's head and chest centre for 1.5 s, the shots fired and
      their hits.
 2. The aim mechanism is measured on the appearances (reaction delay before the crosshair moves, flick amplitude,
    duration, peak speed and endpoint error, corrective submovements, tracking lag, hold noise, crosshair error
    and aim height at the shots, spray pull-down) and fitted to a compact controller.
-3. The shots are written to $CS2_PROCESSED/stats/aim/shots.json and replayed through the
+3. The shots are written to $CS2_PROCESSED/stats/aim_v3/shots.json and replayed through the
    canonical ballistics.js by `node tools/aim_ballistics.mjs` (Monte Carlo over the spread); its calibration
    (predicted vs actual hit rate) and the measured recoil compensation are merged into aim.json.
 Method of every number: docs/SIM.md "Aim" and the `notes` block of aim.json.
@@ -48,8 +49,12 @@ HG_CODE = {g: i for i, g in enumerate(HG)}
 SPLIT_CODE = {"train": 0, "val": 1, "test": 2}
 ROOT = C.ROOT
 # v2: the victim of a killing shot is kept (he is dead in the state of the shot tick), hits carry a killed flag and the
-# appearance windows carry the own velocity, keys and fire button (aim_engaged.py)
-CACHE = C.PROC / "aim_v2"
+# appearance windows carry the own velocity, keys and fire button (aim_engaged.py); v3: a hurt is joined to a shot by
+# the weapon id the shot's hurts carry (measure.hurt_weapon_id: the M4A1-S, USP-S, MP5-SD and R8 hurts carry the id of
+# the M4A4, P2000, MP7 and Deagle; until v2 every hit of those guns was a miss). Each pickle stores its version and is
+# re-extracted when it differs.
+CACHE_VERSION = 3
+CACHE = C.PROC / f"aim_v{CACHE_VERSION}"
 
 
 def eye_z(z, duck):
@@ -65,20 +70,6 @@ def chest_z(z, duck):
 
 
 # ------------------------------------------------------------------ extraction
-def attribute_hurts(f_att, f_tick, f_wid, h_att, h_tick, h_wid, window=4):
-    """Index of the shot each hurt is attributed to (latest shot of the attacker with the same weapon at a tick
-    <= the hurt, at most `window` ticks before), or -1. Same rule as measure.hit_flags."""
-    big = 1 << 24
-    order = np.argsort(f_att * big + f_tick, kind="stable")
-    fk = (f_att * big + f_tick)[order]
-    hk = h_att * big + h_tick
-    idx = np.searchsorted(fk, hk, side="right") - 1
-    ok = idx >= 0
-    ic = np.where(ok, idx, 0)
-    ok &= (fk[ic] // big == h_att) & ((hk - fk[ic]) <= window) & (f_wid[order][ic] == h_wid)
-    return np.where(ok, order[ic], -1)
-
-
 def extract(args):
     match_id, split = args
     M = C.Match(match_id, split)
@@ -106,7 +97,8 @@ def extract(args):
     h_hg = np.array([HG_CODE.get(str(g), 0) for g in hu.hitgroup.fillna("generic")], dtype=np.int8)
     h_dmg = hu.dmg_health.fillna(0).astype(int).to_numpy()
     h_pen = hu.penetrated.fillna(0).astype(int).to_numpy() if "penetrated" in hu else np.zeros(len(hu), int)
-    h_shot = attribute_hurts(att, tick, wid, h_att, h_tick, h_wid) if len(tick) else np.zeros(0, int)
+    # the shot of each hurt: the attacker's latest shot within 4 ticks whose hurts carry the hurt's weapon id
+    h_shot = Ms.attribute_hurts(att, tick, wid, h_att, h_tick, h_wid)
     hits_of = {}
     for j in np.flatnonzero(h_shot >= 0):
         # killed: the victim is dead in the state of the hurt's tick
@@ -219,7 +211,7 @@ def extract(args):
                         fire=a["fire"][ks, p].astype(bool), awid=a["active_weapon_id"][ks, p].astype(np.int16),
                         tvx=a["vel_x"][ks, e].astype(np.float32), tvy=a["vel_y"][ks, e].astype(np.float32),
                     ))
-    return dict(match_id=match_id, split=split, shots=shots, eng=eng, n_rounds=len(M.rounds))
+    return dict(match_id=match_id, split=split, shots=shots, eng=eng, n_rounds=len(M.rounds), cache_version=CACHE_VERSION)
 
 
 # ------------------------------------------------------------------ measurement of the aim mechanism
@@ -737,7 +729,8 @@ def export_shots(ds, path):
         for s in d["shots"]:
             rows.append([mi, s["t"], s["p"], s["w"], s["side"], s["eye"], s["duck"], s["yaw"], s["pitch"], s["vel"], s["ground"],
                          s["scoped"], s["walk"], s["hist"], s["pl"], s["hits"], s["tgt"], s["tdist"]])
-    doc = dict(version=1, columns=["match", "tick", "pid", "weapon", "side", "eye", "duck", "yaw_tm2_tp1", "pitch_tm2_tp1", "vel", "grounded",
+    # version 2 (aim cache v3): the hits of the M4A1-S, USP-S, MP5-SD and R8 are attributed (measure.HURT_WEAPON_ID)
+    doc = dict(version=2, hurt_weapon_id={str(k): v for k, v in Ms.HURT_WEAPON_ID.items()}, columns=["match", "tick", "pid", "weapon", "side", "eye", "duck", "yaw_tm2_tp1", "pitch_tm2_tp1", "vel", "grounded",
                                    "scoped_tm1_t", "walk", "hist_ticks", "players[pid,teammate,x,y,z,duck,yaw,vx,vy]", "hits[victim,hitgroup,dmg,penetrated]",
                                    "cone_target", "cone_dist"],
                hitgroups=HG, matches=[d["match_id"] for d in ds], splits=[d["split"] for d in ds],
@@ -761,6 +754,9 @@ NOTES = {
     "corrections": "further submovements within 1 s after the flick",
     "tracking": "ticks with the enemy visible, chest error < 4 deg and no submovement: horizontal error vs the enemy's horizontal angular speed (lag), residual and hold noise (robust sd)",
     "shots": "every shot of the observer in the window while the enemy is visible; first = first shot of the engagement",
+    "hits": "a player_hurt by the shooter is his shot's when the shot is his latest within 4 ticks before the hurt and the hurt carries the weapon id of that "
+            "shot's hurts: the M4A1-S, USP-S, MP5-SD and R8 hurts carry the id of the M4A4, P2000, MP7 and Deagle in the data (measure.HURT_WEAPON_ID, "
+            "docs/DATA.md quirk 11; aim cache v3, until v2 every hit of those guns was counted as a miss)",
     "aim_point": "crosshair height on the target at the first shot, relative to the head centre",
     "ballistics": "the exported shots replayed through web/js/sim/ballistics.js by tools/aim_ballistics.mjs (Monte Carlo over the CS spread model), compared with the real player_hurt events",
 }
@@ -777,7 +773,13 @@ def main():
     CACHE.mkdir(parents=True, exist_ok=True)
     ms = C.matches(False, args.limit)
     t0 = time.time()
-    todo = [(r.match_id, r.split) for _, r in ms.iterrows() if args.no_cache or not (CACHE / f"{r.match_id}.pkl").exists()]
+    def cached(mid):
+        f = CACHE / f"{mid}.pkl"
+        if args.no_cache or not f.exists():
+            return False
+        with open(f, "rb") as fh:
+            return pickle.load(fh).get("cache_version") == CACHE_VERSION
+    todo = [(r.match_id, r.split) for _, r in ms.iterrows() if not cached(r.match_id)]
     if todo:
         with Pool(min(args.workers, len(todo))) as pool:
             for d in pool.imap_unordered(extract, todo):
@@ -789,7 +791,10 @@ def main():
     for _, r in ms.iterrows():
         f = CACHE / f"{r.match_id}.pkl"
         if f.exists():
-            ds.append(pickle.load(open(f, "rb")))
+            d = pickle.load(open(f, "rb"))
+            if d.get("cache_version") != CACHE_VERSION:
+                raise RuntimeError(f"{f}: aim cache version {d.get('cache_version')}, expected {CACHE_VERSION}")
+            ds.append(d)
     print(f"loaded {len(ds)} matches {time.time() - t0:.0f}s", flush=True)
     R = measure(ds)
     out = dict(version=1, kind="cs2bot-aim", matches=len(ds), rounds=int(sum(d["n_rounds"] for d in ds)),

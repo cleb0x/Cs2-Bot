@@ -4,7 +4,7 @@
 //   node tools/pros_vs_bots.mjs                     # all val+test rounds ($CS2_PROCESSED/pvb, cs2bot/paths.py) + the 24 shipped
 //   node tools/pros_vs_bots.mjs --rounds 8          # quick: first 8 rounds of each set
 //   options: --data <dir> --workers 2 --modes rules,still --out web/data/pvb/summary.json --no-shipped --seed 1
-//            --shots <aim_v2 shots.json> (per-shot check against the ballistics replay; default $CS2_PROCESSED/stats/aim_v2)
+//            --shots <aim_v3 shots.json> (per-shot check against the ballistics replay; default $CS2_PROCESSED/stats/aim_v3)
 //            --shots-only (only the recorded-shot validation, val+test, about 1 min; for checks, no summary file layout)
 //            --cache <dir> --budget <s>: keep each round's results in <dir>/<set>/<round id>.json, skip rounds already
 //            there and start no new round after <s> seconds; run the same command again until it writes the summary
@@ -18,7 +18,7 @@
 // drop-out rule. Also the validation of the recorded shots: every real gun shot of the val+test rounds goes through the
 // recorded-shot path of the Pros vs bots rounds (recorded.js recordedShot, ballistics.js) against the real players, and
 // the result is compared with the real hurts and, shot by shot, with the ballistics replay of the same shots (aim.json
-// method, tools/aim_ballistics.mjs) computed from the 64 Hz shot records of $CS2_PROCESSED/stats/aim_v2/shots.json.
+// method, tools/aim_ballistics.mjs) computed from the 64 Hz shot records of $CS2_PROCESSED/stats/aim_v3/shots.json.
 
 import fs from 'node:fs/promises';
 import { writeFileSync } from 'node:fs';
@@ -34,7 +34,7 @@ const flag = (k) => args.includes('--' + k);
 // default: $CS2_PROCESSED/pvb ($CS2BOT_DATA/processed, ~/cs2-data/processed; cs2bot/paths.py)
 const PROCESSED = process.env.CS2_PROCESSED || path.join(process.env.CS2BOT_DATA || path.join(os.homedir(), 'cs2-data'), 'processed');
 const DATA = opt('data', path.join(PROCESSED, 'pvb'));
-const SHOTS = opt('shots', path.join(PROCESSED, 'stats', 'aim_v2', 'shots.json'));
+const SHOTS = opt('shots', path.join(PROCESSED, 'stats', 'aim_v3', 'shots.json'));
 const SHOT_DRAWS = 16;          // Monte Carlo draws per real shot in the validation (the replay of aim.json uses 48)
 const OUT = path.resolve(root, opt('out', 'web/data/pvb/summary.json'));
 const WORKERS = +opt('workers', Math.min(2, os.cpus().length));
@@ -386,7 +386,7 @@ async function replayCheck(rows, splits) {
     const j = z.filter((x) => x.pvb);
     const mj = (f) => r3(j.reduce((a, x) => a + f(x), 0) / (j.length || 1));
     return { shots: n, actual: m((x) => x.hit), replay: m((x) => x.p),
-      // actual: the hits of shots.json (build_aim.py attributes a hurt only to a shot of the same weapon id);
+      // actual: the hits of shots.json (build_aim.py: a hurt carrying the weapon id of the shot's hurts, measure.HURT_WEAPON_ID);
       // actual_pvb: the real hits of the Pros vs bots validation (any gun hurt by the shooter at the shot's tick)
       joined: { shots: j.length, actual: mj((x) => x.hit), actual_pvb: mj((x) => x.pvb[2]), replay: mj((x) => x.p), pvb: mj((x) => x.pvb[5]),
         mean_abs_diff: mj((x) => Math.abs(x.p - x.pvb[5])), mean_abs_diff_mc_only: mj((x) => mcAbsDiff(x.p, SHOT_DRAWS, N)),
