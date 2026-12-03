@@ -494,8 +494,10 @@ export class RuleBrain {
         cmd.look = this._look(p, m, info, plan);
         break;
     }
-    // saving players do not give away their position: no shots unless they are being shot at
-    if (intent === 'fall_back' && plan.save) {
+    // saving T players do not give away their position: no shots unless they are being shot at (hand-set, Known gaps).
+    // [postplant] CT savers after the plant shoot as everybody does: pro CT savers fired within 0.5 s of 70% of their own
+    // sightings of a T, retakers 73% (postplant.json ct_save.fire_check)
+    if (intent === 'fall_back' && plan.save && this.team === 'T') {
       const body0 = w.bodies.get(p.pid);
       cmd.holdFire = !(body0 && body0.hurtBy && w.t - body0.hurtBy.t < 1.5);
     }

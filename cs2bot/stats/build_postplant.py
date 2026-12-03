@@ -1000,6 +1000,46 @@ def ct_save_block(R, ctplans):
                                      old_rule=r3(np.mean(old)) if old else None))
 
 
+def saver_fire_check(R):
+    """Do pro CT savers shoot at the Ts they see? Per 4 Hz sample of a CT alive after the plant with his own sighting of a
+    T (seen at that sample): did he fire (weapon_fire) within 0.5 s, by his team's label at the sample (build_retake.py:
+    SAVE / RETAKE) and whether he is more than 1,200 u from the bomb. The check behind the CT savers' trigger in the sim
+    (they shoot as everybody does; only T savers hold fire unless shot)."""
+    from cs2bot.data import load as L
+    by_m = defaultdict(list)
+    for r in R:
+        by_m[r["match"]].append(r)
+    cnt = defaultdict(lambda: [0, 0])
+    for mid, rr in by_m.items():
+        ev = L.load_events(mid)
+        st = dict(zip(L.rounds(mid).round_idx, L.rounds(mid).start_tick))
+        wf = ev[ev.event == "weapon_fire"]
+        for r in rr:
+            s0 = st[r["round_idx"]]
+            sub = wf[wf.round_idx == r["round_idx"]]
+            pidx = {int(q): i for i, q in enumerate(r["pids"])}
+            fires = defaultdict(list)
+            for tk, pid in zip(sub.tick.to_numpy(), sub.player_id.to_numpy()):
+                j = pidx.get(int(pid))
+                if j is not None:
+                    fires[j].append((int(tk) - s0) / 64.0)
+            fires = {j: np.sort(np.array(x)) for j, x in fires.items()}
+            ct = r["team"] == "CT"
+            spl = "train" if r["split"] == "train" else "val+test"
+            for s in range(r["ps"], r["end"]):
+                if r["lab"][s] not in (0, 1):
+                    continue
+                for j in np.flatnonzero(ct & r["alive"][s]):
+                    if not ((r["view_age"][s, j] <= 0.01) & r["view_seen"][s, j] & ~ct).any():
+                        continue
+                    key = f"{spl} {'save' if r['lab'][s] == 1 else 'retake'} {'far' if r['d2'][s, j] > 1200 else 'near'}"
+                    f = fires.get(j, np.array([]))
+                    t = r["t"][s]
+                    cnt[key][0] += 1
+                    cnt[key][1] += bool(((f >= t) & (f < t + 0.5)).any())
+    return {k: dict(sightings=n, fired_0_5s=r3(f / max(n, 1))) for k, (n, f) in sorted(cnt.items())}
+
+
 # ============================================================================ pro reference numbers (what the sim is compared with)
 def pro_block(R, borders):
     def full(r):
@@ -1123,7 +1163,7 @@ def build(R, N, ctplans, jobs=2):
         speed=speed,
         approach=approach,
         staging_check=staging_check(R, ctplans),
-        ct_save=ct_save_block(R, ctplans),
+        ct_save=dict(ct_save_block(R, ctplans), fire_check=saver_fire_check(R)),
         after_entry=after_entry_library(R),
         defuser=defuser,
         defuse=defuse,
