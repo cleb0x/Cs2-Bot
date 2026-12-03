@@ -114,7 +114,7 @@ Extensions (all optional for readers; every key above keeps its contract meaning
 - `duels`: `n_engagements, by_hp` (4x4 P(win) own HP bucket x enemy HP bucket, with `n`), `by_weapon` (`<mine>_vs_<theirs>`), `by_motion`, `first_damage_dealt`.
 - `times`: `{ "T"|"CT": { "<place>": { p25, p50, p75, n_rounds, reach_share } } }` first-arrival seconds since freeze end per place.
 - `counts_by_split`: matches, rounds, shots, appearances per split.
-- `groups`: `{ full_buy | other: { rounds, reaction_ms, time_to_aim_ms, hit_prob, hs_rate, hs_detail, burst, counter_strafe, duels, times, counts_by_split, hit_prob_population } }`, the same blocks on the full-buy rounds (`cs2bot/stats/common.py` `full_buy_flags`) and on the other rounds. The top level stays every valid round (what the simulator reads); the scorecard compares a scenario with the group of its `reference`.
+- `groups`: `{ full_buy | other: { rounds, reaction_ms, time_to_aim_ms, hit_prob, hit_prob_by_bullet, hs_rate, hs_detail, burst, counter_strafe, duels, times, counts_by_split, hit_prob_population } }`, the same blocks on the full-buy rounds (`cs2bot/stats/common.py` `full_buy_flags`) and on the other rounds. The top level stays every valid round (what the simulator reads); the scorecard compares a scenario with the group of its `reference`.
 
 ## T plans: `web/data/stats/tplans.json`
 Measured from pro data by `python -m cs2bot.stats.build_tplans` (method in `docs/SIM.md` "T plans: copied from pro rounds"); read by `web/js/sim/tplan.js` (required: `loadContext` fails without the file and `prepareTPlans` throws without a library). The library and every fit are from the 30 train matches.
