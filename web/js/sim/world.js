@@ -595,7 +595,7 @@ export class World {
 // C4 blast damage at distance d (u) to a player with `armor` points (docs/SIM.md "World and round").
 //  - raw = 500 x exp(-d^2 / (2 sigma^2)), sigma = 1750 / 3 (the CS:GO formula: damage 500, radius 3.5 x 500);
 //  - armor: health takes 0.5 x raw when the player has any armor, and the armor itself is never reduced. Measured on the
-//    pros (40 annotated matches, 72 explosions): all 206 C4 hurts have dmg_armor 0 and none of the 184 armored survivors
+//    pros (40 annotated matches, 137 explosions): all 206 C4 hurts have dmg_armor 0 and none of the 184 armored survivors
 //    lost armor, unlike guns (combat.js, CCSPlayer::OnTakeDamage with its armor cap) and HE (armor takes 40%). So the
 //    gun rule with the cap does not apply to the C4 in CS2. The 0.5 is the CS:GO armor ratio of the blast; the data
 //    cannot check it (8 unarmored survivors).
