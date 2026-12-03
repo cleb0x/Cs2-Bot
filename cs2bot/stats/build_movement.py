@@ -957,7 +957,7 @@ def first_contacts(match_list) -> dict:
     callout (last_place_name of that side's player in the hurt: attacker or victim): share of rounds and the
     median time since freeze end."""
     f = CACHE / "first_contact.json"
-    key = ",".join(m for m, _ in match_list)
+    key = "v2:" + ",".join(m for m, _ in match_list)   # v2: the valid rounds of common.valid_rounds (n_missing_live)
     if f.exists():
         c = json.loads(f.read_text())
         if c.get("key") == key:
@@ -970,7 +970,7 @@ def first_contacts(match_list) -> dict:
         pl_ = L.load_ticks(mid, columns=["last_place_name"]).select(["tick", "player_id", "last_place_name"]).to_pandas()
         place = {(int(t), int(p)): s for t, p, s in zip(pl_.tick, pl_.player_id, pl_.last_place_name)}
         for r in rd.itertuples():
-            if r.n_missing_rows > 0 or r.end_tick <= r.start_tick:
+            if r.n_missing_live > 0 or r.end_tick <= r.start_tick:   # common.valid_rounds
                 continue
             hh = h[(h.round_idx == r.round_idx) & (h.tick >= r.start_tick) & (h.tick <= r.end_tick)].sort_values("tick")
             for e in hh.itertuples():
@@ -1002,6 +1002,43 @@ def first_contact_table(rows) -> dict:
 
 
 PHASES = [("0_20", 0, 20), ("20_45", 20, 45), ("45_75", 45, 75), ("75_plus", 75, 1e9)]
+
+
+def validation_group(D, R, v, hold_r, match_list, group: str, tmp: Path) -> dict:
+    """The validation targets that the scorecard compares (web/js/sim/movestats.js movementReference) on the samples of
+    one reference group's rounds (common.full_buy_flags). The fits the bots draw from stay those of every round."""
+    from . import common as SC
+    keep = []
+    for mi, (mid, _) in enumerate(match_list):
+        keep += [mi * 1000 + ri for ri, fb in SC.full_buy_flags(mid).items() if SC.in_group(group, fb)]
+    m = np.isin(D["mid"].astype(np.int64) * 1000 + D["rnd"], np.array(keep, np.int64))
+    n = len(m)
+    S = {k: (a[m] if isinstance(a, np.ndarray) and a.ndim and a.shape[0] == n else a) for k, a in D.items()}
+    allm = np.ones(int(m.sum()), bool)
+    mo = mode_of(S)
+    mov = (S["spd"] > MOVE_SPEED) & S["grounded"] & ~S["duck"]
+    y = S["walk"].astype(float)
+    mm = mov & ~(S["seesE"] | (S["hurtAge"] < CONTACT_HURT_S))
+    b = np.digitize(S["de"][mm], DE_BINS) - 1
+    hs = hold_shuffle(S)
+    pk = peeks(S, hold_r=hold_r)
+    geo = geometry(S, R, tmp / group)
+    names = {f"{mid}:{ri}" for mi, (mid, _) in enumerate(match_list) for ri, fb in SC.full_buy_flags(mid).items() if SC.in_group(group, fb)}
+    fc = first_contact_table([r for r in first_contacts(match_list) if r[4] in names])
+    return dict(
+        rounds=int(len(np.unique(S["mid"].astype(np.int64) * 1000 + S["rnd"]))), samples=int(m.sum()),
+        modes={"all": mode_shares(S, allm), "T": mode_shares(S, S["side"] == 0), "CT": mode_shares(S, S["side"] == 1)},
+        speed_hist={"bins": SPEED_BINS[:-1], "all": speed_hist(S, allm)},
+        gait=dict(walk_share_by_d_eff=dict(bins=DE_BINS[:-1], all=[r3(y[mm][b == i].mean()) if (b == i).sum() >= 200 else None for i in range(len(DE_BINS) - 1)]),
+                  walk_share_moving=r3(y[mov].mean())),
+        episodes=dict(walk_s=episode_stats(S, mo == 1), run_s=episode_stats(S, mo == 2), still_s=episode_stats(S, mo == 0), hold_s=episode_stats(S, S["spd"] < 20)),
+        crouch_hold=crouch_hold(S), stops={k: x for k, x in stops(S, R, v).items() if k not in ("fit", "by_split")},
+        post_kill={"3s": {k: x for k, x in post_kill(S)["3s"].items() if k != "fit"}},
+        hold={k: hs[k] for k in ("share_of_alive_time", "all", "radius_u", "duck") if k in hs},
+        peeks={k: pk[k] for k in ("n", "type_mix", "speed_frac", "overshoot_u") if k in pk},
+        path=dict(ratio=geo["ratio"], corners={k: geo["corners"][k] for k in ("n", "all", "danger", "safe")}),
+        first_contact=fc,
+    )
 
 
 def build(match_list, use_cache=True, tmp: Path | None = None) -> dict:
@@ -1037,14 +1074,19 @@ def build(match_list, use_cache=True, tmp: Path | None = None) -> dict:
     print(f"geometry {geo['n_windows']} windows ({time.time() - t0:.0f} s)", flush=True)
     fc = first_contact_table(first_contacts(match_list))
     nrounds = len(np.unique(D["mid"].astype(np.int64) * 1000 + D["rnd"]))
+    groups = {"full_buy": validation_group(D, R, v, hs["fit"]["radius_u"]["p90"], match_list, "full_buy", tmp or (CACHE / "tmp"))}
+    print(f"full-buy validation group ({time.time() - t0:.0f} s)", flush=True)
     return dict(
         version=VERSION, source="cs2bot/stats/build_movement.py on the 40 annotated matches (train/val/test pooled unless a block says otherwise; what the bots draw from is fitted on train: gait, hold.fit, stops.fit, post_kill.3s.fit, path.corners knots and line, peeks.library)",
         rounds=nrounds, samples=int(len(D["k"])), sample_hz=HZ,
         definitions=dict(still_speed=STILL_SPEED, moving_speed=MOVE_SPEED, speed_bins=SPEED_BINS[:-1],
                          modes="still < 10 u/s; moving > 30 u/s: crouch (ducking), walk (walk key), run; 10-30 u/s uncounted"),
         modes=modes, speed_hist=sh, episodes=episodes, gait=gait, crouch_hold=ch, stops=stp, post_kill=pk_, hold=hs, accel=acc,
-        peeks=pk, path=geo, first_contact=fc,
+        peeks=pk, path=geo, first_contact=fc, groups=groups,
         notes=dict(
+            groups="groups.full_buy: the validation targets (the blocks movestats.js movementReference reads) on the full-buy rounds only "
+                   "(both teams at least 4 players with armor and a rifle or sniper 1 s after freeze end, common.full_buy_flags); every fit "
+                   "the bots draw from is the one above (all rounds).",
             gait="d_eff = min over living enemies of max(0, distance to the team-memory position - v x info age); the team memory is "
                  "web/js/brain/knowledge.js TeamMemory (seen by any teammate, heard, spawn centroid at t = 0). P(walk) = sigmoid(w . x) "
                  "fitted on train moving samples; bots walk while Phi(z) < sigmoid(w . x), z an Ornstein-Uhlenbeck habit process (gait.habit).",
