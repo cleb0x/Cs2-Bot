@@ -13,16 +13,19 @@
 //  1. reaction: the crosshair starts moving toward the enemy after the measured onset delay (body.js draws it);
 //  1b. already aimed (offset <= 5 deg): one small adjustment toward the aim point with the measured pre-aimed gain and
 //     scatter (aim.json aimed_adjust, scatter in units at the target);
-//  2. primary flick: a minimum-jerk submovement whose duration follows the measured law in the amplitude, whose
-//     endpoint falls short or long of the target by the measured gain scatter and to the side by the measured
-//     perpendicular scatter (both growing with the amplitude);
+//  2. primary flick: a minimum-jerk submovement whose duration follows the measured law in the amplitude and whose
+//     endpoint is one of the measured pro flicks of about the same amplitude (gain along the movement and the
+//     perpendicular error, relative to the aim point: aim.json flick.endpoint_samples, train), its error shrunk in
+//     quadrature by the tracking noise that the measured endpoint carries and the controller adds;
 //  3. corrections: after the measured gap, if the error left is above the player's correction threshold (drawn from
 //     the measured share of flicks corrected by the error left), a corrective submovement with the measured gain;
 //  4. tracking: between submovements the crosshair keeps its residual offset from the aim point, plus a smooth
 //     second-order noise (x'' = -2 zeta omega x' - omega^2 x + white noise: the measured time structure of the pros'
 //     tracking error, whose speed stays correlated over 2-3 ticks; sd by distance, vertical / horizontal ratio, all
 //     from aim.json tracking_noise / tracking_ou) and a lag behind the target's angular velocity;
-//  5. recoil: the eye is pulled against the aim punch by the measured compensation gains (vertical, horizontal);
+//  5. recoil: the eye is pulled against the aim punch by the measured compensation gains (vertical: the slope with
+//     the bullet of the pull as the instrument, on the medians per bullet; horizontal: the measured slope, 0.03
+//     (r² 0), i.e. about none);
 //  6. the aim point is the measured aim height on the target, or the part of him that is exposed (body.js): when it
 //     moves, shift() keeps the crosshair in place and a corrective submovement follows.
 //  7. the trigger (model fields readiness, triggerRate, repullRate, continueProb, releaseDelay, stopPlan, strafeRate,
@@ -117,6 +120,9 @@ export function makeAimModel(aim) {
     return rows[rows.length - 1].sd_deg;
   };
   const rows = fl.endpoint_table.filter((r) => r.A <= 80);
+  // measured flick endpoints (sorted by amplitude): the controller draws one of the EPK nearest in amplitude
+  const eps = fl.endpoint_samples && fl.endpoint_samples.rows && fl.endpoint_samples.rows.length >= 50 ? fl.endpoint_samples.rows : null;
+  const EPK = 200;
   // correction threshold distribution: P(threshold <= e) = measured share of flicks corrected with error e left
   // (among the flicks followed by a shot when measured: the body always means to shoot its target)
   const trig = (cor.trigger_by_end_error_given_shot || cor.trigger_by_end_error).map((b) => [(b.lo + b.hi) / 2, b.share_corrected]);
@@ -131,6 +137,19 @@ export function makeAimModel(aim) {
     // the tracking noise present at the flick's end (the controller adds it separately), so it is removed in
     // quadrature: motor sd = sqrt(measured^2 - ou_sd^2)
     endpoint: (A, rng, ouSd = 0) => {
+      if (eps) {
+        // one of the measured pro flicks nearest in amplitude (aim.json flick.endpoint_samples: the joint gain and
+        // perpendicular error at the end, relative to the aim point). The measured endpoint has the pro's tracking
+        // noise of that moment in it and the controller adds its own, so the sample's error is shrunk by the noise in
+        // quadrature (its expected share 2 sd^2 of the squared error); the noise process itself runs on unchanged
+        let lo = 0, hi = eps.length;
+        while (lo < hi) { const mid = (lo + hi) >> 1; if (eps[mid][0] < A) lo = mid + 1; else hi = mid; }
+        const a = Math.max(0, Math.min(eps.length - EPK, lo - (EPK >> 1)));
+        const [, g, pp] = eps[a + Math.floor(rng() * Math.min(EPK, eps.length))];
+        const dh = A * (1 - g), d2 = dh * dh + pp * pp;
+        const k = d2 > 1e-12 ? Math.sqrt(Math.max(0, 1 - 2 * ouSd * ouSd / d2)) : 0;
+        return { gain: 1 - k * (1 - g), perp: k * pp };
+      }
       const along = Math.sqrt(Math.max(0, (tableAt(rows, A, 'gain_sd') * A) ** 2 - ouSd * ouSd));
       const perp = Math.sqrt(Math.max(0, tableAt(rows, A, 'perp_sd_deg') ** 2 - ouSd * ouSd));
       return { gain: rng.normal(tableAt(rows, A, 'gain_mean'), along / Math.max(A, 1e-6)), perp: rng.normal(0, perp) };
@@ -223,7 +242,10 @@ export function makeAimModel(aim) {
     // aim point: crosshair height relative to the head centre at the first shot, standing / crouched target
     aimOffsetStand: (ap.offset_units_standing_target || ap.offset_units).p50,
     aimOffsetCrouch: (ap.offset_units_crouched_target || ap.offset_units).p50,
-    compV: aim.ballistics ? aim.ballistics.recoil_compensation.vertical.slope : 0.88,
+    // the eye pulled down against the vertical kick: the slope with the bullet of the pull as the instrument, on the
+    // medians per bullet (train; the least-squares slope 0.92 is attenuated by the error of the reconstructed kick;
+    // tools/aim_ballistics.mjs)
+    compV: aim.ballistics ? (aim.ballistics.recoil_compensation.vertical_iv_median || aim.ballistics.recoil_compensation.vertical).slope : 0.88,
     compH: aim.ballistics ? Math.max(0, aim.ballistics.recoil_compensation.horizontal.slope) : 0,
     aimedDeg: 5,
     vOn: 60,          // deg/s toward the target: a submovement is under way (aim.json notes.submovement)
@@ -269,7 +291,7 @@ export class AimController {
     this.thr = this.m.corrThreshold(this.rng);
     if (Math.hypot(h, v) <= this.m.aimedDeg) {
       // already aimed: one small adjustment toward the aim point with the measured pre-aimed gain and scatter; the
-      // engagement counts as aimed (no flick), so the first shot keeps the measured reaction given aimed
+      // engagement counts as aimed (no flick), so the trigger uses its measured readiness and hazard of an aimed appearance
       this._plan(t, h, v, 'adjust');
       this.flickEnd = t;
       this.nextCheck = Infinity;

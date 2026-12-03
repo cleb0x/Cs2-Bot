@@ -298,6 +298,10 @@ def measure(ds):
                         tw=float(np.mean(np.abs(th[on:en + 1]))), own=float(g["spd"][on]), cat=g["cat"], on_rel=(on - k0) / TPS,
                         moving0=bool(moving_toward0), horiz=float(abs(ehc[on]) / max(Aamp, 1e-6)),
                         mjD=float(1.875 * max(Aamp * gain, 0.5) / max(s[pk], 1.0)),
+                        # the head errors at the onset and the end (the endpoint relative to the measured aim point is
+                        # computed in fit_controller once the aim point is known), the split for the train / check samples
+                        eh_on=float(ehh[on]), ev_on=float(evh[on]), dist_en=float(g["dist"][en]),
+                        tduck_on=float(g["tduck"][on]), tduck_en=float(g["tduck"][en]), split=d["split"],
                     ))
                     if first_shot is not None and first_shot >= on:
                         R["fs_after_flick"].append((first_shot - en) / TPS)
@@ -644,6 +648,40 @@ def fit_controller(R):
                  "shot vs the error at the appearance (aim point = head centre + measured offset); gain = 1 - along / A; robust sd, in degrees "
                  "and in units at the target (the scatter is about constant in units across distances: the controller uses units)",
             n=int((A0 < 5).sum()), by_amplitude=rows)
+    # primary flick endpoints relative to the aim point (head centre + the measured offset by the target's duck amount):
+    # gain along the start offset and the perpendicular error (deg), per flick. The controller resamples these joint
+    # (gain, perp) pairs at the flick's amplitude (aim.js endpoint): the measured distribution is heavy-tailed (gain p50
+    # 0.87, mean 0.76), so a normal with the mean and the robust sd puts too few endpoints close to the target and too
+    # many at a medium distance. Train flicks are the samples; val + test flicks are the check.
+    fl_ = [f for f in R["flicks"] if "eh_on" in f and 5 <= f["A"] <= 80 and 0 < f["D"] <= 0.6 and f["vpk"] > 0]
+    if fl_:
+        def ap_deg_(dist, duck):
+            return np.degrees(np.arctan2(-(ost + (ocr - ost) * np.clip(duck, 0, 1)), np.maximum(dist, 50.0)))
+        F_ = np.array([(f["eh_on"], f["ev_on"] - ap_deg_(f["dist"], f["tduck_on"]), f["eh_end"], f["ev_end"] - ap_deg_(f["dist_en"], f["tduck_en"]),
+                        f["dist"]) for f in fl_], dtype=float)
+        sp_ = np.array([f["split"] for f in fl_])
+        A0 = np.hypot(F_[:, 0], F_[:, 1])
+        u = F_[:, :2] / np.maximum(A0, 1e-6)[:, None]
+        along = (F_[:, 2:4] * u).sum(1)
+        perp = F_[:, 2] * (-u[:, 1]) + F_[:, 3] * u[:, 0]
+        gain = 1 - along / np.maximum(A0, 1e-6)
+        ok_ = (A0 >= 5) & (A0 <= 80) & np.isfinite(gain) & np.isfinite(perp)
+        tr_m, ck_m = ok_ & (sp_ == "train"), ok_ & (sp_ != "train")
+        idx = np.flatnonzero(tr_m)
+        if len(idx) > 3000:
+            idx = np.sort(np.random.default_rng(4).choice(idx, 3000, replace=False))
+        idx = idx[np.argsort(A0[idx], kind="stable")]
+        ratio = np.hypot(1 - gain, perp / np.maximum(A0, 1e-6))
+        out["flick"]["endpoint_samples"] = dict(
+            note="primary flicks (amplitude 5-80 deg, onset after the appearance or already moving, train matches): the amplitude A (deg, "
+                 "error to the aim point at the onset), the gain along the start offset and the perpendicular error (deg) at the flick's end "
+                 "(speed < 20% of its peak), relative to the aim point; sorted by A. The controller draws one of the 200 samples nearest in A "
+                 "(aim.js endpoint). check: |end error| / A quantiles, train and val + test, by amplitude",
+            columns=["A_deg", "gain", "perp_deg"], n_train=int(tr_m.sum()), n_check=int(ck_m.sum()),
+            rows=[[round(float(A0[i]), 2), round(float(gain[i]), 4), round(float(perp[i]), 3)] for i in idx],
+            gain_p50_train=round(float(np.median(gain[tr_m])), 4), gain_mean_train=round(float(np.mean(gain[tr_m])), 4),
+            check=[dict(A_lo=lo, A_hi=hi, train=_q(ratio[tr_m & (A0 >= lo) & (A0 < hi)]), val_test=_q(ratio[ck_m & (A0 >= lo) & (A0 < hi)]))
+                   for lo, hi in ((5, 10), (10, 20), (20, 40), (40, 80)) if (ck_m & (A0 >= lo) & (A0 < hi)).sum() >= 30])
     # spray pull-down: vertical error to the head by shot index within an engagement (rifles, continuous pulls)
     sp = {}
     for k in range(1, 21):
