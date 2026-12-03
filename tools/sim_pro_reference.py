@@ -30,6 +30,7 @@ from cs2bot.data import load  # noqa: E402
 from cs2bot.stats import common as SC  # noqa: E402
 
 C4_WINDOW = 128   # ticks after bomb_exploded in which a death without an attacker is the blast
+PHASE_BINS = [0, 20, 45, 75]   # s since freeze end: the position heatmap phases
 TRADE_WINDOW = 5 * 64   # ticks: the killer is killed by a teammate of the victim within 5 s (build_comms.pro_trades)
 
 
@@ -59,7 +60,8 @@ def main():
     ms = ms[ms["split"].isin(["train", "val", "test"])]
     groups = {g: {"reasons": Counter(), "t_win": 0, "n": 0, "dur": [], "sites": Counter(), "plant_t": [],
                   "pre": Counter(), "post": Counter(), "c4": Counter(), "dur_noplant": [],
-                  "trades": {"T": [0, 0], "CT": [0, 0]}} for g in SC.GROUPS}
+                  "trades": {"T": [0, 0], "CT": [0, 0]},
+                  "phase": {"T": [0, 0, 0, 0], "CT": [0, 0, 0, 0]}, "first_kill": [], "alive_at_plant": []} for g in SC.GROUPS}
     for mid in ms["match_id"].tolist():
         rounds = SC.valid_rounds(mid)
         fb = SC.full_buy_flags(mid, rounds)
@@ -71,12 +73,20 @@ def main():
             d = de[(de.round_idx == ri) & (de.tick >= row["start_tick"])]
             plant = row["plant_tick"] if isinstance(row["plant_site"], str) else None
             pre, post, c4 = Counter(), Counter(), Counter()
+            phase = {"T": [0, 0, 0, 0], "CT": [0, 0, 0, 0]}
+            first = None
             for x in d.itertuples():
                 team = row["teams"].get(int(x.player_id))
                 if team is None:
                     continue
                 if x.tick <= row["end_tick"]:
-                    (post if plant is not None and x.tick >= plant else pre)[team] += 1
+                    t = (x.tick - row["start_tick"]) / 64
+                    first = t if first is None else min(first, t)
+                    if plant is not None and x.tick >= plant:
+                        post[team] += 1
+                    else:
+                        pre[team] += 1
+                        phase[team][sum(t >= b for b in PHASE_BINS[1:])] += 1
             # trades (cs2bot/stats/build_comms.py pro_trades): an opposite-team kill in the live window whose killer is
             # killed by a teammate of the victim within 5 s
             ks = [(int(x.tick), int(x.player_id), int(x.attacker_id)) for x in d[d.tick <= row["end_tick"]].itertuples()
@@ -108,6 +118,11 @@ def main():
                 G["pre"].update(pre); G["post"].update(post); G["c4"].update(c4)
                 for side in ("T", "CT"):
                     G["trades"][side][0] += trades[side][0]; G["trades"][side][1] += trades[side][1]
+                    G["phase"][side] = [a + b for a, b in zip(G["phase"][side], phase[side])]
+                if first is not None:
+                    G["first_kill"].append(first)
+                if plant is not None:
+                    G["alive_at_plant"].append((5 - pre["T"], 5 - pre["CT"]))
     out = {"version": 1, "source": "tools/sim_pro_reference.py (40 annotated 1k matches, train/val/test)",
            "definition": __doc__.strip().splitlines()[5:], "groups": {}}
     for g, G in groups.items():
@@ -126,6 +141,11 @@ def main():
                                  "post_plant": {s: round(G["post"][s] / n, 3) for s in ("T", "CT")},
                                  "total": round((sum(G["pre"].values()) + sum(G["post"].values())) / n, 3)},
             "c4_deaths_per_round": {s: round(G["c4"][s] / n, 4) for s in ("T", "CT")},
+            # round flow (tools/sim_timeline.mjs): deaths before the plant by phase 0-20 / 20-45 / 45-75 / 75+ s,
+            # the first kill, players alive at the plant
+            "deaths_by_phase": {s: [round(v / n, 3) for v in G["phase"][s]] for s in ("T", "CT")},
+            "first_kill_p50": round(float(np.median(G["first_kill"])), 1) if G["first_kill"] else None,
+            "alive_at_plant": {s: round(float(np.mean([a[i] for a in G["alive_at_plant"]])), 2) for i, s in enumerate(("T", "CT"))} if G["alive_at_plant"] else None,
             "trades": {"window_s": TRADE_WINDOW / 64, **{s: {"deaths": G["trades"][s][0], "traded": G["trades"][s][1],
                                                              "rate": round(G["trades"][s][1] / max(1, G["trades"][s][0]), 4)} for s in ("T", "CT")}},
         }

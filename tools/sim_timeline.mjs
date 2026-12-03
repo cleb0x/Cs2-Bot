@@ -1,10 +1,12 @@
 // Round flow of a runner summary (tools/simulate.mjs output): deaths per round by phase before the plant, first-kill
-// time and alive counts at the plant, the same definitions as the pro numbers printed by --pro (full-buy rounds,
-// measured once from the 40 annotated matches; docs/SIM.md "Results").
+// time and alive counts at the plant, against the pro numbers with the same definitions (the full-buy group of
+// web/data/sim/pro_reference.json, tools/sim_pro_reference.py; deaths up to the round end, the C4 blast apart).
 //   node tools/sim_timeline.mjs web/data/sim/sim_rules.json [more.json ...]
 import fs from 'node:fs';
-const PRO = { deaths: { T: [0.49, 0.648, 0.948, 0.934], CT: [0.364, 0.619, 0.713, 0.736] }, post: { T: 0.536, CT: 0.705 },
-  first_kill_p50: 25.2, alive_at_plant: { T: 3.13, CT: 2.26 } };
+import { dirname, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
+const REF = JSON.parse(fs.readFileSync(resolve(dirname(fileURLToPath(import.meta.url)), '../web/data/sim/pro_reference.json'), 'utf8')).groups.full_buy;
+const PRO = { deaths: REF.deaths_by_phase, post: REF.deaths_per_round.post_plant, first_kill_p50: REF.first_kill_p50, alive_at_plant: REF.alive_at_plant };
 const bins = [0, 20, 45, 75, 1e9];
 export function timeline(s) {
   const n = s.rounds;
