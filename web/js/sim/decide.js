@@ -229,14 +229,16 @@ export function makeDecider(doc, ctx = {}) {
 export class RecentEvents {
   constructor(world, RC) {
     this.RC = RC;
-    this.deaths = { T: [], CT: [] };    // { t, x, y, pid }
+    // { t, pid, ev }: the death's place is read from its kill event only for a teammate's death (of() below); an
+    // enemy's death place is not known to the team unless one of its players saw it (tests/lib/nowallhack.mjs)
+    this.deaths = { T: [], CT: [] };
     this.kills = new Map();             // attacker pid -> [t]
     this.hurts = new Map();             // victim pid -> [{ t, dmg }]
     const team = new Map(world.players.map((p) => [p.pid, p.team]));
     const handle = (ev, t) => {
       if (ev.type === 'kill') {
         const vt = team.get(ev.pid);
-        if (vt) this.deaths[vt].push({ t, x: ev.x, y: ev.y, pid: ev.pid });
+        if (vt) this.deaths[vt].push({ t, pid: ev.pid, ev });
         if (ev.attacker != null && team.get(ev.attacker) && team.get(ev.attacker) !== vt) {
           if (!this.kills.has(ev.attacker)) this.kills.set(ev.attacker, []);
           this.kills.get(ev.attacker).push(t);
@@ -256,7 +258,7 @@ export class RecentEvents {
     let md_age = null, md_dist = null;
     for (const d of this.deaths[team]) {
       if (d.pid === p.pid) continue;
-      const age = t - d.t, dd = Math.hypot(p.x - d.x, p.y - d.y);
+      const age = t - d.t, dd = Math.hypot(p.x - d.ev.x, p.y - d.ev.y);
       if (age >= 0 && age <= RC.window_s && dd <= RC.mate_death_dist && (md_age == null || age < md_age)) { md_age = age; md_dist = dd; }
     }
     let kill_age = null;

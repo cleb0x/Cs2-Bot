@@ -7,8 +7,9 @@ Contents (all from a real val match):
                  vectors and the PyTorch outputs (logits) of the exported model
   memory_replay  10 s of 16 Hz knowledge steps (world, seenPairs, sounds) for both teams, with the Python
                  TeamMemory snapshots every 8 steps and the expected footstep sounds per step
-  seen_cases     observer/target pairs (some behind smokes) with the Python seen() answer (awpy LOS)
-  constants      constants.as_dict() (the JS copies must be equal)
+  seen_cases     observer/target pairs (some behind smokes, some with a flash-blinded observer) with the Python seen()
+                 answer (awpy LOS)
+  constants      constants.as_dict() (the JS copies must be equal); blind: the blind rule's constants (knowledge.js BLIND)
 World floats are rounded to 1e-4 before anything is computed from them, so both sides read identical inputs.
 """
 from __future__ import annotations
@@ -176,9 +177,18 @@ def build(model_path: Path, match: str = "2762714ec0", n: int = 50) -> dict:
         kind = "pos" if v else ("smoke" if smokes and K.seen(o, e, None, ()) else "neg")
         if len(got[kind]) < want[kind]:
             got[kind].append(dict(obs=o, tgt=e, smokes=smokes, expected=v, kind=kind))
-    seen_cases = got["pos"] + got["neg"] + got["smoke"]
+    # flash-blinded observers (the blind rule): visible pairs with the observer at 75% / 25% of a 4 s flash and at 90%
+    # of a 1.1 s one (only the first is blind)
+    blind_cases = []
+    for c in got["pos"][:30]:
+        for fl, tot in ((3.0, 4.0), (1.0, 4.0), (0.99, 1.1)):
+            o = dict(c["obs"], flash=fl, flash_total=tot)
+            v = K.seen(o, c["tgt"], None, c["smokes"])
+            blind_cases.append(dict(obs=o, tgt=c["tgt"], smokes=c["smokes"], expected=v, kind="blind" if not v else "flashed_sees"))
+    seen_cases = got["pos"] + got["neg"] + got["smoke"] + blind_cases
     return dict(model_sha256=hashlib.sha256(txt.encode()).hexdigest(), model_smoke=bool(doc.get("smoke")),
-                constants=C.as_dict(), dataset_vs_world_max_diff=max_ds_diff, decisions=decisions,
+                constants=C.as_dict(), blind=dict(see_frac=C.BLIND_SEE_FRAC, min_s=C.BLIND_MIN_S, knowledge_version=C.KNOWLEDGE_VERSION),
+                dataset_vs_world_max_diff=max_ds_diff, decisions=decisions,
                 memory_replay=dict(match=rd.match_id, round_idx=rd.round_idx, k0=k0, steps=steps),
                 seen_cases=seen_cases)
 

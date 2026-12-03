@@ -308,11 +308,15 @@ export function init(app, root) {
     if (MP.active) MP.onRoundEnd(ev);                             // [match mode hook] pay the round, show the money
   }
 
+  // one animation loop, running only while the tab is shown (onHide stops it, onShow / start restart it)
+  function ensureLoop() { if (!S.raf && S.active && S.ready) { S.last = performance.now(); S.raf = requestAnimationFrame(frame); } }
   function frame(now) {
+    S.raf = 0;
+    if (!S.active) return;
     S.raf = requestAnimationFrame(frame);
-    if (!S.active) { S.last = now; return; }
     const f0 = performance.now();
-    const dtWall = Math.min(0.1, (now - S.last) / 1000); S.last = now;
+    // the frame time can precede S.last (set by performance.now() in setPlaying), so the step is clamped at 0
+    const dtWall = Math.max(0, Math.min(0.1, (now - S.last) / 1000)); S.last = now;
     if (S.needRebuild) { S.needRebuild = false; rebuild({ probe: true }); }
     if (S.playing && S.sim.world && !S.over) {
       const ticks = S.sim.advance(dtWall * S.speed, { budgetMs: BUDGET_MS });
@@ -430,7 +434,7 @@ export function init(app, root) {
       `<dl><dt>Goal</dt><dd>${gl}</dd><dt>Look yaw</dt><dd class="mono">${d.look_yaw != null ? Math.round(d.look_yaw) + '°' : '-'} <span class="muted">(body ${Math.round(sel.yaw)}°)</span></dd>` +
       `<dt>Aim target</dt><dd>${tgt}${d.body && d.body.aim ? ` <span class="muted">${esc(d.body.aim)}</span>` : ''}</dd>` +
       `<dt>Sees now</dt><dd>${list(d.sees)}</dd><dt>Hears</dt><dd>${list(d.heard)}</dd>` +
-      `<dt>Team plan</dt><dd>${esc(teamPlan(sel.team, tdbg)) || '-'}</dd>` +
+      `<dt>Team plan</dt><dd>${esc(teamPlan(sel.team, tdbg, st.round_time)) || '-'}</dd>` +
       `<dt>Brain</dt><dd>${esc(BRAIN_LABEL[sel.brain] || sel.brain)}${smoke ? ' <span class="badge warn">smoke test</span>' : ''}</dd></dl>`);
     setHTML('know', el.thKnow, knowledgeRows(tdbg.memory, st.t, placeOf, sel.team, sel.pid));
   }
@@ -703,12 +707,15 @@ export function init(app, root) {
   for (const k of Object.keys(opt)) opt[k].addEventListener('change', () => { S.beliefAt = -1; S.dirty = true; });
 
   document.addEventListener('keydown', (e) => {
-    if (root.hidden || e.ctrlKey || e.metaKey || e.altKey || !S.ready) return;
+    if (root.hidden || e.ctrlKey || e.metaKey || e.altKey || !S.ready || e.isComposing) return;
     const tag = e.target.tagName;
-    if (tag === 'SELECT' || tag === 'TEXTAREA' || (tag === 'INPUT' && !['range', 'checkbox'].includes(e.target.type))) return;
+    // typing goes to the field: text inputs, selects, text areas and editable content get every key
+    if (tag === 'SELECT' || tag === 'TEXTAREA' || e.target.isContentEditable || (tag === 'INPUT' && !['range', 'checkbox'].includes(e.target.type))) return;
+    // Space and Enter belong to a focused control (a checkbox toggles, a button or link activates), as in the Replay tab
+    if ((e.key === ' ' || e.key === 'Enter') && e.target.closest && e.target.closest('button, a, summary, input[type="checkbox"], [role="button"]')) return;
     let h = true;
     switch (e.key) {
-      case ' ': if (e.target.tagName === 'BUTTON') return; if (!S.over && S.mode === 'run') setPlaying(!S.playing); break;
+      case ' ': if (!e.repeat && !S.over && S.mode === 'run') setPlaying(!S.playing); break;   // a held Space toggles once
       case '.': step(1); break;
       case 'n': case 'N': stepDecision(); break;
       case 'r': case 'R': resetRound({ play: S.mode === 'run' }); break;
@@ -742,7 +749,7 @@ export function init(app, root) {
     await loadScenarioByName(S.index[0].name, { play: true });
     setText('save', $('.ed-save'), saved ? 'a custom scenario is autosaved in this browser' : '');
     view.resize(); S.dirty = true;
-    S.raf = requestAnimationFrame(frame);
+    ensureLoop();
     setTimeout(() => window.scrollTo(0, 0), 150);       // a #sandbox deep link would otherwise scroll the header away
   }
 
@@ -757,8 +764,8 @@ export function init(app, root) {
     el.loading.innerHTML = `<b>The simulator could not start</b><span class="muted">${esc(e.message)}</span>`;
   }));
   return {
-    onShow() { if (!started) window.scrollTo(0, 0); S.active = true; S.last = performance.now(); view.resize(); S.dirty = true; startOnce(); },
-    onHide() { S.active = false; setPlaying(false); },
+    onShow() { if (!started) window.scrollTo(0, 0); S.active = true; S.last = performance.now(); view.resize(); S.dirty = true; startOnce(); ensureLoop(); },
+    onHide() { S.active = false; setPlaying(false); if (S.raf) { cancelAnimationFrame(S.raf); S.raf = 0; } },
     view, api,
   };
 }

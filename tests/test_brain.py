@@ -80,6 +80,18 @@ def test_seen_rules():
     assert all(c[2] == 64.0 for c in calls)                               # standing eye
 
 
+def test_seen_blind_observer():
+    # a flash-blinded observer sees nobody (the simulator's rule): remaining > 30% of the total and total >= 1.2 s
+    o = player(0, "T", 0, 0, yaw=0.0)
+    e = player(5, "CT", 800, 0)
+    assert not K.seen(dict(o, flash=3.0, flash_total=4.0), e, ALWAYS)    # 75% left of a 4 s flash: white
+    assert K.seen(dict(o, flash=1.0, flash_total=4.0), e, ALWAYS)        # 25% left: sees again
+    assert K.seen(dict(o, flash=1.0, flash_total=1.1), e, ALWAYS)        # a short flash never blinds fully
+    assert K.seen(dict(o, flash=2.0), e, ALWAYS)                         # no total given: not blind
+    assert K.seen(o, dict(e, flash=3.0, flash_total=4.0), ALWAYS)        # the target's blindness does not matter
+    assert K.is_blind(np.array([3.0, 1.0, 1.0, 0.0]), np.array([4.0, 4.0, 1.1, 4.0])).tolist() == [True, False, False, False]
+
+
 def test_footsteps():
     run = player(1, "T", 0, 0, vx=200.0)
     assert K.makes_footsteps(run)                          # AK max speed 215 -> threshold 111.8
@@ -441,7 +453,7 @@ def test_final_checkpoint_is_last_step(tmp_path):
     feat = tmp_path / "brain"
     (feat / "features").mkdir(parents=True)
     d = D.build_match("42c82cacb8")
-    man = dict(feature_version=C.FEATURE_VERSION, matches={})
+    man = dict(feature_version=C.FEATURE_VERSION, knowledge_version=C.KNOWLEDGE_VERSION, matches={})
     for mid, split, sl in [("aaaaaaaaaa", "train", slice(0, 2000)), ("bbbbbbbbbb", "val", slice(2000, 2600))]:
         np.savez(feat / "features" / f"{mid}.npz", **{k: v[sl] for k, v in d.items()})
         man["matches"][mid] = dict(split=split, n=len(d["tick"][sl]), rounds=1, file=f"features/{mid}.npz")

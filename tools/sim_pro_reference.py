@@ -1,7 +1,7 @@
 """Pro round-outcome reference for the simulator scorecard -> web/data/sim/pro_reference.json.
 
-    /home/user/cs2-venv/bin/python tools/sim_pro_reference.py      (about 3 minutes; needs /home/user/cs2-data/hf)
-    /home/user/cs2-venv/bin/python tools/sim_pro_reference.py --economy-only   (only refresh the 'economy' block, 10 s)
+    python tools/sim_pro_reference.py      (about 3 minutes; needs the dataset in $CS2_HF_DIR, default $CS2BOT_DATA/hf, cs2bot/paths.py)
+    python tools/sim_pro_reference.py --economy-only   (only refresh the 'economy' block, 10 s)
 
 Rounds: the 40 annotated 1k matches (train/val/test), every round with a winner and end_tick > start_tick
 (799 rounds). 'full_buy' = both teams have at least 4 players with armor and a rifle or sniper in the inventory

@@ -1,6 +1,6 @@
 """docs/img/sim_aim_calibration.png: validation of the ballistics and of the simulated aim (docs/SIM.md "Aim").
 
-    /home/user/cs2-venv/bin/python tools/aim_figure.py [--sim web/data/sim/sim_rules.json] [--out docs/img/sim_aim_calibration.png]
+    python tools/aim_figure.py [--sim web/data/sim/sim_rules.json] [--out docs/img/sim_aim_calibration.png]
 
 Panels:
   1. Ballistic replay of recorded pro shots (aim.json ballistics.calibration): predicted vs actual hit rate by distance,

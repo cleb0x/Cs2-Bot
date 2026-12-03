@@ -2,7 +2,8 @@
 
 Mirrors web/js/brain/knowledge.js exactly (same constants from constants.py, same rules):
 
-seen(observer, target): both alive; some body point of the target (z + 64/40/12 standing, z + 46/30/12
+seen(observer, target): both alive; the observer is not flash-blinded (is_blind: remaining blind time > BLIND_SEE_FRAC x
+  the flash's total and the total >= BLIND_MIN_S, the simulator's rule); some body point of the target (z + 64/40/12 standing, z + 46/30/12
   ducking) is inside the observer's camera frustum (pinhole camera, tan half-angles 4/3 horizontally and
   3/4 vertically, pitch > 0 looks down) with a segment from the observer's eye (z + 64, or z + 46 when
   ducking) to that point that is clear of static geometry; AND none of the eye->body-point segments passes
@@ -95,12 +96,22 @@ def los_many(a, b, threads: int = 2) -> np.ndarray:
     return visibility_checker().is_visible_many(a, b, threads=threads).to_numpy().astype(bool)
 
 
+def is_blind(flash_remaining, flash_total):
+    """A flash-blinded player sees nobody: remaining > BLIND_SEE_FRAC x total and total >= BLIND_MIN_S (vectorised)."""
+    f = np.asarray(flash_remaining, dtype=np.float64)
+    tot = np.asarray(flash_total, dtype=np.float64)
+    return (f > 0) & (tot >= C.BLIND_MIN_S) & (f > C.BLIND_SEE_FRAC * tot)
+
+
 # ----------------------------------------------------------------------------- scalar API (mirrors JS)
 
 
 def seen(obs: dict, tgt: dict, los_fn=None, smokes=()) -> bool:
-    """obs/tgt are CONTRACTS world players. los_fn(ax,ay,az,bx,by,bz)->bool (default awpy)."""
+    """obs/tgt are CONTRACTS world players (`flash` = remaining blind s, `flash_total` = that flash's total, optional).
+    los_fn(ax,ay,az,bx,by,bz)->bool (default awpy)."""
     if not obs["alive"] or not tgt["alive"]:
+        return False
+    if bool(is_blind(obs.get("flash", 0.0) or 0.0, obs.get("flash_total", 0.0) or 0.0)):
         return False
     ez = obs["z"] + (C.EYE_DUCK if obs["ducking"] else C.EYE_STAND)
     offs = C.BODY_Z_DUCK if tgt["ducking"] else C.BODY_Z_STAND
@@ -352,8 +363,10 @@ def round_knowledge(rd, step: int | None = None, threads: int = 2) -> dict:
                 if act.any():
                     sm[act] |= smoke_blocked(A[act][:, None, :].repeat(3, 1), B[act], np.array([[x, y, z]]))
         smoked = sm.any(1)
+        # a flash-blinded observer sees nobody (the simulator's rule; los and fov stay geometric)
+        blind = is_blind(a["flash"][idx], a["flash_duration"][idx])[k_i, o_i]
         los[k_i, o_i, e_i] = clear.any(1) & ~smoked
-        seen[k_i, o_i, e_i] = (clear & fr).any(1) & ~smoked
+        seen[k_i, o_i, e_i] = (clear & fr).any(1) & ~smoked & ~blind
         fov[k_i, o_i, e_i] = fr.any(1)
         los_static[k_i, o_i, e_i] = clear.any(1)
     # ---- sounds
