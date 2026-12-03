@@ -12,6 +12,9 @@ import { World, DT, parseUtility } from '../web/js/sim/world.js';
 import { Body, DEFAULT_REACTIONS, makeReactionModel } from '../web/js/sim/body.js';
 import { Grenades, fireNoticed, heSplit, fireDamageOver, nadePos } from '../web/js/sim/grenades.js';
 import { arcAt } from '../web/js/sim/recorder.js';
+import { RuleBrain } from '../web/js/sim/rulebrain.js';
+import { LearnedBrain } from '../web/js/sim/learnedbrain.js';
+import { instrumentWorld } from './lib/nowallhack.mjs';
 
 const root = path.join(path.dirname(fileURLToPath(import.meta.url)), '..');
 const quick = process.argv.includes('--quick');
@@ -486,86 +489,115 @@ await test('determinism: same seed -> identical round, whatever ran before in th
 });
 
 // ------------------------------------------------------------------ no wallhack
-// (1) a body only ever targets / shoots an enemy it sees right now; (2) during every rule-brain decision, the
-// kinematics (x, y, z, velocity, yaw, hp, weapon) of an enemy are read only while that enemy is seen by the team.
-await test('no wallhack: targets and fire only at seen enemies; the rule brain reads enemies only through memory', async () => {
-  const SENSITIVE = new Set(['x', 'y', 'z', 'vx', 'vy', 'vz', 'yaw', 'pitch', 'hp', 'armor', 'weapon_id', 'ai', 'has_bomb', 'has_defuser']);
-  let checks = 0, reads = 0, fireLearn = 0, nadeHeard = 0, fireReads = 0;
-  const violations = [];
-  for (const seed of quick ? [1, 2] : [1, 2, 3, 4, 5, 6]) {
-    const sim = await createSim({ ctx });
-    sim.loadScenario(await scenario('full_round_rifles'), { seed });
-    const w = sim.world;
-    // grenades: brains and bodies reach fires only through knownFires(team), never the world's lists of fires or of
-    // grenades in flight; a team learns of a fire only by throwing it, hearing it, seeing it or burning in it; the
-    // perceived detonations (heardNades) follow the hearing / sight rule
-    const G = w.nades;
-    let inBrain = false, inKnown = 0;
-    for (const key of ['fires', 'pending']) {
-      let arr = G[key];
-      Object.defineProperty(G, key, { get() { if (inBrain && !inKnown) violations.push(`seed ${seed} t ${w.t.toFixed(2)}: a brain read nades.${key}`); return arr; }, set(v) { arr = v; } });
+// tests/lib/nowallhack.mjs instruments every world accessor a brain or a body reaches during its turn (the players
+// themselves, so any path to them: world.players, byPid, bodies[].p, kept references, onKill arguments; enemy bodies and
+// gun states, the other team's memory, other players' sight and hearing, raw sound and event lists, the world's grenade
+// lists, the bomb, the scenario). A brain may read an enemy's state only while its team sees him, a body only while its
+// own player sees him. On top: body targets and shots are at seen enemies known to the player, and every fire a team
+// learns of and every detonation it perceives follows the hearing / sight rule.
+const probeRound = async ({ seed, brains = ['rules', 'rules'], maxSeconds = 200, inject = null }) => {
+  const sim = await createSim({ ctx });
+  await sim.setBrain('T', brains[0]); await sim.setBrain('CT', brains[1]);
+  sim.loadScenario(await scenario('full_round_rifles'), { seed });
+  const w = sim.world;
+  const probe = instrumentWorld(w);
+  probe.rebuildBrains((team, kind) => (kind === 'learned' ? new LearnedBrain(w, team, ctx.brainModel) : new RuleBrain(w, team)));
+  const extra = [], n = { checks: 0, fireLearn: 0, nadeHeard: 0, fireReads: 0 };
+  const G = w.nades;
+  const known = G.knownFires.bind(G);
+  G.knownFires = (team) => { const r = known(team); n.fireReads += r.length; return r; };
+  const learn = G._learn.bind(G);
+  G._learn = (f, team) => {
+    if (!f.known[team]) {
+      n.fireLearn++;
+      const ok = team === f.team || w.players.some((p) => p.alive && p.team === team && (fireNoticed(w, p, f, G.R) || G.inFire(f, p.x, p.y, p.z)));
+      if (!ok) extra.push(`seed ${seed} t ${w.t.toFixed(2)}: team ${team} learned of fire ${f.id} without perceiving it`);
     }
-    const known = G.knownFires.bind(G);
-    G.knownFires = (team) => { inKnown++; try { const r = known(team); fireReads += r.length; return r; } finally { inKnown--; } };
-    const learn = G._learn.bind(G);
-    G._learn = (f, team) => {
-      if (!f.known[team]) {
-        fireLearn++;
-        inKnown++;
-        const ok = team === f.team || w.players.some((p) => p.alive && p.team === team && (fireNoticed(w, p, f, G.R) || G.inFire(f, p.x, p.y, p.z)));
-        inKnown--;
-        if (!ok) violations.push(`seed ${seed} t ${w.t.toFixed(2)}: team ${team} learned of fire ${f.id} without perceiving it`);
+    return learn(f, team);
+  };
+  const heard = G._heard.bind(G);
+  G._heard = (kind, team, x, y, z) => {
+    heard(kind, team, x, y, z);
+    const rec = G.recent[G.recent.length - 1], other = team === 'T' ? 'CT' : 'T';
+    const R = kind === 'flash' || kind === 'he' ? 3000 : 1100;
+    const expect = w.players.some((p) => p.alive && p.team === other && (Math.hypot(p.x - x, p.y - y, p.z - z) <= R ||
+      (Math.hypot(p.x - x, p.y - y, p.z - z) <= 3000 && w.los(p.x, p.y, p.z + (p.ducking ? 46 : 64), x, y, z + 24))));
+    n.nadeHeard++;
+    if (rec.known[other] !== expect) extra.push(`seed ${seed}: ${kind} perception of team ${other} is ${rec.known[other]}, expected ${expect}`);
+  };
+  w.hooks.push((wd) => {
+    for (const p of wd.players) {
+      if (!p.alive) continue;
+      const body = wd.bodies.get(p.pid);
+      if (body.target != null) {
+        n.checks++;
+        if (!wd.playerSees(p.pid, body.target)) extra.push(`seed ${seed} t ${wd.t.toFixed(2)}: ${p.pid} targets unseen ${body.target}`);
+        const e = wd.memory[p.team].view(p.pid).get(body.target);     // his own knowledge (direct + calls)
+        if (!e || e.source === 'none') extra.push(`seed ${seed}: target ${body.target} unknown to the player`);
       }
-      return learn(f, team);
-    };
-    const heard = G._heard.bind(G);
-    G._heard = (kind, team, x, y, z) => {
-      heard(kind, team, x, y, z);
-      const rec = G.recent[G.recent.length - 1], other = team === 'T' ? 'CT' : 'T';
-      const R = kind === 'flash' || kind === 'he' ? 3000 : 1100;
-      const expect = w.players.some((p) => p.alive && p.team === other && (Math.hypot(p.x - x, p.y - y, p.z - z) <= R ||
-        (Math.hypot(p.x - x, p.y - y, p.z - z) <= 3000 && w.los(p.x, p.y, p.z + (p.ducking ? 46 : 64), x, y, z + 24))));
-      nadeHeard++;
-      if (rec.known[other] !== expect) violations.push(`seed ${seed}: ${kind} perception of team ${other} is ${rec.known[other]}, expected ${expect}`);
-    };
-    for (const b of w.brainList) {
-      const orig = b.tick.bind(b);
-      b.tick = (wd, team) => {
-        const mem = wd.memory[b.team];
-        const realPlayers = wd.players, realById = wd.byPid;
-        const wrap = (p) => (p.team === b.team ? p : new Proxy(p, { get(o, k) {
-          if (SENSITIVE.has(k)) {
-            reads++;
-            const e = mem.enemies.get(o.pid);
-            if (!e || !e.seen_by.length) violations.push(`seed ${seed} t ${wd.t.toFixed(2)}: ${b.team} brain read ${String(k)} of unseen enemy ${o.pid}`);
-          }
-          return o[k];
-        } }));
-        const proxied = realPlayers.map(wrap);
-        wd.players = proxied; wd.byPid = new Map(proxied.map((p) => [p.pid, p]));
-        inBrain = true;
-        try { orig(wd, team); } finally { wd.players = realPlayers; wd.byPid = realById; inBrain = false; }
-      };
     }
-    w.hooks.push((wd) => {
-      for (const p of wd.players) {
-        if (!p.alive) continue;
-        const body = wd.bodies.get(p.pid);
-        if (body.target != null) {
-          checks++;
-          if (!wd.playerSees(p.pid, body.target)) violations.push(`seed ${seed} t ${wd.t.toFixed(2)}: ${p.pid} targets unseen ${body.target}`);
-          const e = wd.memory[p.team].view(p.pid).get(body.target);     // his own knowledge (direct + calls)
-          if (!e || e.source === 'none') violations.push(`seed ${seed}: target ${body.target} unknown to the player`);
-        }
-      }
-    });
-    w.hooks.push(Object.assign(() => {}, { onShot: (wd, s) => { if (s.target != null && !wd.playerSees(s.shooter, s.target)) violations.push(`seed ${seed}: shot at unseen ${s.target}`); } }));
-    sim.run();
+  });
+  w.hooks.push(Object.assign(() => {}, { onShot: (wd, s) => { if (s.target != null && !wd.playerSees(s.shooter, s.target)) extra.push(`seed ${seed}: shot at unseen ${s.target}`); } }));
+  if (inject) inject(w);
+  sim.run({ maxSeconds });
+  return { probe, extra, n, w };
+};
+
+await test('no wallhack: every brain (rules and learned) and body reads enemies only as its team / player perceives them', async () => {
+  const tot = { checks: 0, fireLearn: 0, nadeHeard: 0, fireReads: 0, brainReads: 0, bodyReads: 0, turns: 0, rounds: 0 };
+  const bad = [];
+  const runs = [...(quick ? [1, 2] : [1, 2, 3, 4, 5, 6]).map((seed) => ({ seed })), { seed: 7, brains: ['learned', 'learned'], maxSeconds: quick ? 40 : 200 }];
+  let learnedTurns = 0;
+  for (const r of runs) {
+    const { probe, extra, n } = await probeRound(r);
+    bad.push(...probe.violations.map((v) => `seed ${r.seed} (${(r.brains || ['rules', 'rules']).join(' v ')}): ${v}`), ...extra);
+    for (const k of ['checks', 'fireLearn', 'nadeHeard', 'fireReads']) tot[k] += n[k];
+    for (const k of ['brainReads', 'bodyReads', 'turns']) tot[k] += probe.stats[k];
+    tot.rounds++;
+    if (r.brains) learnedTurns += probe.stats.turns;
   }
-  console.log(`     ${checks} target checks, ${reads} enemy-state reads by the rule brain (all while seen); ${fireLearn} fire discoveries, ${nadeHeard} perceived detonations, ${fireReads} known-fire reads (all legitimate)`);
-  assert.ok(checks > 1000 && reads > 0 && fireLearn > 0 && nadeHeard > 0);
-  if (violations.length) console.log(violations.slice(0, 5).join("\n"));
-  assert.deepEqual(violations.slice(0, 5), []);
+  console.log(`     ${tot.rounds} rounds (the last learned v learned): ${tot.turns} brain / body turns, ${tot.brainReads} enemy-state reads by brains and ${tot.bodyReads} by bodies (all while seen); ` +
+    `${tot.checks} target checks; ${tot.fireLearn} fire discoveries, ${tot.nadeHeard} perceived detonations, ${tot.fireReads} known-fire reads (all legitimate)`);
+  if (bad.length) console.log(bad.slice(0, 8).join('\n'));
+  assert.deepEqual(bad.slice(0, 5), []);
+  assert.ok(tot.checks > 1000 && tot.brainReads > 0 && tot.bodyReads > 1000 && tot.fireLearn > 0 && tot.nadeHeard > 0 && learnedTurns > 1000);
+});
+
+// the checker itself: each known wallhack, injected into an otherwise normal round, is reported
+await test('no wallhack (self-test): injected wallhacks in a body, the rule brain and the learned brain are all caught', async () => {
+  const nearestEnemy = (w, p) => w.players.filter((q) => q.alive && q.team !== p.team).sort((a, b) => Math.hypot(a.x - p.x, a.y - p.y) - Math.hypot(b.x - p.x, b.y - p.y))[0];
+  const ruleBrain = (w, team) => w.brainList.find((b) => b.team === team && b.kind === 'rules');
+  const cases = [
+    ['a body aiming its crosshair at the nearest enemy through walls', /body of T \d+ read [xy] of unseen enemy/, (w) => {
+      const b = w.bodies.get(w.players.find((p) => p.team === 'T').pid), orig = b._desiredAngles0.bind(b);
+      b._desiredAngles0 = function () { const d = orig(); const q = nearestEnemy(w, this.p); return this.target != null || !q ? d : { ang: [Math.atan2(q.y - this.p.y, q.x - this.p.x) * 180 / Math.PI, 0], engage: false }; };
+    }],
+    ['a rule brain reading enemies through world.bodies', /T rules brain read the body field p of enemy/, (w) => {
+      const br = ruleBrain(w, 'T'), orig = br._teamLayer.bind(br);
+      br._teamLayer = function () { for (const bd of w.bodies.values()) void bd.p.x; return orig(); };
+    }],
+    ['a rule brain reading enemy positions from the event log', /CT rules brain read [xyz] of a 'fire' event of enemy/, (w) => {
+      const br = ruleBrain(w, 'CT'), orig = br._teamLayer.bind(br);
+      br._teamLayer = function () { for (const e of w.events) if (e.type === 'fire') void e.x; return orig(); };
+    }],
+    ['a CT rule brain reading the carried bomb', /CT rules brain read bomb\.[xyz] while the bomb is carried/, (w) => {
+      const br = ruleBrain(w, 'CT'), orig = br._teamLayer.bind(br);
+      br._teamLayer = function () { void w.bomb.x; return orig(); };
+    }],
+    ['a rule brain reading the other team\'s memory', /T rules brain read the CT team's memory/, (w) => {
+      const br = ruleBrain(w, 'T'), orig = br._teamLayer.bind(br);
+      br._teamLayer = function () { void w.memory.CT.enemies; return orig(); };
+    }],
+    ['a learned brain reading enemies through world.byPid', /CT learned brain read [xy] of unseen enemy/, (w) => {
+      const br = w.brainList.find((b) => b.kind === 'learned'), orig = br._command.bind(br);
+      br._command = function (p, d) { const q = nearestEnemy(w, p); if (q) void (q.x + q.y); return orig(p, d); };
+    }, ['rules', 'learned']],
+  ];
+  for (const [what, re, inject, brains] of cases) {
+    const { probe } = await probeRound({ seed: 3, brains, maxSeconds: 25, inject });
+    assert.ok(probe.violations.some((v) => re.test(v)), `not caught: ${what} (got ${JSON.stringify(probe.violations.slice(0, 3))})`);
+  }
+  console.log(`     ${cases.length} injected wallhacks, all reported`);
 });
 
 // ------------------------------------------------------------------ callouts + measured decisions

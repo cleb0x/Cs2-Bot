@@ -30,7 +30,11 @@ export class LearnedBrain {
     const w = this.w;
     if (this.last && (w.tick - this.offset) % this.every !== 0) return;
     const t0 = typeof performance !== 'undefined' ? performance.now() : Date.now();
-    const out = this.model.decide(w, w.memory[this.team], { sample: this.sample, rng: this.rng });
+    // the model reads the world through the team's view of it: the bomb as the team can know it (world.bombView; the
+    // features mask the rest anyway), its own players and its memory (docs/BRAIN.md features)
+    if (!this.view || this.view.__w !== w) this.view = Object.create(w, { __w: { value: w } });
+    this.view.bomb = w.bombView(this.team);
+    const out = this.model.decide(this.view, w.memory[this.team], { sample: this.sample, rng: this.rng });
     const dt = (typeof performance !== 'undefined' ? performance.now() : Date.now()) - t0;
     this.ms.n++; this.ms.total += dt; this.ms.max = Math.max(this.ms.max, dt);
     this.last = out;

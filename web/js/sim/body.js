@@ -262,8 +262,9 @@ export class Body {
     const w = this.w, p = this.p;
     const vis = w.sees.get(p.pid) || new Set();
     if (this.target != null && !vis.has(this.target)) {
-      const tg = w.byPid.get(this.target);
-      if (tg && tg.alive) this.lost = { pid: this.target, x: tg.x, y: tg.y, z: tg.z, t: w.t };
+      // where he last saw him (the position at the last tick the target was in his sight, not where he is now)
+      const tg = w.byPid.get(this.target), at = this.targetSeenAt;
+      if (tg && tg.alive && at && at.pid === this.target) this.lost = { pid: this.target, x: at.x, y: at.y, z: at.z, t: w.t };
       else this.lost = null;
       this._releaseTail('lost');
       this.target = null; this.pull = null; this.shotPlan = null; this._endStrafe();
@@ -296,6 +297,7 @@ export class Body {
         this.aimPrev = ty;
       }
     }
+    if (this.target != null) { const tg = w.byPid.get(this.target); this.targetSeenAt = { pid: this.target, x: tg.x, y: tg.y, z: tg.z }; }
   }
 
   // the brain's view target, unless it would look into a flash the player knows is about to pop (a due flash plan):
