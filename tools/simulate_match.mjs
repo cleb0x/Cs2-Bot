@@ -1,8 +1,8 @@
 // Full simulated matches with the economy (docs/SIM.md "Economy") -> web/data/sim/sim_match.json.
 //   node tools/simulate_match.mjs --matches 40 --seed 1 --workers 2 --out web/data/sim/sim_match.json [--quiet]
 // Match i uses seed + i (deterministic). The output is a runner summary (kind cs2bot-sim-summary, the same fields as
-// tools/simulate.mjs) of the rounds in which both teams bought full, so the scorecard compares them with the single-round
-// full-buy results, plus an `economy` block (buy class mix by round and side, win rate by buy matchup, money, kill awards,
+// tools/simulate.mjs) of every round of the matches (pistol, eco, force and full buys), compared with the pro reference
+// group 'all' (every valid round of the 40 pro matches), plus an `economy` block (buy class mix by round and side, win rate by buy matchup, money, kill awards,
 // pistol conversion, saves, drops, pickups, rounds per match, side win rates per half) and the pro numbers with the same
 // definitions in `reference.economy` (economy.json reference, all rounds of the 40 matches).
 import fs from 'node:fs/promises';
@@ -31,10 +31,8 @@ async function playMatches(seeds, onMatch) {
     let ticks = 0;
     while (!m.over) {
       let rec = null;
-      const r = m.playRound({ onWorld: (w, cur) => {
-        const b = cur.buy;
-        if (b.A.cls_value === 'full' && b.B.cls_value === 'full') rec = attachRecorder(w, { labels: false });
-      } });
+      // every round is recorded: the match summary is compared with every pro round (reference group 'all')
+      const r = m.playRound({ onWorld: (w) => { rec = attachRecorder(w, { labels: false }); } });
       ticks += sim.world.tick;
       if (rec) recs.push(rec.finish());
     }
@@ -169,20 +167,21 @@ const economy = {
   match_winners: { A: results.filter((r) => r.summary.winner === 'A').length, B: results.filter((r) => r.summary.winner === 'B').length, draw: results.filter((r) => !r.summary.winner).length },
 };
 
-// ------------------------------------------------------------------ the standard summary of the full-buy rounds
+// ------------------------------------------------------------------ the standard summary of every round
 const agg = new Aggregator(sim.ctx);
 for (const r of results) for (const rec of r.recs) agg.add(rec);
 const ticks = results.reduce((s, r) => s + r.ticks, 0), ms = results.reduce((s, r) => s + r.ms, 0);
 const summary = agg.rounds.length ? agg.summary({
-  created: new Date().toISOString().slice(0, 10), scenario: 'match (full-buy rounds)', brains: { T: 'rules', CT: 'rules' }, seed: SEED0, smoke_model: null,
-  perf: { ticks, ms_per_tick: Math.round(ms / ticks * 1000) / 1000, wall_s: Math.round(wall * 10) / 10, workers: WORKERS, note: 'whole matches; ms_per_tick includes the economy and the recorder of full-buy rounds' },
+  created: new Date().toISOString().slice(0, 10), scenario: 'match (all rounds)', brains: { T: 'rules', CT: 'rules' }, seed: SEED0, smoke_model: null,
+  perf: { ticks, ms_per_tick: Math.round(ms / ticks * 1000) / 1000, wall_s: Math.round(wall * 10) / 10, workers: WORKERS, note: 'whole matches; ms_per_tick includes the economy and the recorder of every round' },
 }) : { kind: 'cs2bot-sim-summary', version: 1, rounds: 0 };
-summary.match = { matches: results.length, seed: SEED0, rounds: allRounds, full_buy_rounds: agg.rounds.length,
+summary.match = { matches: results.length, seed: SEED0, rounds: allRounds, recorded_rounds: agg.rounds.length,
+  full_buy_rounds: results.reduce((s, r) => s + r.history.filter((h) => h.teams.A.cls_value === 'full' && h.teams.B.cls_value === 'full').length, 0),
   list: results.map((r) => ({ seed: r.seed, winner: r.summary.winner, score: r.summary.score, rounds: r.summary.rounds })) };
 summary.economy = economy;
 summary.rounds_list_match = results.flatMap((r) => r.history.map((h) => [r.seed, h.n, h.teams.A.side, h.teams.A.cls_value, h.teams.B.cls_value, h.teams.A.value, h.teams.B.value, h.winner_team, h.reason, h.duration]));
 summary.rounds_list_match_columns = ['seed', 'n', 'A_side', 'A_class', 'B_class', 'A_value', 'B_value', 'winner_team', 'reason', 'duration'];
-summary.reference = proReference(sim.ctx.combat, sim.ctx.proRef, 'full_buy', sim.ctx.utility, sim.ctx.behaviour, sim.ctx.aim);
+summary.reference = proReference(sim.ctx.combat, sim.ctx.proRef, 'all', sim.ctx.utility, sim.ctx.behaviour, sim.ctx.aim);
 summary.reference.economy = (sim.ctx.proRef && sim.ctx.proRef.economy) || (econ ? econ.reference : null);   // tools/sim_pro_reference.py
 if (out) {
   const p = resolve(root, out);
@@ -193,7 +192,7 @@ if (out) {
 }
 const R = summary.reference.economy || {};
 const pct = (v) => (v == null ? '  -  ' : (v * 100).toFixed(1).padStart(5) + '%');
-console.log(`\n${results.length} matches, ${allRounds} rounds (${agg.rounds.length} full vs full), wall ${wall.toFixed(0)} s, ${summary.perf ? summary.perf.ms_per_tick : '-'} ms/tick`);
+console.log(`\n${results.length} matches, ${allRounds} rounds (${agg.rounds.length} recorded, ${summary.match.full_buy_rounds} full vs full), wall ${wall.toFixed(0)} s, ${summary.perf ? summary.perf.ms_per_tick : '-'} ms/tick`);
 console.log('                         sim      pro');
 for (const side of ['T', 'CT']) for (const [b] of BUCKETS.slice(1, 4)) {
   const s = mix[side][b], p = R.class_mix ? R.class_mix[side][b] : {};
@@ -205,4 +204,4 @@ console.log(`money at buy start p50 ${economy.money_start && economy.money_start
 console.log(`survivors per lost round T ${economy.save.by_side.T} CT ${economy.save.by_side.CT} (pro ${R.save && R.save.by_side.T} / ${R.save && R.save.by_side.CT}); drops per force/full team-round ${economy.drops_per_team_round} (pro ${R.drops_per_team_round})`);
 console.log(`rounds per match mean ${economy.rounds_per_match.mean} (pro ${R.rounds_per_match && R.rounds_per_match.mean}); T win 1st half ${pct(halves.first.t_win)} 2nd ${pct(halves.second.t_win)} (pro ${pct(R.t_win_by_half && R.t_win_by_half.first.t_win)} ${pct(R.t_win_by_half && R.t_win_by_half.second.t_win)})`);
 console.log(`kill awards per team-round mean ${economy.kill_awards_per_team_round.mean} (pro ${R.kill_awards_per_team_round && R.kill_awards_per_team_round.mean}); pickups/round ${economy.pickups_per_round}; team saves/round ${economy.save.team_saves_per_round} (T ${economy.save.team_saves_per_round_by_side.T}, CT ${economy.save.team_saves_per_round_by_side.CT})`);
-if (summary.outcomes) console.log(`full-buy rounds: T win ${pct(summary.outcomes.t_win)} plant ${pct(summary.outcomes.plant_rate)} (pro ${pct(summary.reference.outcomes.t_win)} ${pct(summary.reference.outcomes.plant_rate)})`);
+if (summary.outcomes) console.log(`all rounds: T win ${pct(summary.outcomes.t_win)} plant ${pct(summary.outcomes.plant_rate)} (pro ${pct(summary.reference.outcomes.t_win)} ${pct(summary.reference.outcomes.plant_rate)})`);

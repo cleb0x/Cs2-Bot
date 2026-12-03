@@ -27,7 +27,10 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 // ---------------------------------------------------------------- 0. data checks
 {
   const card = J('web/data/sim/scorecard.json');
-  check('scorecard.json: runs with counts and metrics', card.runs.length >= 1 && card.runs.every((r) => r.counts.total === r.metrics.filter((m) => m.status !== 'n/a').length && r.metrics.length > 20));
+  check('scorecard.json: runs with counts and metrics', card.runs.length >= 1 && card.runs.every((r) => r.counts_all.total === r.metrics.filter((m) => m.status !== 'n/a').length && r.metrics.length > 20
+    && r.counts.total + r.counts_calibrated.total + r.counts_other_group.total === r.counts_all.total));
+  check('scorecard.json: every row of a run has the pro group and the evidence kind; headline = independent rows', card.runs.every((r) => r.metrics.every((m) => ['independent', 'calibrated', 'other_group'].includes(m.evidence))
+    && r.counts.total === r.metrics.filter((m) => m.evidence === 'independent' && m.status !== 'n/a').length));
   check('scorecard.json: every row has group, name, status', card.runs.every((r) => r.metrics.every((m) => m.group && m.name && ['close', 'off', 'far', 'n/a'].includes(m.status))));
   const proIdx = J('web/data/replays/index.json'), simIdx = J('web/data/sim_replays/index.json');
   const fields = (list, dir) => {

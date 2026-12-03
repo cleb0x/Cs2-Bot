@@ -174,8 +174,12 @@ export function attachRecorder(world, opts = {}) {
     }
     if (ev.type === 'kill') {
       const v = w.byPid.get(ev.pid), a = ev.attacker != null ? w.byPid.get(ev.attacker) : null;
+      // afterEnd: emitted once the round is over. The C4 blast is applied after _end('T', 'bomb_exploded') in the same
+      // tick, as in the game where the blast damage lands 2-61 ticks after round_end; the pro deaths per round count only
+      // deaths up to the round_end tick, so these are reported apart (c4_deaths_per_round)
       rec.kills.push({ t: ev.t, vteam: v.team, vx: Math.round(v.x), vy: Math.round(v.y), ax: a ? Math.round(a.x) : null, ay: a ? Math.round(a.y) : null,
-        ateam: a ? a.team : null, weapon: ev.weapon, hs: ev.hs, dist: a ? Math.round(Math.hypot(a.x - v.x, a.y - v.y)) : null, a: a ? a.pid : null, v: v.pid });
+        ateam: a ? a.team : null, weapon: ev.weapon, hs: ev.hs, dist: a ? Math.round(Math.hypot(a.x - v.x, a.y - v.y)) : null, a: a ? a.pid : null, v: v.pid,
+        afterEnd: !!w.over });
       if (a && a.team !== v.team) {
         const key = Math.min(a.pid, v.pid) * 64 + Math.max(a.pid, v.pid);
         const fd = rec.firstDamage.get(key);
@@ -310,7 +314,10 @@ export class Aggregator {
   }
 
   summary(meta = {}) {
-    const R = this.rounds, n = R.length;
+    // the deaths of the live round (freeze end to the round end), the pro definition; the kills emitted after the end
+    // (the C4 blast) are counted apart in c4_deaths_per_round
+    const R = this.rounds.map((r) => (r.kills.some((k) => k.afterEnd) ? { ...r, kills: r.kills.filter((k) => !k.afterEnd), killsAfterEnd: r.kills.filter((k) => k.afterEnd) } : r));
+    const n = R.length;
     const out = { version: 1, kind: 'cs2bot-sim-summary', ...meta, rounds: n };
     // outcomes
     const reasons = {}, wins = { T: 0, CT: 0 }, sites = { A: 0, B: 0 };
@@ -332,6 +339,9 @@ export class Aggregator {
     for (const r of R) for (const k of r.kills) dpr[r.plant_t != null && k.t >= r.plant_t ? 'post_plant' : 'pre_plant'][k.vteam]++;
     for (const ph of ['pre_plant', 'post_plant']) for (const s of ['T', 'CT']) dpr[ph][s] = r3(dpr[ph][s] / n);
     out.deaths_per_round = dpr;
+    const c4 = { T: 0, CT: 0 };
+    for (const r of R) for (const k of r.killsAfterEnd || []) if (k.weapon === 49 && c4[k.vteam] != null) c4[k.vteam]++;
+    out.c4_deaths_per_round = { T: r3(c4.T / n), CT: r3(c4.CT / n), note: 'deaths by the C4 blast (after the round end)' };
     // [team-decisions] trades: a death whose killer is killed by a teammate of the victim within 5 s (the definition of
     // cs2bot/stats/build_comms.py pro_trades; opposite-team kills only)
     const tr = { T: [0, 0], CT: [0, 0] };
@@ -378,7 +388,8 @@ export class Aggregator {
     const re = R.flatMap((r) => r.reactions);
     const fired = re.filter((a) => !a.prefire && a.shot != null);
     const notPre = re.filter((a) => !a.prefire);
-    const flick = re.filter((a) => !a.aimed && a.tAim != null && a.tAim > 0);
+    // time to aim: the appearances without a prefire, as combat.json (build_combat.py: m_t = not prefired)
+    const flick = notPre.filter((a) => !a.aimed && a.tAim != null && a.tAim > 0);
     out.reaction_ms = {
       ...quants(fired.map((a) => a.shot), 1000),
       given_aimed: quants(fired.filter((a) => a.aimed).map((a) => a.shot), 1000),
@@ -388,9 +399,10 @@ export class Aggregator {
       samples: fired.slice(0, 500).map((a) => Math.round(a.shot * 1000)),
     };
     out.time_to_aim_ms = {
-      share_already_aimed_at_appearance: r3(re.filter((a) => a.aimed).length / Math.max(1, re.length)),
+      share_already_aimed_at_appearance: r3(notPre.filter((a) => a.aimed).length / Math.max(1, notPre.length)),
       quantiles_when_not_already_aimed: quants(flick.map((a) => a.tAim), 1000),
-      share_not_aimed_within_1_5s: r3(re.filter((a) => !a.aimed && a.tAim == null).length / Math.max(1, re.filter((a) => !a.aimed).length)),
+      share_not_aimed_within_1_5s: r3(notPre.filter((a) => !a.aimed && a.tAim == null).length / Math.max(1, notPre.length)),
+      n: notPre.length,
     };
     // aim: crosshair error and aim height at the shots, hitgroups of bullet hurts, time to kill (aim.json definitions)
     const as = R.flatMap((r) => r.aimShots || []);
@@ -529,20 +541,24 @@ export function utilityReference(U, g = 'full_buy') {
   return {
     group: g, per_round: per,
     enemies_blinded_per_flash: pf.enemies_blinded_per_flash, teammates_blinded_per_flash: pf.teammates_blinded_per_flash,
-    enemy_blind_s: { p50: { T: U.flash.enemy_blind_s.T.p50, CT: U.flash.enemy_blind_s.CT.p50 } }, team_blind_s: U.flash.team_blind_s,
+    enemy_blind_s: { p50: { T: (pf.enemy_blind_s || U.flash.enemy_blind_s).T.p50, CT: (pf.enemy_blind_s || U.flash.enemy_blind_s).CT.p50 } },
+    team_blind_s: pf.team_blind_s || U.flash.team_blind_s,
     he_enemy_damage_per_round: U.he.enemy_damage_per_round[g], fire_enemy_damage_per_round: U.molotov.enemy_damage_per_round[g],
   };
 }
 
-// Pro reference numbers printed next to the simulated ones (docs/SIM.md "Runner output"). Round outcomes come
-// from data/sim/pro_reference.json (tools/sim_pro_reference.py; group 'full_buy', 'other' or 'all'); body and
-// combat numbers from combat.json; intent label frequencies from docs/BRAIN.md.
+// Pro reference numbers printed next to the simulated ones (docs/SIM.md "Runner output"). Every block comes from the
+// pro rounds of the scenario's reference group ('full_buy', 'other' or 'all'; one definition in every builder:
+// cs2bot/stats/common.py full_buy_flags): round outcomes, deaths and trades from data/sim/pro_reference.json
+// (tools/sim_pro_reference.py), body and combat numbers from combat.json `groups`, the grenade numbers from utility.json,
+// the movement / view numbers from behaviour.json `groups`. `groups_used` says which group each block really is: aim.json
+// and the intent label frequencies (docs/BRAIN.md) exist only over all rounds.
 // Pro aim numbers (aim.json, cs2bot/stats/build_aim.py) with the same definitions as the summary's `aim` block.
 export function aimReference(aim, combat = null) {
   if (!aim || !aim.shots) return null;
   const sh = aim.shots, cal = aim.ballistics && aim.ballistics.calibration;
   return {
-    source: 'aim.json (40 annotated matches; every first shot of an appearance window, all rounds)',
+    source: 'aim.json (40 annotated matches; every first shot of an appearance window, all rounds)', group: 'all',
     head_error_deg_first_shot: sh.head_error_deg_first_shot, head_error_deg_first_shot_given_aimed: sh.head_error_deg_first_shot_given_aimed,
     head_error_deg_first_shot_given_flick: sh.head_error_deg_first_shot_given_flick, head_error_deg_later_shots: sh.head_error_deg_later_shots,
     head_error_deg_first_shot_hits: sh.head_error_deg_first_shot_hits, aim_height_first_shot_standing_target: sh.aim_height_first_shot_standing_target,
@@ -558,35 +574,50 @@ export function aimReference(aim, combat = null) {
 
 export function proReference(combat, proRef, group = 'all', utility = null, behaviour = null, aim = null) {
   const g = proRef && proRef.groups ? (proRef.groups[group] || proRef.groups.all) : null;
+  const gName = g ? (proRef.groups[group] ? group : 'all') : null;
+  // combat.json: the top level is every valid round (what the simulator reads), `groups` the same blocks per group
+  const cg = group !== 'all' && combat.groups && combat.groups[group] ? combat.groups[group] : combat;
+  const cName = cg === combat ? 'all' : group;
+  const uName = utility ? (group === 'full_buy' ? 'full_buy' : 'all') : null;
+  const bName = behaviour ? (group !== 'all' && behaviour.groups && behaviour.groups[group] ? group : 'all') : null;
   return {
-    source: 'data/sim/pro_reference.json (group ' + (g ? group : 'n/a') + '), combat.json, docs/BRAIN.md label distribution',
+    source: 'data/sim/pro_reference.json (group ' + (gName || 'n/a') + '), combat.json (group ' + cName + '), docs/BRAIN.md label distribution (all rounds)',
     group: g ? group : null,
+    groups_used: { outcomes: gName, deaths_per_round: gName, trades: gName, combat: cName, utility: uName, behaviour: bName, aim: aim ? 'all' : null, intents_labelled: 'all' },
     outcomes: g ? { rounds: g.rounds, t_win: g.t_win, reasons: g.reasons, plant_rate: g.plant_rate, site_split: g.site_split,
-      duration: g.duration, plant_t: g.plant_t, note: 'live time, no tactical pauses: rounds without a plant end by 115 s; share > 120 s (rounds with a plant): ' + g.share_over_120s } : null,
-    deaths_per_round: group === 'full_buy' ? { total: 6.69, pre_plant: { T: 3.02, CT: 2.42 }, post_plant: { T: 0.55, CT: 0.70 }, note: 'full-buy rounds, measured with the same round filter (docs/SIM.md)' } : null,
-    reaction_ms: combat.reaction_ms.quantiles, reaction_given_aimed: combat.reaction_ms.quantiles_given_aimed_at_appearance,
-    reaction_given_flick: combat.reaction_ms.quantiles_given_flick_needed,
-    share_already_aimed: combat.time_to_aim_ms.share_already_aimed_at_appearance, time_to_aim_ms: combat.time_to_aim_ms.quantiles_when_not_already_aimed,
-    share_fired_within_1_5s: combat.reaction_ms.share_fired_within_1_5s_given_not_prefired,
-    hs_rate: combat.hs_rate, counter_strafe: combat.counter_strafe.share_under_34pct_max_speed,
-    counter_strafe_by_category: Object.fromEntries(Object.entries(combat.counter_strafe.by_category).map(([k, v]) => [k, v.share_under_34pct_max_speed])),
-    hit_prob_rifle: combat.hit_prob.rifle, burst_rifle_overall: combat.burst.rifle.overall, duels_by_motion: combat.duels.by_motion,
-    times: combat.times,
-    intents_labelled: { hold: 0.688, peek: 0.047, push: 0.046, fall_back: 0.033, rotate: 0.182, plant: 0.0033, defuse: 0.0012 },
-    utility: utility ? utilityReference(utility, group === 'full_buy' ? 'full_buy' : 'all') : null,
-    behaviour: behaviour ? behaviourReference(behaviour) : null,
+      duration: g.duration, plant_t: g.plant_t, plant_after_90s: g.plant_after_90s ?? null,
+      note: 'live time, no tactical pauses: rounds without a plant end by 115 s; share > 120 s (rounds with a plant): ' + g.share_over_120s } : null,
+    deaths_per_round: g && g.deaths_per_round ? { ...g.deaths_per_round, note: 'deaths from freeze end to the round_end tick (tools/sim_pro_reference.py)' } : null,
+    c4_deaths_per_round: g && g.c4_deaths_per_round ? g.c4_deaths_per_round : null,
+    trades: g && g.trades ? g.trades : null,
+    reaction_ms: cg.reaction_ms.quantiles, reaction_given_aimed: cg.reaction_ms.quantiles_given_aimed_at_appearance,
+    reaction_given_flick: cg.reaction_ms.quantiles_given_flick_needed,
+    share_already_aimed: cg.time_to_aim_ms.share_already_aimed_at_appearance, time_to_aim_ms: cg.time_to_aim_ms.quantiles_when_not_already_aimed,
+    share_not_aimed_within_1_5s: cg.time_to_aim_ms.share_not_aimed_within_1_5s,
+    share_fired_within_1_5s: cg.reaction_ms.share_fired_within_1_5s_given_not_prefired,
+    hs_rate: cg.hs_rate, counter_strafe: cg.counter_strafe.share_under_34pct_max_speed,
+    counter_strafe_by_category: Object.fromEntries(Object.entries(cg.counter_strafe.by_category).map(([k, v]) => [k, v.share_under_34pct_max_speed])),
+    hit_prob_rifle: cg.hit_prob.rifle, burst_rifle: cg.burst.rifle, burst_rifle_overall: cg.burst.rifle.overall, duels_by_motion: cg.duels.by_motion,
+    times: cg.times,
+    // docs/BRAIN.md label distribution of all 40 matches (4,212,245 player-decisions, after the loader fixes; the
+    // earlier 0.688 / 0.047 / ... were the 10-match smoke subset). No full-buy version exists (groups_used: 'all').
+    intents_labelled: { hold: 0.690, peek: 0.045, push: 0.045, fall_back: 0.033, rotate: 0.183, plant: 0.0034, defuse: 0.0015 },
+    utility: utility ? utilityReference(utility, uName) : null,
+    behaviour: behaviour ? behaviourReference(behaviour, bName) : null,
     // hitgroup of bullet hurts: head share of all hurts per category (combat.json hs_detail)
-    hurt_head_share: Object.fromEntries(Object.entries(combat.hs_detail || {}).filter(([, v]) => v.hitgroup_head_share_of_hurts != null).map(([k, v]) => [k, v.hitgroup_head_share_of_hurts])),
+    hurt_head_share: Object.fromEntries(Object.entries(cg.hs_detail || {}).filter(([, v]) => v.hitgroup_head_share_of_hurts != null).map(([k, v]) => [k, v.hitgroup_head_share_of_hurts])),
+    // aim.json exists only over all rounds (groups_used.aim = 'all'), so the bullet curve is the all-rounds block too
     aim: aimReference(aim, combat),
   };
 }
 
-// pro movement / view / grenade-reaction numbers (behaviour.json, all valid rounds of the 40 matches) in the layout
-// of the summary's `behaviour` block (the per-sample lists are left out)
-export function behaviourReference(B) {
+// pro movement / view / grenade-reaction numbers (behaviour.json, the valid rounds of the 40 matches; `groups.full_buy`
+// the full-buy rounds) in the layout of the summary's `behaviour` block (the per-sample lists are left out)
+export function behaviourReference(B, group = 'all') {
   const strip = (o) => Object.fromEntries(Object.entries(o || {}).filter(([k]) => !k.endsWith('_samples')));
-  return { source: 'data/stats/behaviour.json', motion: B.motion, flash: strip(B.flash),
-    dodge: B.dodge ? Object.fromEntries(Object.entries(B.dodge).map(([k, v]) => [k, strip(v)])) : null };
+  const G = group !== 'all' && B.groups && B.groups[group] ? B.groups[group] : B;
+  return { source: 'data/stats/behaviour.json' + (G === B ? '' : ' (groups.' + group + ')'), group: G === B ? 'all' : group, motion: G.motion, flash: strip(G.flash),
+    dodge: G.dodge ? Object.fromEntries(Object.entries(G.dodge).map(([k, v]) => [k, strip(v)])) : null };
 }
 
 // ---------------------------------------------------------------- movement, view and grenade reactions (64 Hz)

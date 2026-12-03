@@ -231,7 +231,12 @@ await test('post-plant throws land at a pro landing point, thrown from near the 
   // the hazards made certain (bias +10) so that every bot with a grenade near a pro release point throws after the plant
   const K = D.throws.kinds, saved = Object.fromEntries(Object.keys(K).map((k) => [k, K[k].weights.slice()]));
   for (const k in K) K[k].weights[0] = 10;
-  for (const [name, seed] of [['b_retake_2v3', 1], ['b_retake_2v3', 2], ['full_round_rifles', 2], ['full_round_rifles', 7], ['full_round_rifles', 10], ['full_round_rifles', 13]]) {
+  // two retake scenarios and the first four full rounds (seeds 2, 7, 10, 13, then 1, 3, 4, ...) that have a plant: which
+  // seeds plant depends on every measured input, so fixed seeds can all end before a plant
+  const runs = [['b_retake_2v3', 1], ['b_retake_2v3', 2], ...[2, 7, 10, 13, 1, 3, 4, 5, 6, 8, 9, 11, 12, 14, 15, 16, 17, 18, 19, 20].map((sd) => ['full_round_rifles', sd])];
+  let planted = 0;
+  for (const [name, seed] of runs) {
+    if (name === 'full_round_rifles' && planted >= 4) break;
     const sim = await createSim({ ctx });
     sim.loadScenario(await scenario(name), { seed });
     const w = sim.world;
@@ -249,9 +254,10 @@ await test('post-plant throws land at a pro landing point, thrown from near the 
       };
     }
     sim.run();
+    if (name === 'full_round_rifles' && w.bomb.planted_t != null) planted++;
   }
   for (const k in K) K[k].weights = saved[k];
-  console.log(`     ${thrown} post-plant throws checked`);
+  console.log(`     ${thrown} post-plant throws checked (${planted} full rounds with a plant)`);
   assert.ok(thrown > 0);
   assert.deepEqual(bad, []);
 });

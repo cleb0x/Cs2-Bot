@@ -1042,10 +1042,16 @@ def saver_fire_check(R):
 
 # ============================================================================ pro reference numbers (what the sim is compared with)
 def pro_block(R, borders):
-    def full(r):
+    def full_class(r):   # both teams' equipment value class 'full' (the CT plan library's buy classes)
         return r["value"]["T"] >= borders[1] and r["value"]["CT"] >= borders[1]
+    fbf = {}
+
+    def full(r):         # the full-buy group of every stats builder (common.full_buy_flags), the scorecard's reference
+        if r["match"] not in fbf:
+            fbf[r["match"]] = SC.full_buy_flags(r["match"])
+        return bool(fbf[r["match"]].get(int(r["round_idx"]), False))
     out = {}
-    for name, sel in (("all", lambda r: True), ("full_buy", full)):
+    for name, sel in (("all", lambda r: True), ("full_buy", full), ("full_class", full_class)):
         rr = [r for r in R if sel(r)]
         rs, start_in, never = [], 0, 0
         post = {"T": 0, "CT": 0}; at = {"T": [], "CT": []}

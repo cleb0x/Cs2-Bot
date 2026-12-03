@@ -2,19 +2,27 @@
  "version": 1,
  "source": "tools/sim_pro_reference.py (40 annotated 1k matches, train/val/test)",
  "definition": [
-  "",
-  "Rounds: the 40 annotated 1k matches (train/val/test), every round with a winner and end_tick > start_tick",
-  "(799 rounds). 'full_buy' = both teams have at least 4 players with armor and a rifle or sniper in the inventory",
-  "1 s after freeze end (364 rounds); 'other' = the rest (pistol, eco, force, half buys). Durations are live time"
+  "Rounds: the 40 annotated 1k matches (train/val/test), the valid rounds of cs2bot.stats.common.valid_rounds (803).",
+  "'full_buy' = both teams have at least 4 players with armor and a rifle or sniper in the inventory 1 s after freeze end",
+  "(common.full_buy_flags, the one definition every stats builder uses); 'other' = the rest (pistol, eco, force, half buys).",
+  "Durations are live time (freeze end -> round_end). Live time has no tactical pauses: rounds without a plant end by",
+  "115 s (the round clock); rounds longer than that had a plant (40 s bomb timer).",
+  "Deaths per round: every death of a team player from freeze end to the round_end tick, split at the bomb_planted tick;",
+  "the bomb's blast lands 2-61 ticks after bomb_exploded, which is also the round_end tick, so C4 deaths are counted apart",
+  "(c4_deaths_per_round: deaths without an attacker within 2 s after bomb_exploded). Trades: an opposite-team kill in the",
+  "live window whose killer is killed by a teammate of the victim within 5 s (cs2bot/stats/build_comms.py pro_trades).",
+  "'economy' = the economy reference over ALL rounds of the 40 matches (cs2bot.stats.build_economy.pro_reference: buy class",
+  "mix by round and side, win rate by buy matchup, money, saves, drops, rounds per match, pistol conversion); the match",
+  "runner (tools/simulate_match.mjs) and the scorecard compare simulated matches with it."
  ],
  "groups": {
   "all": {
-   "rounds": 799,
-   "t_win": 0.501,
+   "rounds": 803,
+   "t_win": 0.502,
    "reasons": {
-    "bomb_defused": 0.123,
-    "bomb_exploded": 0.164,
-    "ct_killed": 0.337,
+    "bomb_defused": 0.122,
+    "bomb_exploded": 0.163,
+    "ct_killed": 0.339,
     "t_killed": 0.345,
     "time_ran_out": 0.031
    },
@@ -24,24 +32,73 @@
     "B": 0.411
    },
    "duration": {
-    "p10": 42.9,
-    "p25": 63.8,
-    "p50": 85.8,
-    "p75": 106.8,
-    "p90": 122.1,
-    "mean": 84.4,
-    "n": 799
+    "p10": 42.4,
+    "p25": 63.5,
+    "p50": 85.2,
+    "p75": 106.7,
+    "p90": 121.0,
+    "mean": 84.3,
+    "n": 803
    },
    "plant_t": {
     "p10": 38.0,
-    "p25": 51.2,
-    "p50": 70.9,
-    "p75": 90.6,
-    "p90": 102.6,
-    "mean": 70.6,
-    "n": 433
+    "p25": 51.0,
+    "p50": 70.8,
+    "p75": 90.5,
+    "p90": 102.2,
+    "mean": 70.5,
+    "n": 435
    },
-   "share_over_120s": 0.106
+   "plant_after_90s": 0.267,
+   "share_over_120s": 0.105,
+   "max_duration_without_plant": 115.0,
+   "deaths_per_round": {
+    "pre_plant": {
+     "T": 2.949,
+     "CT": 2.436
+    },
+    "post_plant": {
+     "T": 0.609,
+     "CT": 0.702
+    },
+    "total": 6.696
+   },
+   "c4_deaths_per_round": {
+    "T": 0.0137,
+    "CT": 0.0037
+   },
+   "deaths_by_phase": {
+    "T": [
+     0.462,
+     0.885,
+     0.949,
+     0.653
+    ],
+    "CT": [
+     0.379,
+     0.818,
+     0.71,
+     0.529
+    ]
+   },
+   "first_kill_p50": 24.1,
+   "alive_at_plant": {
+    "T": 3.25,
+    "CT": 2.35
+   },
+   "trades": {
+    "window_s": 5.0,
+    "T": {
+     "deaths": 2850,
+     "traded": 688,
+     "rate": 0.2414
+    },
+    "CT": {
+     "deaths": 2516,
+     "traded": 516,
+     "rate": 0.2051
+    }
+   }
   },
   "full_buy": {
    "rounds": 364,
@@ -53,65 +110,163 @@
     "t_killed": 0.324,
     "time_ran_out": 0.055
    },
-   "plant_rate": 0.569,
+   "plant_rate": 0.566,
    "site_split": {
-    "A": 0.58,
-    "B": 0.42
+    "A": 0.578,
+    "B": 0.422
    },
    "duration": {
     "p10": 58.1,
-    "p25": 77.3,
-    "p50": 97.5,
+    "p25": 77.1,
+    "p50": 97.2,
     "p75": 115.0,
-    "p90": 129.0,
-    "mean": 95.3,
+    "p90": 128.6,
+    "mean": 95.2,
     "n": 364
    },
    "plant_t": {
-    "p10": 46.9,
-    "p25": 61.3,
-    "p50": 84.3,
-    "p75": 96.9,
-    "p90": 105.9,
-    "mean": 79.1,
-    "n": 207
+    "p10": 46.8,
+    "p25": 60.9,
+    "p50": 84.1,
+    "p75": 96.7,
+    "p90": 105.7,
+    "mean": 78.9,
+    "n": 206
    },
-   "share_over_120s": 0.173
+   "plant_after_90s": 0.383,
+   "share_over_120s": 0.17,
+   "max_duration_without_plant": 115.0,
+   "deaths_per_round": {
+    "pre_plant": {
+     "T": 3.016,
+     "CT": 2.429
+    },
+    "post_plant": {
+     "T": 0.547,
+     "CT": 0.695
+    },
+    "total": 6.687
+   },
+   "c4_deaths_per_round": {
+    "T": 0.0165,
+    "CT": 0.0055
+   },
+   "deaths_by_phase": {
+    "T": [
+     0.486,
+     0.643,
+     0.981,
+     0.907
+    ],
+    "CT": [
+     0.365,
+     0.621,
+     0.714,
+     0.728
+    ]
+   },
+   "first_kill_p50": 25.2,
+   "alive_at_plant": {
+    "T": 3.11,
+    "CT": 2.27
+   },
+   "trades": {
+    "window_s": 5.0,
+    "T": {
+     "deaths": 1295,
+     "traded": 307,
+     "rate": 0.2371
+    },
+    "CT": {
+     "deaths": 1136,
+     "traded": 225,
+     "rate": 0.1981
+    }
+   }
   },
   "other": {
-   "rounds": 435,
-   "t_win": 0.494,
+   "rounds": 439,
+   "t_win": 0.497,
    "reasons": {
-    "bomb_defused": 0.131,
-    "bomb_exploded": 0.136,
-    "ct_killed": 0.359,
-    "t_killed": 0.363,
+    "bomb_defused": 0.13,
+    "bomb_exploded": 0.134,
+    "ct_killed": 0.362,
+    "t_killed": 0.362,
     "time_ran_out": 0.011
    },
-   "plant_rate": 0.52,
+   "plant_rate": 0.522,
    "site_split": {
-    "A": 0.597,
-    "B": 0.403
+    "A": 0.598,
+    "B": 0.402
    },
    "duration": {
-    "p10": 36.6,
-    "p25": 55.3,
+    "p10": 36.7,
+    "p25": 54.8,
     "p50": 74.2,
     "p75": 96.1,
-    "p90": 113.7,
+    "p90": 113.9,
     "mean": 75.3,
-    "n": 435
+    "n": 439
    },
    "plant_t": {
-    "p10": 35.6,
-    "p25": 46.1,
-    "p50": 60.3,
+    "p10": 35.7,
+    "p25": 46.0,
+    "p50": 60.4,
     "p75": 80.0,
-    "p90": 96.1,
-    "mean": 62.8,
-    "n": 226
+    "p90": 96.0,
+    "mean": 62.9,
+    "n": 229
    },
-   "share_over_120s": 0.051
+   "plant_after_90s": 0.162,
+   "share_over_120s": 0.05,
+   "max_duration_without_plant": 115.0,
+   "deaths_per_round": {
+    "pre_plant": {
+     "T": 2.893,
+     "CT": 2.442
+    },
+    "post_plant": {
+     "T": 0.661,
+     "CT": 0.708
+    },
+    "total": 6.704
+   },
+   "c4_deaths_per_round": {
+    "T": 0.0114,
+    "CT": 0.0023
+   },
+   "deaths_by_phase": {
+    "T": [
+     0.442,
+     1.087,
+     0.923,
+     0.442
+    ],
+    "CT": [
+     0.39,
+     0.982,
+     0.706,
+     0.364
+    ]
+   },
+   "first_kill_p50": 23.6,
+   "alive_at_plant": {
+    "T": 3.38,
+    "CT": 2.43
+   },
+   "trades": {
+    "window_s": 5.0,
+    "T": {
+     "deaths": 1555,
+     "traded": 381,
+     "rate": 0.245
+    },
+    "CT": {
+     "deaths": 1380,
+     "traded": 291,
+     "rate": 0.2109
+    }
+   }
   }
  },
  "economy": {

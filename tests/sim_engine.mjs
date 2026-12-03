@@ -593,11 +593,22 @@ await test('no wallhack (self-test): injected wallhacks in a body, the rule brai
       br._command = function (p, d) { const q = nearestEnemy(w, p); if (q) void (q.x + q.y); return orig(p, d); };
     }, ['rules', 'learned']],
   ];
+  // each wallhack needs its occasion in the first 25 s (the event-log read needs a T shot): which seeds give one depends
+  // on every measured input (with the stats files rebuilt on the 803 rounds the first T shot of seed 3 comes at 33.9 s),
+  // so a case may take the next seed of the list; a checker that misses the read misses it in every round
+  const SEEDS = [3, 4, 1, 2, 8, 9];
+  const caughtAt = [];
   for (const [what, re, inject, brains] of cases) {
-    const { probe } = await probeRound({ seed: 3, brains, maxSeconds: 25, inject });
-    assert.ok(probe.violations.some((v) => re.test(v)), `not caught: ${what} (got ${JSON.stringify(probe.violations.slice(0, 3))})`);
+    let got = [], seedCaught = null;
+    for (const seed of SEEDS) {
+      const { probe } = await probeRound({ seed, brains, maxSeconds: 25, inject });
+      if (probe.violations.some((v) => re.test(v))) { seedCaught = seed; break; }
+      got = probe.violations.slice(0, 3);
+    }
+    assert.ok(seedCaught != null, `not caught in seeds ${SEEDS.join(', ')}: ${what} (got ${JSON.stringify(got)})`);
+    caughtAt.push(seedCaught);
   }
-  console.log(`     ${cases.length} injected wallhacks, all reported`);
+  console.log(`     ${cases.length} injected wallhacks, all reported (seeds ${caughtAt.join(', ')})`);
 });
 
 // ------------------------------------------------------------------ callouts + measured decisions
@@ -796,7 +807,19 @@ await test('stability: a rule-brain CT holding his spot for 10 s does not oscill
   let checked = 0;
   const revs = [];
   let revLimit = null;
-  for (const seed of [1, 2, 3, 4, 5, 6]) {
+  // pros: 0.254 yaw reversals per calm second (behaviour.json), 2.5 per 10 s window on average. A window is a count, so
+  // the bound per holder is the Poisson 0.999 quantile at the pro rate and the mean over the holders must not exceed the
+  // pro rate (the former fixed limit of 3 per window sat at the edge: main 029df54 had two holders at 3 of 52 windows of
+  // seeds 1-24, mean 0.31; with the stats files rebuilt on the 803 rounds one of 47 windows has 6, mean 0.47)
+  const Bh = JSON.parse(await fs.readFile(path.join(root, 'web/data/stats/behaviour.json'), 'utf8'));
+  const lam = 10 * Bh.motion.yaw_reversals_per_s_calm;
+  let yawRevMax = 0;
+  for (let cdf = Math.exp(-lam), pk = cdf; cdf < 0.999; ) { yawRevMax++; pk *= lam / yawRevMax; cdf += pk; }
+  const yawRevs = [];
+  // seeds 1-12: the bounds below are on the population of holders, and 6 seeds gave too few of them (14-16) for a
+  // share: over seeds 1-24, 8 of 52 holders on main 029df54 and 8 of 56 with the stats files rebuilt on the 803
+  // rounds are above the back-and-forth limit, but seeds 1-6 alone had 3 of 16 and 5 of 14
+  for (const seed of [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12]) {
     sim.loadScenario(sc, { seed });
     const w = sim.world;
     const track = new Map();
@@ -834,8 +857,8 @@ await test('stability: a rule-brain CT holding his spot for 10 s does not oscill
         }
       }
       checked++;
-      // pros: 0.25 yaw reversals per calm second (behaviour.json) -> at most ~2.5 in 10 s
-      assert.ok(yawRev <= 3, `seed ${seed} CT ${pid}: ${yawRev} yaw reversals in 10 s`);
+      yawRevs.push(yawRev);
+      assert.ok(yawRev <= yawRevMax, `seed ${seed} CT ${pid}: ${yawRev} yaw reversals in 10 s (Poisson 0.999 bound at the pro rate: ${yawRevMax})`);
       if (!ctx.gait) {
         assert.equal(moveRev, 0, `seed ${seed} CT ${pid}: ${moveRev} back-and-forth steps`);
         assert.ok(spread < 40, `seed ${seed} CT ${pid}: drifted ${spread.toFixed(0)} u`);
@@ -850,6 +873,8 @@ await test('stability: a rule-brain CT holding his spot for 10 s does not oscill
     }
   }
   assert.ok(checked >= 3, `holders checked: ${checked}`);
+  const yawMean = yawRevs.reduce((a, b) => a + b, 0) / yawRevs.length;
+  assert.ok(yawMean <= lam, `mean yaw reversals per 10 s ${yawMean.toFixed(2)} > pro ${lam.toFixed(2)}: ${yawRevs.join(' ')}`);
   if (ctx.gait) {
     // back-and-forth steps against the pro rate, over the holders: the shuffle taps and the path steering back to the
     // spot can alternate at the edge of the held area (main before the measured CT stations: 3 of 18 holders of seeds
@@ -859,7 +884,7 @@ await test('stability: a rule-brain CT holding his spot for 10 s does not oscill
     assert.ok(sorted[Math.floor(sorted.length / 2)] <= revLimit, `median back-and-forth steps ${sorted[Math.floor(sorted.length / 2)]} > ${revLimit}`);
     assert.ok(over <= Math.ceil(revs.length / 4), `${over} of ${revs.length} holders above ${revLimit} back-and-forth steps: ${revs.join(' ')}`);
   }
-  console.log(`     ${checked} CT holders, 10 s each: <= 3 yaw reversals; ${ctx.gait ? `key taps at the measured pro rate (back-and-forth steps ${revs.join(' ')}, limit ${revLimit}), within the held area` : 'no back-and-forth steps, < 40 u drift'}`);
+  console.log(`     ${checked} CT holders, 10 s each: yaw reversals ${yawRevs.join(' ')} (mean ${yawMean.toFixed(2)}, pro ${lam.toFixed(2)}, bound ${yawRevMax}); ${ctx.gait ? `key taps at the measured pro rate (back-and-forth steps ${revs.join(' ')}, limit ${revLimit}), within the held area` : 'no back-and-forth steps, < 40 u drift'}`);
 });
 
 // ------------------------------------------------------------------ scenarios + API

@@ -36,6 +36,29 @@ const status = (measure, d) => {
 };
 const severity = (measure, d) => (measure === 'pearson' ? (1 - d) / (1 - THRESHOLDS.pearson.off) : d / THRESHOLDS[measure].off);
 
+// ---------------------------------------------------------------- calibration checks (QA STATS-4)
+// Rows whose bot value is drawn from (or set to) the very pro distribution the row compares with. They check that the
+// mechanism reproduces its input, which is worth knowing, but they are not independent evidence of realism, so the
+// headline counts and the biggest-gap list leave them out. Each entry: row name pattern, the rows in words, what the simulator draws.
+// (Re-checked on main 92b8981: the reaction times, rifle hit probabilities, counter-strafe share and trigger pulls of the
+// QA list are no longer inputs since the aim and trigger passes; they emerge from measured mechanisms. Since the aim
+// accuracy pass the simulator reads no combat.json reaction quantile: a pre-aimed enemy is noticed at the trigger's
+// measured readiness time and the shot comes from the trigger hazard, both from aim.json.)
+export const CALIBRATED = [
+  [/^(Plant time \(s\)|Plants after 90 s)$/, 'Plant time, plants after 90 s', 'T plans copy the commit and plant times of pro rounds (tplans.json library, tplan.js), re-timed by the measured commit hazard'],
+  [/^(T|CT): (share of rounds reaching each callout|median first-arrival time \(s\))$/, 'T and CT: share of rounds reaching each callout, median first-arrival time', 'the T bots follow the routes of a pro round with his times (tplans.json library, tplan.js) and the CTs take the stations of a pro CT round (ctplans.json set-ups, ctplan.js), so the places reached and their times are those of the copied pro rounds unless a fight or a hazard changes them'],
+  [/^(T|CT) positions, 0-20 s$/, 'T and CT positions, 0-20 s', 'before the first contact (pro first kill p50 25 s in full-buy rounds) the positions are the copied pro routes and stations (tplan.js, ctplan.js)'],
+  [/^(T|CT) (smokes|flashes|HE grenades|molotovs \/ incendiaries) per round$/, 'T and CT smokes, flashes, HE grenades and molotovs per round', 'every lineup is drawn with its share of pro rounds of the same buy class, CT throws copied from a pro round (utility.json lineups, ctplans.json; utility.js, throws.js)'],
+  [/^Stops out of a fight with a counter-strafe$/, 'Stops out of a fight with a counter-strafe', 'each stop draws the counter-strafe with the measured near / far share (movement.json stops.fit; gait.js)'],
+  [/^Holding an area: (still \/ walk \/ run \/ crouch|still stretch \(s\)|ducked share)$/, 'Holding an area: still / walk / run / crouch, still stretch, ducked share', 'key presses, gaps, directions and the duck rate are drawn from the measured hold shuffle (movement.json hold.fit; gait.js)'],
+  [/^(Displacement 3 s after a kill \(u\)|Moved > 150 u within 3 s of a kill)$/, 'Displacement 3 s after a kill; moved > 150 u within 3 s of a kill', 'the move after a kill is drawn from the measured post-kill knots (movement.json post_kill.3s.fit; gait.js afterKill)'],
+  [/^Corner clearance \(u\)$/, 'Corner clearance', 'the clearance of each corner is drawn from the measured corner quantiles (movement.json path.corners; gait.js shapePath)'],
+  [/^Flash: (angle between the view and the pop after the turn \(deg\)|turn back after the pop \(s\))$/, 'Flash: angle between the view and the pop after the turn; turn back after the pop', 'the turn amount and the turn back are drawn from the measured knots (behaviour.json flash; body.js)'],
+  [/^Aim height at the first shot, standing target \(u\)$/, 'Aim height at the first shot, standing target', 'the bots aim at the measured median aim point (aim.json aim_point; body.js aimPointOn)'],
+  [/^Team equipment value, (eco|force|full) rounds \(\$\)$/, 'Team equipment value (eco, force and full rounds)', 'the buys are kernel-weighted pro baskets (economy.json baskets; economy.js)'],
+];
+const calibratedBy = (name) => { const c = CALIBRATED.find(([re]) => re.test(name)); return c ? c[2] : null; };
+
 // ---------------------------------------------------------------- helpers
 const QS = ['p10', 'p25', 'p50', 'p75', 'p90'];
 const isNum = (v) => typeof v === 'number' && Number.isFinite(v);
@@ -45,8 +68,12 @@ const median = (a) => { const s = a.slice().sort((x, y) => x - y); const n = s.l
 const pickQ = (o) => (o && QS.every((k) => isNum(o[k])) ? Object.fromEntries(QS.map((k) => [k, round(o[k], 3)])) : null);
 
 class Rows {
-  constructor() { this.list = []; }
-  add(r) { this.list.push(r); }
+  // pg: the pro reference group of the rows being added (set per block from the summary's reference.groups_used)
+  constructor() { this.list = []; this.pg = null; }
+  add(r) {
+    const cal = calibratedBy(r.name);
+    this.list.push({ ...r, pro_group: r.pro_group ?? this.pg, ...(cal ? { calibrated: cal } : {}) });
+  }
   // share: proportion in [0,1]; diff in points
   share(group, name, bot, pro, note, extra = {}) {
     if (!isNum(bot) || !isNum(pro)) return;
@@ -108,9 +135,16 @@ function buildRun(file, S, proHeat, combat) {
   const rows = new Rows();
   const rounds = S.rounds || (S.rounds_list ? S.rounds_list.length : null);
   const O = S.outcomes || {}, RO = R.outcomes || {};
+  // the pro group each block was taken from (recorder.js proReference groups_used); older summaries: the run's group
+  // for outcomes and utility, all rounds for everything else
+  const GU = R.groups_used || { outcomes: R.group, deaths_per_round: R.group, utility: R.utility ? R.utility.group : null };
+  const pg = (k) => GU[k] ?? 'all';
+  // combat.json blocks of the run's group (newer combat.json has `groups`)
+  const CG = R.group && R.group !== 'all' && combat.groups && combat.groups[R.group] ? combat.groups[R.group] : combat;
 
   // outcomes
   const G = 'Outcomes';
+  rows.pg = pg('outcomes');
   rows.share(G, 'T win rate', O.t_win, RO.t_win, 'share of rounds won by T');
   for (const [k, label] of [['ct_killed', 'CT wiped out (ct_killed, T win)'], ['t_killed', 'T wiped out (t_killed, CT win)'], ['bomb_exploded', 'Bomb exploded'], ['bomb_defused', 'Bomb defused'], ['time_ran_out', 'Time ran out']]) {
     rows.share(G, 'Round end: ' + label, get(O, 'reasons.' + k) ?? 0, get(RO, 'reasons.' + k), 'share of rounds');
@@ -119,13 +153,25 @@ function buildRun(file, S, proHeat, combat) {
   rows.share(G, 'Site A share of plants', get(O, 'site_split.A'), get(RO, 'site_split.A'), 'B share is the complement');
   rows.quantiles(G, 'Round duration (s)', O.duration, RO.duration, 'live time, freeze end to round end', 's');
   rows.quantiles(G, 'Plant time (s)', O.plant_t, RO.plant_t, 'rounds with a plant', 's');
+  // the tail the quantile median can hide (QA STATS-2): share of plants after 90 s of live time
+  const pl90 = (S.rounds_list || []).filter((r) => r.plant_t != null);
+  if (pl90.length >= 10) rows.share(G, 'Plants after 90 s', pl90.filter((r) => r.plant_t > 90).length / pl90.length, RO.plant_after_90s, `share of the rounds with a plant (bot n ${pl90.length})`, { n: pl90.length });
+  rows.pg = pg('deaths_per_round');
   const D = S.deaths_per_round || {}, RD = R.deaths_per_round || {};
   for (const ph of ['pre_plant', 'post_plant']) for (const tm of ['T', 'CT']) {
     rows.value(G, `Deaths per round, ${tm}, ${ph === 'pre_plant' ? 'before' : 'after'} plant`, get(D, `${ph}.${tm}`), get(RD, `${ph}.${tm}`), 'players of that side killed', 'deaths');
   }
-  rows.value(G, 'Kills per round', O.kills_per_round, RD.total, 'all deaths, including the bomb', 'kills');
+  rows.value(G, 'Kills per round', O.kills_per_round, RD.total, 'deaths from freeze end to the round end (both sides; the C4 blast after the end is counted below)', 'kills');
+  const C4 = S.c4_deaths_per_round, RC4 = R.c4_deaths_per_round;
+  if (C4 && RC4 && rounds) for (const tm of ['T', 'CT']) {
+    const per100 = Math.abs((C4[tm] - RC4[tm]) * 100);
+    rows.add({ group: G, name: `${tm} deaths by the C4 blast per 100 rounds`, kind: 'value', unit: 'per 100 rounds', bot: round(C4[tm] * 100, 2), pro: round(RC4[tm] * 100, 2),
+      diff: round(per100, 2), measure: 'count', status: status('count', per100), sev: round(severity('count', per100), 2),
+      note: 'players killed by the explosion (after the round end); pro: deaths without an attacker within 2 s after bomb_exploded' });
+  }
 
   // first arrival
+  rows.pg = pg('combat');
   const T0 = S.times || {}, RT = R.times || {};
   for (const side of ['T', 'CT']) {
     const bt = T0[side] || {}, pt = RT[side] || {};
@@ -137,9 +183,11 @@ function buildRun(file, S, proHeat, combat) {
       'callouts with at least 5 bot and 20 pro rounds', 's', { side });
   }
 
-  // positions: heatmaps
+  // positions: heatmaps (the full-buy maps of heatmaps.json `groups` for a full-buy run)
   const heat = [];
+  const hg = R.group && R.group !== 'all' && proHeat.groups && proHeat.groups[R.group] ? R.group : 'all';
   const proMaps = new Map((proHeat.maps || []).map((m) => [m.key, m]));
+  if (hg !== 'all') for (const m of proHeat.groups[hg].maps) proMaps.set(m.key, m);
   for (const m of (S.heatmaps && S.heatmaps.maps) || []) {
     const pm = proMaps.get(m.key);
     if (!pm || !m.values || m.values.length !== pm.values.length) continue;
@@ -149,12 +197,12 @@ function buildRun(file, S, proHeat, combat) {
     const nm = what.startsWith('pos_') ? `${side} positions, ${WIN[what.slice(4)] || what.slice(4)}` : `${side} ${what.replace(/_/g, ' ')}`;
     const row = { group: ['Positions', 'Deaths', 'Kills'].includes(m.group) || /^(deaths|kills)$/.test(what) ? 'Positions' : (m.group || 'Positions'), name: nm, kind: 'heatmap', key: m.key, measure: 'pearson',
       diff: round(r, 3), pearson: round(r, 3), intersection: round(hi, 3), n_bot: m.n ?? null, n_pro: pm.n ?? null,
-      status: status('pearson', r), sev: round(severity('pearson', r), 2), note: `histogram intersection ${hi.toFixed(2)}` };
+      status: status('pearson', r), sev: round(severity('pearson', r), 2), note: `histogram intersection ${hi.toFixed(2)}`, pro_group: hg };
     heat.push(row); rows.add(row);
   }
 
   // engagement distance
-  const cb = get(combat, 'burst.rifle'), sb = get(S, 'burst.rifle');
+  const cb = R.burst_rifle || get(CG, 'burst.rifle'), sb = get(S, 'burst.rifle');
   if (cb && sb && cb.n && sb.n) {
     const bins = (sb.bins || cb.bins), lab = bins.slice(0, -1).map((b, i) => `${b}-${bins[i + 1]}`);
     rows.vector('Engagement', 'Rifle trigger pulls by distance (units)', lab, sb.n, cb.n, 'tv', 'first shot with a target, share per bin', null);
@@ -171,7 +219,7 @@ function buildRun(file, S, proHeat, combat) {
   rows.share('Reaction and aim', 'Fired within 1.5 s of appearing', get(S, 'reaction_ms.share_fired_within_1_5s_given_not_prefired'), R.share_fired_within_1_5s, 'pre-fires excluded');
 
   // shooting
-  const hb = get(S, 'hit_prob.rifle'), hr = R.hit_prob_rifle || get(combat, 'hit_prob.rifle');
+  const hb = get(S, 'hit_prob.rifle'), hr = R.hit_prob_rifle || get(CG, 'hit_prob.rifle');
   if (hb && hr) {
     const lab = (hr.bins || hb.bins).slice(0, -1).map((b, i) => `${b}-${(hr.bins || hb.bins)[i + 1]}`);
     for (const mot of ['standing', 'moving']) rows.vector('Shooting', `Rifle hit probability by distance, ${mot}`, lab, hb[mot] || [], hr[mot] || [], 'pts', 'share of shots that hit, bins with < 20 samples are null and skipped', null);
@@ -192,6 +240,7 @@ function buildRun(file, S, proHeat, combat) {
   if (dm && rm) rows.share('Shooting', 'Duel win, I stand and the enemy moves', dm.p_win, rm.p_win, `first damage followed by a kill within 4 s (bot n ${dm.n}, pro n ${rm.n})`, { n: dm.n });
 
   // aim mechanism (aim.json definitions; the pro side is every appearance of the 40 matches, all rounds)
+  rows.pg = pg('aim');
   const A = S.aim, RA = R.aim;
   if (A && RA) {
     const GA = 'Aim';
@@ -212,9 +261,10 @@ function buildRun(file, S, proHeat, combat) {
     if (RA.shots_per_kill) rows.value(GA, 'Shots per kill', S.shots_per_kill, RA.shots_per_kill.all, 'gun shots / kills; pro: all rounds of the 40 matches (eco rounds included)', 'shots');
   }
   const hh = get(S, 'aim.hurt_hitgroups.rifle'), rh = get(R, 'hurt_head_share.rifle');
-  if (hh && isNum(rh)) rows.share('Aim', 'Head share of rifle bullet hits', hh.head ?? 0, rh, `hitgroup of player_hurt by rifles (bot n ${hh.n})`, { n: hh.n });
+  if (hh && isNum(rh)) rows.share('Aim', 'Head share of rifle bullet hits', hh.head ?? 0, rh, `hitgroup of player_hurt by rifles (bot n ${hh.n})`, { n: hh.n, pro_group: pg('combat') });
 
-  // intents
+  // intents (the label frequencies of docs/BRAIN.md: all rounds)
+  rows.pg = pg('intents_labelled');
   const il = get(S, 'intents.labelled'), id = get(S, 'intents.declared'), ip = R.intents_labelled;
   if (ip) {
     const keys = Object.keys(ip);
@@ -222,20 +272,23 @@ function buildRun(file, S, proHeat, combat) {
     if (id && Object.keys(id).length) rows.vector('Intent mix', 'Intent mix, declared by the brain', keys, keys.map((k) => id[k] ?? 0), keys.map((k) => ip[k]), 'tv', 'the brain\'s own picks at 8 Hz against pro labels; not like for like, shown for reference', null);
   }
 
-  // [team-decisions] trades (pro: every round of the 40 annotated matches, web/data/stats/comms.json 'trades')
-  const trP = COMMS && COMMS.trades;
+  // [team-decisions] trades (pro: the reference group's rounds, pro_reference.json 'trades'; older summaries: every round of
+  // the 40 annotated matches, web/data/stats/comms.json 'trades')
+  const trP = R.trades ? { group: R.trades } : COMMS && COMMS.trades;
+  rows.pg = R.trades ? pg('trades') : 'all';
   if (S.trades && trP) {
     for (const side of ['T', 'CT']) {
       const g = Object.values(trP).map((q) => q[side]).filter(Boolean);
       const d = g.reduce((a, q) => a + q.deaths, 0), t = g.reduce((a, q) => a + q.traded, 0);
       if (d && S.trades[side] && isNum(S.trades[side].rate)) {
         rows.share('Team play', `Deaths traded within 5 s, ${side}`, S.trades[side].rate, t / d,
-          `the killer is killed by a teammate of the victim within 5 s (bot n ${S.trades[side].deaths} deaths; pro all rounds, n ${d})`, { n: S.trades[side].deaths });
+          `the killer is killed by a teammate of the victim within 5 s (bot n ${S.trades[side].deaths} deaths; pro n ${d})`, { n: S.trades[side].deaths });
       }
     }
   }
 
   // stuck
+  rows.pg = null;
   if (S.stuck && isNum(S.stuck.episodes) && rounds) {
     const per100 = (S.stuck.episodes / rounds) * 100;
     rows.add({ group: 'Stability', name: 'Stuck episodes per 100 rounds', kind: 'value', unit: 'episodes', bot: round(per100, 2), pro: 0, diff: round(per100, 2), measure: 'count',
@@ -244,6 +297,7 @@ function buildRun(file, S, proHeat, combat) {
 
   // utility (grenades): explicit rows with the right type and unit (docs/SIM.md, "Runner output", utility block)
   const U = S.utility, RU = R.utility;
+  rows.pg = pg('utility');
   if (U && RU) {
     const GN = { smoke: 'smokes', flash: 'flashes', he: 'HE grenades', molotov: 'molotovs / incendiaries' };
     for (const side of ['T', 'CT']) {
@@ -263,6 +317,7 @@ function buildRun(file, S, proHeat, combat) {
   }
   // CT plan layer (docs/SIM.md "CT plan layer and throw choices, measured"; pro: data/stats/ctplans.json, same definitions)
   const CP = S.ct_plans, RCP = R.ct_plans;
+  rows.pg = pg('ct_plans');
   if (CP && RCP) {
     const GC = 'Team play';
     rows.value(GC, 'CT rotations per round', CP.rotations_per_round, RCP.rotations_per_round, 'a CT leaves a held area before the plant and reaches the other site within 25 s (or dies on the way)', 'per round');
@@ -275,6 +330,7 @@ function buildRun(file, S, proHeat, combat) {
   }
   // [postplant] after the plant (docs/SIM.md "Post-plant, retake and defuse"; pro: data/stats/postplant.json, same definitions)
   const PP = S.postplant, RPP = R.postplant;
+  rows.pg = pg('postplant');
   if (PP && RPP && PP.planted_rounds) {
     const GP = 'After the plant';
     const n = `per planted round (bot n ${PP.planted_rounds}, pro n ${RPP.rounds})`;
@@ -294,6 +350,7 @@ function buildRun(file, S, proHeat, combat) {
   }
   // movement, view and grenade reactions at 64 Hz (docs/SIM.md "Movement and view"; pro: data/stats/behaviour.json)
   const B = S.behaviour, RB = R.behaviour;
+  rows.pg = pg('behaviour');
   if (B && RB && B.motion && RB.motion) {
     const MV = 'Movement and view', m = B.motion, rm = RB.motion;
     rows.share(MV, 'Standing still (speed < 10 u/s)', m.still_share, rm.still_share, 'share of alive time');
@@ -335,6 +392,7 @@ function buildRun(file, S, proHeat, combat) {
   // movement (docs/SIM.md "Movement"): the runner's movement block (web/js/sim/movestats.js) against the pro block of
   // web/data/stats/movement.json, computed with the same definitions
   const MO = S.movement, RM = R.movement;
+  rows.pg = pg('movement');
   if (MO && RM) {
     const G = 'Movement';
     const mk = ['still', 'walk', 'run', 'crouch'];
@@ -371,6 +429,7 @@ function buildRun(file, S, proHeat, combat) {
   }
   // economy (full matches, tools/simulate_match.mjs; pro: economy reference over all rounds of the 40 matches)
   const EC = S.economy, RE = R.economy;
+  rows.pg = 'all';   // the economy reference is every round of the 40 matches
   if (EC && RE) {
     const EG = 'Economy', CL = ['eco', 'force', 'full'];
     const BK = { second: 'round 2 of a half', third: 'round 3 of a half', later: 'rounds 4-12 of a half' };
@@ -401,15 +460,28 @@ function buildRun(file, S, proHeat, combat) {
   }
 
   const metrics = rows.list;
-  const counts = { close: 0, off: 0, far: 0, total: 0 };
-  for (const m of metrics) if (counts[m.status] !== undefined) { counts[m.status]++; counts.total++; }
+  // evidence: 'calibrated' (the bot draws the compared quantity from that pro number), 'other_group' (no pro reference
+  // of the run's group exists, so the row compares with another group of pro rounds), else 'independent'. The headline
+  // counts are the independent rows; the other two are counted apart (QA STATS-3 / STATS-4).
+  for (const m of metrics) {
+    m.evidence = m.calibrated ? 'calibrated' : (R.group && m.pro_group && m.pro_group !== R.group ? 'other_group' : 'independent');
+  }
+  const tally = (ev) => {
+    const c = { close: 0, off: 0, far: 0, total: 0 };
+    for (const m of metrics) if (m.evidence === ev && c[m.status] !== undefined) { c[m.status]++; c.total++; }
+    return c;
+  };
+  const counts = tally('independent'), counts_calibrated = tally('calibrated'), counts_other_group = tally('other_group');
+  const counts_all = { close: 0, off: 0, far: 0, total: 0 };
+  for (const m of metrics) if (counts_all[m.status] !== undefined) { counts_all[m.status]++; counts_all.total++; }
   const groups = [...new Set(metrics.map((m) => m.group))];
   const b = S.brains || {};
   const label = S.match ? 'Rule brains, full matches with the economy' : b.T === 'rules' && b.CT === 'rules' ? 'Rule brains (T and CT)' : b.T === 'learned' && b.CT === 'learned' ? 'Learned brains (T and CT)' :
     b.T === 'learned' ? 'Learned T vs rule CT' : `${b.T} T vs ${b.CT} CT`;
   return { id: file.replace(/^sim_/, '').replace(/\.json$/, ''), file: 'data/sim/' + file, label, scenario: S.scenario, brains: b, rounds, seed: S.seed ?? null, created: S.created ?? null,
-    smoke_model: S.smoke_model ?? null, reference_group: R.group ?? null, match: S.match ? { matches: S.match.matches, rounds: S.match.rounds, full_buy_rounds: S.match.full_buy_rounds } : null,
-    counts, groups, metrics };
+    smoke_model: S.smoke_model ?? null, reference_group: R.group ?? null,
+    match: S.match ? { matches: S.match.matches, rounds: S.match.rounds, recorded_rounds: S.match.recorded_rounds ?? S.match.full_buy_rounds, full_buy_rounds: S.match.full_buy_rounds } : null,
+    counts, counts_calibrated, counts_other_group, counts_all, groups, metrics };
 }
 
 function walk(group, path, bot, pro, rows) {
@@ -445,16 +517,20 @@ function diffText(m) {
 }
 const esc = (s) => String(s ?? '').replace(/\|/g, '\\|');
 const BADGE = { close: 'close', off: '**off**', far: '**FAR**', 'n/a': 'n/a' };
+const GROUP_TEXT = { all: 'all rounds', full_buy: 'full-buy rounds', other: 'non-full-buy rounds' };
+// the status cell: calibration rows and rows against another pro group carry a marker (not in the headline counts)
+const badge = (m) => BADGE[m.status] + (m.evidence === 'calibrated' ? ' (calibration)' : m.evidence === 'other_group' ? ` (pro: ${GROUP_TEXT[m.pro_group] || m.pro_group})` : '');
 
 function gapText(m) {
   if (m.kind === 'heatmap') return `${m.name} (${m.key}): r ${m.pearson.toFixed(2)}, intersection ${m.intersection.toFixed(2)}`;
   return `${m.name}: bot ${cell(m, 'bot')} vs pro ${cell(m, 'pro')} (${diffText(m)})`;
 }
 
+const countText = (c) => `${c.close} close, ${c.off} off, ${c.far} far of ${c.total}`;
 function runMarkdown(run, detail) {
   const out = [];
-  const c = run.counts;
-  out.push(`${c.close} close, ${c.off} off, ${c.far} far of ${c.total} metrics. ${run.rounds} rounds of \`${run.scenario}\`, seed ${run.seed}, pro reference group \`${run.reference_group}\`.`);
+  const c = run.counts, cc = run.counts_calibrated, co = run.counts_other_group;
+  out.push(`**Independent rows: ${countText(c)}.** Calibration checks (not counted above): ${countText(cc)}.${co.total ? ` Rows against another pro group (no pro reference of this group exists): ${countText(co)}.` : ''} ${run.rounds} rounds of \`${run.scenario}\`, seed ${run.seed}, pro reference group \`${run.reference_group}\`.`);
   if (run.smoke_model) out.push('', '> Smoke-test model: the learned brain was trained for a few steps only to prove the pipeline. These numbers say nothing about a real training run, and with this few rounds they are noisy.');
   out.push('');
   if (!detail) return out;
@@ -463,12 +539,12 @@ function runMarkdown(run, detail) {
     out.push(`### ${g}`, '');
     if (ms.every((m) => m.kind === 'heatmap')) {
       out.push('| Map | Pearson r | Intersection | Status |', '|---|---|---|---|');
-      for (const m of ms) out.push(`| ${esc(m.name)} (\`${m.key}\`) | ${m.pearson.toFixed(2)} | ${m.intersection.toFixed(2)} | ${BADGE[m.status]} |`);
+      for (const m of ms) out.push(`| ${esc(m.name)} (\`${m.key}\`) | ${m.pearson.toFixed(2)} | ${m.intersection.toFixed(2)} | ${badge(m)} |`);
     } else {
       out.push('| Metric | Bot | Pro | Diff | Status | Note |', '|---|---|---|---|---|---|');
       for (const m of ms) {
-        if (m.kind === 'heatmap') out.push(`| ${esc(m.name)} | r ${m.pearson.toFixed(2)} | | | ${BADGE[m.status]} | ${esc(m.note)} |`);
-        else out.push(`| ${esc(m.name)} | ${cell(m, 'bot')} | ${cell(m, 'pro')} | ${m.status === 'n/a' ? '-' : diffText(m)} | ${BADGE[m.status]} | ${esc(m.note)} |`);
+        if (m.kind === 'heatmap') out.push(`| ${esc(m.name)} | r ${m.pearson.toFixed(2)} | | | ${badge(m)} | ${esc(m.note)} |`);
+        else out.push(`| ${esc(m.name)} | ${cell(m, 'bot')} | ${cell(m, 'pro')} | ${m.status === 'n/a' ? '-' : diffText(m)} | ${badge(m)} | ${esc(m.note)} |`);
       }
     }
     out.push('');
@@ -531,7 +607,7 @@ const md = [];
 md.push('# Scorecard: does the bot play like pros?', '',
   'Generated by `node tools/scorecard.mjs` from `web/data/sim/sim_*.json` (bot) and the pro numbers in each summary\'s `reference` block, `web/data/stats/heatmaps.json` and `combat.json`. Do not edit by hand. The numbers are shown in the **Scorecard** tab; the machine-readable form is `web/data/sim/scorecard.json` (docs/CONTRACTS.md, "Scorecard").', '');
 md.push('## Method', '',
-  'Every metric of a simulator summary is paired with the pro value measured with the same definition (docs/SIM.md, "Runner output"). The pro side is the full-buy reference group (both teams at least 4 players with armor and a rifle or sniper) unless the scenario says otherwise. A metric is skipped when either side is missing, so the scorecard follows the summary schema as it grows. Each row has a difference measure that fits its type and a status:', '',
+  'Every metric of a simulator summary is paired with the pro value measured with the same definition (docs/SIM.md, "Runner output") on the pro rounds of the scenario\'s reference group: `full_round_rifles` (every player with a rifle and armor) against the **full-buy** pro rounds (both teams have at least 4 players with armor and a rifle or sniper 1 s after freeze end: 364 of the 803 valid rounds; `cs2bot/stats/common.py` `full_buy_flags`, the one definition of every stats builder), the full matches against **all** 803 pro rounds. Each row stores the group its pro value comes from (`pro_group` in `scorecard.json`). A metric is skipped when either side is missing, so the scorecard follows the summary schema as it grows. Each row has a difference measure that fits its type and a status:', '',
   '| Type | Difference | close | off | far |', '|---|---|---|---|---|');
 for (const k of ['pts', 'rel', 'tv', 'count']) md.push(`| ${esc(THRESHOLDS[k].what)} | ${THRESHOLDS[k].unit} | <= ${THRESHOLDS[k].close} | <= ${THRESHOLDS[k].off} | above |`);
 md.push(`| ${esc(THRESHOLDS.pearson.what)} | Pearson r | >= ${THRESHOLDS.pearson.close} | >= ${THRESHOLDS.pearson.off} | below |`);
@@ -543,13 +619,19 @@ md.push('', 'Details:', '',
   '- **Heatmaps:** Pearson r and histogram intersection (sum of the minimum of the two maps after each is normalised to sum 1) against the pro map with the same key (`{T,CT}_pos_{0_20,20_45,45_75,75_plus,post}`, deaths, kills). The status uses r.',
   '- **Stuck episodes:** pros are assumed to have none (the definition is a bot-side pathing failure), so the bot value is the difference.',
   '- The thresholds are judgement calls, chosen so that two halves of the pro data would be "close" for most metrics; they are not statistical tests. Small runs (the learned ones have a few rounds) are far too noisy for the status to mean much.',
+  '',
+  '**Which rows count.** The headline counts and the biggest-gap list use only the *independent* rows. Two kinds of rows are shown but counted apart:',
+  '',
+  '- **Calibration checks** (marked "(calibration)"): the simulator draws the compared quantity from that pro number, so agreement is expected by construction and the row only checks that the mechanism reproduces its input (QA STATS-4). The list (`CALIBRATED` in `tools/scorecard.mjs`):',
+  ...CALIBRATED.map(([, rowsText, why]) => `  - ${rowsText}: ${why}.`),
+  '- **Rows against another pro group** (marked "(pro: all rounds)"): no pro reference of the run\'s group exists yet: the crosshair numbers of `aim.json` (built by `cs2bot/stats/build_aim.py` over all rounds) and the intent label frequencies of docs/BRAIN.md. A full-buy run compared with all pro rounds (pistol and eco rounds included) is not like for like (QA STATS-3).',
   '');
 
 const rules = runs.find((r) => order(r) === 0) || runs.find((r) => !r.match) || runs[0];
 if (rules) {
   md.push(`## ${rules.label}: \`${rules.id}\``, '', ...runMarkdown(rules, true));
-  const gaps = rules.metrics.filter((m) => m.status === 'off' || m.status === 'far').sort((a, b) => b.sev - a.sev);
-  md.push('## Biggest gaps (rule brains, by severity)', '', 'Severity is the difference divided by the "off" threshold of its type (heatmaps: (1 - r) / 0.4), so 1.0 is the border between off and far.', '',
+  const gaps = rules.metrics.filter((m) => m.evidence === 'independent' && (m.status === 'off' || m.status === 'far')).sort((a, b) => b.sev - a.sev);
+  md.push('## Biggest gaps (rule brains, by severity)', '', 'Independent rows only. Severity is the difference divided by the "off" threshold of its type (heatmaps: (1 - r) / 0.4), so 1.0 is the border between off and far.', '',
     '| # | Severity | Status | Gap |', '|---|---|---|---|');
   gaps.slice(0, 15).forEach((m, i) => md.push(`| ${i + 1} | ${m.sev.toFixed(1)} | ${BADGE[m.status]} | ${esc(m.group)}: ${esc(gapText(m))} |`));
   md.push('');
@@ -558,14 +640,15 @@ const matchRun = runs.find((r) => r.match);
 if (matchRun) {
   const mm = matchRun.match;
   md.push(`## ${matchRun.label}: \`${matchRun.id}\``, '',
-    `${mm.matches} simulated MR12 matches (${mm.rounds} rounds) between rule brains with the economy of docs/SIM.md "Economy" (\`tools/simulate_match.mjs\`). The **Economy** rows compare the whole matches with the pro economy reference over all rounds of the 40 matches; the other groups use only the ${mm.full_buy_rounds} rounds in which both teams bought full, against the pro full-buy group, so they check that the single-round full-buy results hold inside matches.`, '');
-  const c = matchRun.counts;
-  md.push(`${c.close} close, ${c.off} off, ${c.far} far of ${c.total} metrics.`, '');
+    mm.recorded_rounds === mm.rounds
+      ? `${mm.matches} simulated MR12 matches (${mm.rounds} rounds, ${mm.full_buy_rounds} of them full buys on both sides) between rule brains with the economy of docs/SIM.md "Economy" (\`tools/simulate_match.mjs\`). Every row compares all rounds of the simulated matches (pistol, eco, force and full buys) with all rounds of the 40 pro matches: the **Economy** rows with the pro economy reference, the other groups with the pro reference group \`all\`.`
+      : `${mm.matches} simulated MR12 matches (${mm.rounds} rounds) between rule brains with the economy of docs/SIM.md "Economy" (\`tools/simulate_match.mjs\`). The **Economy** rows compare the whole matches with the pro economy reference over all rounds of the 40 matches; the other groups use only the ${mm.recorded_rounds} rounds in which both teams bought full, against the pro reference group \`${matchRun.reference_group}\`.`, '');
+  md.push(...runMarkdown(matchRun, false));
   const ems = matchRun.metrics.filter((m) => m.group === 'Economy');
   md.push('### Economy', '', '| Metric | Bot | Pro | Diff | Status | Note |', '|---|---|---|---|---|---|');
-  for (const m of ems) md.push(`| ${esc(m.name)} | ${cell(m, 'bot')} | ${cell(m, 'pro')} | ${diffText(m)} | ${BADGE[m.status]} | ${esc(m.note)} |`);
-  md.push('', '### Full-buy rounds inside matches: rows that are not close', '');
-  const bad = matchRun.metrics.filter((m) => m.group !== 'Economy' && (m.status === 'off' || m.status === 'far')).sort((a, b) => b.sev - a.sev);
+  for (const m of ems) md.push(`| ${esc(m.name)} | ${cell(m, 'bot')} | ${cell(m, 'pro')} | ${diffText(m)} | ${badge(m)} | ${esc(m.note)} |`);
+  md.push('', `### ${mm.recorded_rounds === mm.rounds ? 'All rounds of the matches' : 'Full-buy rounds inside matches'}: independent rows that are not close`, '');
+  const bad = matchRun.metrics.filter((m) => m.group !== 'Economy' && m.evidence === 'independent' && (m.status === 'off' || m.status === 'far')).sort((a, b) => b.sev - a.sev);
   for (const m of bad.slice(0, 12)) md.push(`- ${BADGE[m.status]}: ${m.group}: ${gapText(m)}`);
   md.push('');
 }

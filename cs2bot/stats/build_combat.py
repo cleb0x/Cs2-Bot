@@ -35,10 +35,12 @@ DUEL_WINDOW = 4 * TPS
 # The state the shot selection reads. The victim of a killing shot is already dead in the state of the shot's tick (and
 # often no longer marked visible on that frame: in one checked match 47 of 121 victims were, 98 on the frame before), so
 # the selection reads who is alive and visible on the tick before the shot (STATE_BEFORE_SHOT = True; build_aim.py reads
-# the shot tick through the default of pick_targets for its own cache). v3: the cache of that selection.
+# the shot tick through the default of pick_targets for its own cache).
 STATE_BEFORE_SHOT = True
-CACHE_VERSION = 3
-CACHE_DIR = "combat_v3"
+# cache versions: v2 round ids on every sample (reference groups), begin-plant / begin-defuse events, the time to aim stops
+# at a death; v3 the tick-before selection; v4 both (combat_v4)
+CACHE_VERSION = 4
+CACHE_DIR = "combat_v4"
 
 
 def load_vis(match_id, M):
@@ -127,7 +129,9 @@ def extract_shots(M, V, F):
     # offset diagnostic
     cyc = WEAPONS.cycle[np.clip(wid, 0, 1023)] * TPS
     rid, rlen = Ms.shot_runs(att, tick, wid, cyc, 1.5)
-    out = dict(tick=tick, att=att, wid=wid, cat=cat, speed=spd, msp=msp, hit=hit, rid=rid, rlen=rlen)
+    ri = M.rnd[tick]
+    rnd = np.where(ri >= 0, M.rounds.round_idx.to_numpy()[np.maximum(ri, 0)], -1) if len(tick) else np.zeros(0, np.int64)
+    out = dict(tick=tick, att=att, wid=wid, cat=cat, speed=spd, msp=msp, hit=hit, rid=rid, rlen=rlen, rnd=rnd)
     if V is not None:
         ht, dist, en, ang = pick_targets(M, V, F, att, tick, state_before=STATE_BEFORE_SHOT)
         out.update(has_target=ht, dist=dist, target=en, ang=ang)
@@ -137,7 +141,7 @@ def extract_shots(M, V, F):
 
 def extract_reactions(M, V, F, K, shots):
     a = M.a
-    out = {k: [] for k in ("react_ms", "prefired", "tta_ms", "aimed0", "dist", "cat", "fired")}
+    out = {k: [] for k in ("react_ms", "prefired", "tta_ms", "aimed0", "dist", "cat", "fired", "rnd")}
     fire_by = {}
     for p in range(10):
         s = shots["tick"][shots["att"] == p]
@@ -174,6 +178,10 @@ def extract_reactions(M, V, F, K, shots):
                         if fv >= 0 and V[fv, p, e]:
                             react = (f - t) * MS_PER_TICK
                     ks = np.arange(t, min(t + REACT_WINDOW, e0) + 1)
+                    # the scan ends when either player dies (the bots' recorder stops there too, recorder.js)
+                    dead = np.flatnonzero(~(a["player_alive"][ks, p] & a["player_alive"][ks, e]))
+                    if len(dead):
+                        ks = ks[:dead[0]]
                     err = Ms.yaw_error(a["yaw"][ks, p], a["pos_x"][ks, p], a["pos_y"][ks, p], a["pos_x"][ks, e], a["pos_y"][ks, e])
                     k, aimed0 = Ms.time_to_aim(err, AIM_DEG)
                     out["react_ms"].append(react)
@@ -183,6 +191,7 @@ def extract_reactions(M, V, F, K, shots):
                     out["dist"].append(float(np.hypot(a["pos_x"][t, e] - a["pos_x"][t, p], a["pos_y"][t, e] - a["pos_y"][t, p])))
                     out["cat"].append(int(WEAPONS.cats_of(a["active_weapon_id"][t, p])))
                     out["fired"].append(f is not None)
+                    out["rnd"].append(int(r.round_idx))
     dt = {"prefired": bool, "aimed0": bool, "fired": bool}
     return {k: np.array(v, dtype=dt.get(k, float)) for k, v in out.items()}
 
@@ -200,8 +209,8 @@ def extract_kills(M):
     s_a = M.side_of(hu.attacker_id.astype(int), hu.tick)
     hu = hu[(s_v >= 0) & (s_a >= 0) & (s_v != s_a)]
     hcat = WEAPONS.cats_of(hu.weapon_id.fillna(0).astype(int).to_numpy())
-    return dict(kill_cat=cat, kill_hs=de.headshot.fillna(False).to_numpy().astype(bool),
-                hurt_cat=hcat, hurt_head=(hu.hitgroup == "head").to_numpy())
+    return dict(kill_cat=cat, kill_hs=de.headshot.fillna(False).to_numpy().astype(bool), kill_rnd=de.round_idx.to_numpy().astype(np.int64),
+                hurt_cat=hcat, hurt_head=(hu.hitgroup == "head").to_numpy(), hurt_rnd=hu.round_idx.to_numpy().astype(np.int64))
 
 
 def extract_speeds(M):
@@ -241,30 +250,43 @@ def extract_speeds(M):
 
 
 def extract_bomb(M):
+    """Plant and defuse durations. Where the match logs bomb_beginplant / bomb_begindefuse (6 of the 40 matches), the
+    duration is begin -> completion of the same player in the same round (exact); everywhere the last uninterrupted
+    button hold counted back from the completion is also computed (the fallback, and its check against the events).
+    The counting rule of each hold is the one that matches the begin events: the plant's fire run includes the
+    bomb_planted tick (the fire press starts one tick after bomb_beginplant), the defuse's use run ends the tick before
+    bomb_defused."""
     a = M.a
     ev = M.events
-    plant, defuse, expl = [], [], []
     spd = np.hypot(a["vel_x"], a["vel_y"])
     still = (spd < 30)
+    begin_p = ev[ev.event == "bomb_beginplant"]
+    begin_d = ev[ev.event == "bomb_begindefuse"]
+    plant, defuse, expl = [], [], []
+
+    def from_event(b, ri, p, t):
+        b = b[(b.round_idx == ri) & (b.player_id == p) & (b.tick <= t)]
+        return (t - int(b.tick.max())) / TPS if len(b) else None
+
     for _, e in ev[ev.event == "bomb_planted"].iterrows():
-        p, t = int(e.player_id), int(e.tick)
+        p, t, ri = int(e.player_id), int(e.tick), int(e.round_idx)
         # CS2 plants by holding the fire button with the C4 out (the `use` key is not involved)
         f = a["fire"][:, p] & still[:, p]
         n = Ms.run_back(f, t) or Ms.run_back(f, t - 1)
-        plant.append((n / TPS, int(e.round_idx)))
+        plant.append((n / TPS, ri, from_event(begin_p, ri, p, t)))
     for _, e in ev[ev.event == "bomb_defused"].iterrows():
-        p, t = int(e.player_id), int(e.tick)
-        n = Ms.run_back(a["use"][:, p] & still[:, p], t) or Ms.run_back(a["use"][:, p] & still[:, p], t - 1)
+        p, t, ri = int(e.player_id), int(e.tick), int(e.round_idx)
+        n = Ms.run_back(a["use"][:, p] & still[:, p], t - 1)
         kit = bool(a["has_defuser"][max(t - 1, 0), p])
-        defuse.append((n / TPS, kit))
+        defuse.append((n / TPS, kit, ri, from_event(begin_d, ri, p, t)))
     for _, r in M.rounds.iterrows():
         if r.plant_tick == r.plant_tick and r.bomb_end == "exploded" and r.bomb_end_tick:
             expl.append((r.bomb_end_tick - r.plant_tick) / TPS)
-    return dict(plant=plant, defuse=defuse, explode=expl)
+    return dict(plant=plant, defuse=defuse, explode=expl, has_begin_events=bool(len(begin_p) or len(begin_d)))
 
 
 def extract_times(M):
-    """First arrival time (s since freeze end) per side/place per round."""
+    """First arrival time (s since freeze end) per side/place per round: {(side, place): [(round_idx, t), ...]}."""
     a = M.a
     out = {}
     names = M.place_names
@@ -279,7 +301,7 @@ def extract_times(M):
                 if c < 0 or names[c] == "":
                     continue
                 any_ = ((pl_ == c) & sel).any(1)
-                out.setdefault((s, names[c]), []).append(float(np.argmax(any_)) / TPS)
+                out.setdefault((s, names[c]), []).append((int(r.round_idx), float(np.argmax(any_)) / TPS))
     return out
 
 
@@ -317,8 +339,8 @@ def extract_duels(M):
                          int(WEAPONS.cats_of(wid_me)), int(WEAPONS.cats_of(wid_op)),
                          bool(sp_me > MOVE_FRAC * active_max_speed(np.array(wid_me), a["is_scoped"][tt, me])),
                          bool(sp_op > MOVE_FRAC * active_max_speed(np.array(wid_op), a["is_scoped"][tt, opp])),
-                         me == x, me == winner, t))
-    return np.array(rows, dtype=float).reshape(-1, 9)
+                         me == x, me == winner, t, int(h.round_idx)))
+    return np.array(rows, dtype=float).reshape(-1, 10)
 
 
 def extract(match_id, split):
@@ -326,7 +348,8 @@ def extract(match_id, split):
     vis = load_vis(match_id, M)
     F, K, V = vis if vis else (None, None, None)
     shots = extract_shots(M, V, F)
-    d = dict(match_id=match_id, split=split, n_rounds=len(M.rounds), has_vis=vis is not None, shots=shots, version=CACHE_VERSION)
+    d = dict(match_id=match_id, split=split, n_rounds=len(M.rounds), has_vis=vis is not None, shots=shots, version=CACHE_VERSION,
+             round_ids=[int(r) for r in M.rounds.round_idx], full_buy=C.full_buy_flags(match_id, M.rounds))
     if vis:
         d["react"] = extract_reactions(M, V, F, K, shots)
     d.update(extract_kills(M))
@@ -561,18 +584,37 @@ def aggregate(ds):
     spd["by_category"] = by_cat
     spd["by_weapon"] = by_w
     out["speeds"] = spd
-    # ---- bomb
-    pl_ = np.array([x[0] for d in ds for x in d["bomb"]["plant"]])
-    df_k = np.array([x[0] for d in ds for x in d["bomb"]["defuse"] if x[1]])
-    df_n = np.array([x[0] for d in ds for x in d["bomb"]["defuse"] if not x[1]])
+    # ---- bomb: begin -> completion events where the match logs them, else the button-hold estimate
+    P = [x for d in ds for x in d["bomb"]["plant"]]
+    DF = [x for d in ds for x in d["bomb"]["defuse"]]
     ex = np.array([x for d in ds for x in d["bomb"]["explode"]])
-    pl_ok = pl_[pl_ > 0.5]
-    out["bomb"] = {"plant_s": {"n": int(len(pl_ok)), "n_event_total": int(len(pl_)), **_q(pl_ok, 3)},
-                   "defuse_kit_s": {"n": int(len(df_k)), **_q(df_k, 3)},
-                   "defuse_nokit_s": {"n": int(len(df_n)), **_q(df_n, 3)},
-                   "plant_to_explosion_s": {"n": int(len(ex)), **_q(ex, 3)}}
+    pick = lambda hold, evs: evs if evs is not None else hold
+    pl_ = np.array([pick(x[0], x[2]) for x in P]); pl_ev = np.array([x[2] is not None for x in P], bool)
+    pl_ok = pl_ > 0.5
+    df_s = np.array([pick(x[0], x[3]) for x in DF]); df_kit = np.array([x[1] for x in DF], bool)
+    df_ev = np.array([x[3] is not None for x in DF], bool)
+    df_ok = df_s > 0.5
+
+    def hold_check(pairs):
+        pairs = [(h, e) for h, e in pairs if e is not None]
+        if not pairs:
+            return None
+        h, e = np.array(pairs).T
+        return {"n": len(pairs), "share_within_1_tick": round(float((np.abs(h - e) <= 1 / TPS + 1e-9).mean()), 3),
+                "median_abs_diff_s": round(float(np.median(np.abs(h - e))), 3), "event_quantiles": _q(e, 3), "hold_quantiles": _q(h, 3)}
+
+    def bq(v, ev_mask):
+        return {"n": int(len(v)), "n_begin_event": int(ev_mask.sum()), "n_hold_estimate": int((~ev_mask).sum()), **_q(v, 3)}
+
+    out["bomb"] = {"plant_s": {**bq(pl_[pl_ok], pl_ev[pl_ok]), "n_event_total": int(len(pl_))},
+                   "defuse_kit_s": bq(df_s[df_ok & df_kit], df_ev[df_ok & df_kit]),
+                   "defuse_nokit_s": bq(df_s[df_ok & ~df_kit], df_ev[df_ok & ~df_kit]),
+                   "plant_to_explosion_s": {"n": int(len(ex)), **_q(ex, 3)},
+                   "hold_estimate_check": {"plant": hold_check([(x[0], x[2]) for x in P]),
+                                           "defuse": hold_check([(x[0], x[3]) for x in DF])},
+                   "matches_with_begin_events": int(sum(1 for d in ds if d["bomb"].get("has_begin_events")))}
     # ---- duels
-    D = np.concatenate([d["duels"] for d in ds]) if ds else np.zeros((0, 9))
+    D = np.concatenate([d["duels"] for d in ds]) if ds else np.zeros((0, 10))
     gun_ids = [CATS.index(c) for c in GUN_CATS]
     duel = {"n_engagements": int(len(D) // 2), "n_rows_two_perspectives": int(len(D))}
     if len(D):
@@ -608,10 +650,12 @@ def aggregate(ds):
     acc = {}
     for d in ds:
         for (s, p), v in d["times"].items():
-            acc.setdefault((s, p), []).extend(v)
+            acc.setdefault((s, p), []).extend(t for _, t in v)
     total_rounds = sum(d["n_rounds"] for d in ds)
     for (s, p), v in sorted(acc.items()):
         v = np.array(v)
+        if not len(v):
+            continue
         tm[s][p] = {"p25": round(float(np.percentile(v, 25)), 1), "p50": round(float(np.percentile(v, 50)), 1),
                     "p75": round(float(np.percentile(v, 75)), 1), "n_rounds": int(len(v)), "reach_share": round(len(v) / total_rounds, 3)}
     out["times"] = tm
@@ -635,17 +679,56 @@ def aggregate(ds):
     return out
 
 
+# ---- reference groups: the same blocks on the full-buy rounds and on the other rounds (common.full_buy_flags)
+GROUP_KEYS = ("reaction_ms", "time_to_aim_ms", "hit_prob", "hit_prob_by_bullet", "hs_rate", "hs_detail", "burst", "counter_strafe",
+              "duels", "times", "counts_by_split", "hit_prob_population")
+
+
+def subset(d, keep: set):
+    """The samples of one match restricted to the rounds in `keep` (round_idx values)."""
+    ka = np.array(sorted(keep), dtype=np.int64)
+    o = dict(d)
+    s = d["shots"]
+    m = np.isin(s["rnd"], ka)
+    ns = {k: v[m] for k, v in s.items() if k != "rlen"}
+    runs, inv = np.unique(s["rid"][m], return_inverse=True)   # trigger pulls never cross rounds
+    ns["rid"], ns["rlen"] = inv.astype(s["rid"].dtype), s["rlen"][runs]
+    o["shots"] = ns
+    if "react" in d:
+        mr = np.isin(d["react"]["rnd"], ka)
+        o["react"] = {k: v[mr] for k, v in d["react"].items()}
+    mk, mh = np.isin(d["kill_rnd"], ka), np.isin(d["hurt_rnd"], ka)
+    for k in ("kill_cat", "kill_hs", "kill_rnd"):
+        o[k] = d[k][mk]
+    for k in ("hurt_cat", "hurt_head", "hurt_rnd"):
+        o[k] = d[k][mh]
+    o["duels"] = d["duels"][np.isin(d["duels"][:, 9].astype(np.int64), ka)]
+    o["times"] = {k: [x for x in v if x[0] in keep] for k, v in d["times"].items()}
+    o["n_rounds"] = sum(1 for r in d["round_ids"] if r in keep)
+    return o
+
+
+def grouped(ds):
+    out = {}
+    for g in ("full_buy", "other"):
+        sub = [subset(d, {r for r, fb in d["full_buy"].items() if C.in_group(g, fb)}) for d in ds]
+        a = aggregate(sub)
+        a["reaction_ms"].pop("samples", None)
+        out[g] = {"rounds": sum(x["n_rounds"] for x in sub), **{k: a[k] for k in GROUP_KEYS if k in a}}
+    return out
+
+
 NOTES = {
-    "general": "Rounds with missing player rows or end_tick <= start_tick are skipped; t=0 is the round_freeze_end tick; 64 ticks/s; 40 annotated matches (train/val/test pooled, see counts_by_split).",
+    "general": "The valid rounds of common.valid_rounds (no null row of the 10 team players from freeze end on, end_tick > start_tick: 803 rounds of the 40 annotated matches); t=0 is the round_freeze_end tick; 64 ticks/s; train/val/test pooled, see counts_by_split. The top-level blocks are over all valid rounds (what the simulator reads); 'groups' repeats the comparison blocks on the full-buy rounds (both teams at least 4 players with armor and a rifle or sniper 1 s after freeze end, common.full_buy_flags) and on the other rounds, so the scorecard compares a scenario with the pro rounds of the same buy.",
     "reaction_ms": "From visibility.parquet (32 Hz, pov_idx = player_id): an appearance is an enemy entry with visible=true after >= 16 frames (0.5 s) of not visible (absent or visible=false) with camera_known throughout, both players alive. Reaction = ticks (x15.625 ms) from the appearance frame to the POV player's first gun weapon_fire event within 1.5 s with the enemy visible in the frame at the shot. Appearances where the player already fired in the preceding 0.25 s are excluded (prefire, counted in share_prefired). Samples (<= 500) are a seeded random subset. Resolution is the 2-tick frame spacing; the quantiles are conditional on firing within 1.5 s (censoring).",
-    "time_to_aim_ms": "Yaw error between the POV yaw and the direction to the enemy; time from appearance to first tick with error < 5 deg (0 if already aimed, reported as a share). Only a yaw check, pitch ignored.",
+    "time_to_aim_ms": "Yaw error between the POV yaw and the direction to the enemy; time from appearance to first tick with error < 5 deg (0 if already aimed, reported as a share), within 1.5 s and before either player dies (the scan stops at a death, as the bots' recorder does). Shares and quantiles are over the appearances without a prefire. Only a yaw check, pitch ignored.",
     "hit_prob_by_bullet": "The hit_prob population (rifles, pistols; distance < 3000 u) by the bullet's position in its trigger pull (event runs as in 'burst'): hit rate overall and of standing shooters, and the share of moving shooters.",
     "hit_prob": "Population: gun shots (weapon_fire events of pistol/smg/rifle/sniper/shotgun/mg by alive players) that have a visible (visibility.parquet visible=true), alive enemy within a 10 degree 3-D cone of the crosshair (view dir from yaw/pitch, target = feet+48 from eye = feet+64); distance = 3-D distance to that enemy. A shot is a hit if a player_hurt by the same attacker with the same weapon_id on an enemy occurs on the shot's tick or up to 4 ticks later and the shot is the attacker's latest shot at that time (in the data nearly all hurts are on the same tick). Moving = horizontal speed at the shot > 34% of the weapon's max_speed (max_speed_alt when scoped). Bins with < 20 shots are null. hits_outside_population in hit_prob_population counts hits without such a target (wallbangs, smoke, off-cone).",
     "hs_rate": "Headshot kills / kills with that weapon category (attacker and victim on opposite sides). hs_detail also gives the hitgroup=head share of player_hurt events.",
     "burst": "Trigger pulls from weapon_fire events: consecutive shots by the same attacker with the same weapon form a run unless the gap exceeds 1.5x the weapon cycle_time (weapons.json). tap = 1 shot, burst = 2-4, spray = 5+. Distance = 3-D distance to the visible enemy of the run's first shot that has one in the 10 degree cone (runs without such a target are not in the bins but are in 'overall'). The event method was chosen over the fire button because weapon_fire is an exact shot log, while button runs include clicks with an empty magazine, knife/grenade pulls, held buttons and the 64 Hz sampling of a semi-auto tap; see burst_method_check for how they differ. Note for semi-auto weapons (AWP, deagle) consecutive clicks within 1.5 cycle times count as a burst.",
     "counter_strafe": "Horizontal speed (sqrt(vel_x^2+vel_y^2)) in the state at the tick of each rifle/pistol weapon_fire event. share_under_34pct_max_speed = share of shots below 34% of the weapon max_speed (the accuracy threshold used in hit_prob).",
     "speeds": "Steady state = >= 48 ticks (0.75 s) into a stretch with constant key state (W/A/S/D, walk, duck, scoped), alive, grounded, |vel_z| < 1, not scoped, exactly one direction per axis held. run = no walk, no duck, duck_amount < 0.05; walk = walk held (shift), not ducking; crouch = duck held, duck_amount > 0.95, not walking. Samples with speed < 5 u/s (key held against a wall) are excluded and counted (n_blocked_excluded). Headline run/walk/crouch = median over rifles (mix of AK-47/Galil 215 and M4s 225, so see by_weapon and ratio_of_weapon_max_speed, which are the weapon-independent numbers).",
-    "bomb": "The dataset has no begin-plant/begin-defuse events. Plant: planter's fire button (C4 out) held with speed < 30 u/s, counted back from the bomb_planted tick. Defuse: contiguous 'use' with speed < 30 u/s counted back from the bomb_defused tick; kit from has_defuser the tick before. Estimates of the last uninterrupted hold, so an upper bound if the player pressed the key before standing at the bomb. plant_to_explosion_s is bomb_planted -> bomb_exploded tick difference.",
+    "bomb": "bomb_beginplant / bomb_begindefuse are logged in 6 of the 40 matches: there the duration is the same player's latest begin event in the round -> bomb_planted / bomb_defused (n_begin_event). Elsewhere it is estimated from the last uninterrupted button hold up to the completion, with speed < 30 u/s (counting rule matched to the begin events: the plant's fire run includes the bomb_planted tick, the defuse's use run ends the tick before bomb_defused): the fire button with the C4 out for the plant, 'use' for the defuse (n_hold_estimate); hold_estimate_check compares the two where both exist. Kit from has_defuser the tick before. plant_to_explosion_s is bomb_planted -> bomb_exploded tick difference.",
     "duels": "Engagement = first player_hurt (guns/knife, opposite sides) between two players in a round, resolved by the first death of either within 4 s, counted only if the killer is the other duellist (else dropped). Each engagement contributes two rows (one per perspective), so P(win) pairs sum to 1. HP and weapon category are read at the tick before the first damage; moving = speed > 34% max_speed. first_damage_dealt is selection-biased (the player who lands first damage is by definition the one who shot first).",
     "times": "Per round and side, the first tick any alive player of that side has last_place_name == place, in seconds since freeze end. Quantiles over the rounds where the place was reached (n_rounds; reach_share = n_rounds / valid rounds).",
 }
@@ -657,7 +740,7 @@ def main():
     ap.add_argument("--limit", type=int)
     ap.add_argument("--no-cache", action="store_true")
     ap.add_argument("--state-at-shot", action="store_true",
-                    help="the former selection (alive and visible in the state of the shot tick; cache combat_v3_at) for comparison")
+                    help="the former selection (alive and visible in the state of the shot tick; cache combat_v4_at) for comparison")
     ap.add_argument("--out", default=str(C.OUT_DIR / "combat.json"))
     args = ap.parse_args()
     global STATE_BEFORE_SHOT
@@ -670,7 +753,8 @@ def main():
     for k, row in ms.iterrows():
         cf = cache / f"{row.match_id}.pkl"
         d = pickle.load(open(cf, "rb")) if cf.exists() and not args.no_cache else None
-        if d is not None and d.get("version") != CACHE_VERSION:
+        # a cache from another extraction version or another round population (loader change) is rebuilt
+        if d is not None and (d.get("version") != CACHE_VERSION or d.get("round_ids") != [int(r) for r in C.valid_rounds(row.match_id).round_idx]):
             d = None
         if d is None:
             d = extract(row.match_id, row.split)
@@ -678,6 +762,7 @@ def main():
         ds.append(d)
         print(f"[{k + 1}/{len(ms)}] {row.match_id} {row.split} shots={len(d['shots']['tick'])} {time.time() - t0:.0f}s", flush=True)
     out = aggregate(ds)
+    out["groups"] = grouped(ds)
     out["notes"] = NOTES
     out.update(ATTRIBUTION)
     os.makedirs(os.path.dirname(args.out), exist_ok=True)
