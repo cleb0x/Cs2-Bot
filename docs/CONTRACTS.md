@@ -139,6 +139,8 @@ Measured from pro data by `python -m cs2bot.stats.build_tplans` (method in `docs
 - `planter`: the T who planted; `carrier`: carried the bomb at the commit; `bomb0`: at freeze end.
 - `commit_hazard`: log h = `log_h0[floor(t / bin_s)]` + g(d, t) (+ `class_full` for the full class), d = T alive − CT alive, t = round time (s); g by `form`: `symmetric` = `beta.alive_diff` d; `behind_ahead` = `beta.behind` min(d, 0) + `beta.ahead` max(d, 0); `behind_ahead_t` = that + `beta.behind_x_t_min` min(d, 0) t / 60 (`tplan.js` `commitRate`). `commit_H` uses the same form.
 
+`web/data/stats/movement.json` and `web/data/stats/behaviour.json` `groups.full_buy`: the validation targets on the full-buy rounds (`cs2bot/stats/common.py` `full_buy_flags`) in the layout of the top level (movement: `rounds, samples, modes, speed_hist, gait.walk_share_by_d_eff, gait.walk_share_moving, episodes, crouch_hold, stops, post_kill.3s, hold, peeks, path.ratio, path.corners, first_contact`; behaviour: `rounds, motion, flash, dodge` without the fitted `mechanism`). The fits the simulator draws from stay those of all rounds; `movestats.js` `movementReference` and `recorder.js` `behaviourReference` read the group of a scenario's reference.
+
 `web/data/stats/movement.json` `peeks.library`: the profile gains a last column `hold_s` (after `type`; seconds from his stop at the peek to his next move or the loss of sight) and `peeks.hold_s` gives it by type and split. Readers address the columns by name (`profile`), so older readers are unaffected.
 
 ## Brain: `web/data/brain/model.json` and `web/js/brain/`
