@@ -144,7 +144,7 @@ The second round (seed 24, "B rush") starts with CT HE grenades on the T approac
 | `web/js/sim/match.js` | A full MR12 match with overtimes: buy phase → round → rewards → next round |
 | `tools/simulate.mjs` | Headless runner |
 | `tools/simulate_match.mjs` | Headless runner of full matches with the economy (`web/data/sim/sim_match.json`) |
-| `tools/sametick_check.mjs` | Same-tick shots by side: who fires first when shots of both sides fall in one tick (section "Correctness pass") |
+| `tools/sametick_check.mjs` | Same-tick shots by side: who fires first when shots of both sides fall in one tick (Results, "Pass history": the correctness pass, PR #29) |
 | `cs2bot/stats/build_economy.py`, `econ_extract.py`, `econ_pickups.py` | Money rules checked on the pro data and the pros' buys, drops, saves and pickups, written to `web/data/stats/economy.json` |
 | `cs2bot/stats/build_postplant.py`, `postplant_extract.py`, `postplant_figure.py`; `tools/postplant_check.mjs` | The post-plant, retake and defuse mechanisms measured from pro rounds (`web/data/stats/postplant.json`), the bots' post-plant targets with the same definitions, `docs/img/sim_postplant.png` |
 | `cs2bot/stats/build_bomb_checks.py` | The defuse range and the C4 blast armor rule and falloff checked on the pro defuses and blast hurts (`web/data/stats/bomb_checks.json`; section "World and round", Known gaps "C4 blast falloff") |
