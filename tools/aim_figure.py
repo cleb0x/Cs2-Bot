@@ -7,7 +7,9 @@ Panels:
      rifles standing / moving and pistols standing.
   2. Crosshair error to the head at the first shot of an engagement by distance: pro (aim.json shots) vs bot (the
      simulator summary's aim block), median with the 25-75% band.
-  3. Rifle hit rate by shot index within the trigger pull: pro (actual hits of the replay population) vs bot.
+  3. Rifle hit rate by shot index within the trigger pull: bot (target visible, within 10 deg of the crosshair) vs the
+     same pro population (combat.json hit_prob_by_bullet), with the replay population (any enemy within 10 deg of the
+     view, visible or not) for reference.
   4. The trigger checked on the pros' own crosshair trajectories (val + test appearances, aim.json trigger.check): the
      head error at the first shot, pro vs the fitted trigger hazard vs a trigger at the measured time wherever the
      crosshair is (the previous bots' rule).
@@ -82,20 +84,27 @@ def main():
     ax.legend(fontsize=8, frameon=False, loc="upper right")
     ax.set_ylim(0, None)
 
-    # 3. rifle hit rate by shot index
+    # 3. rifle hit rate by shot index: the bots' population (the target visible and within 10 deg of the crosshair)
+    #    against the same pro population (combat.json hit_prob_by_bullet, killing shots included); the replay
+    #    population (every shot with an enemy within 10 deg of the view, visible or not) for reference
     ax = axs[2]
     pr = cal["by_shot_index"]
+    combat = json.load(open(ROOT / "web/data/stats/combat.json"))
+    pv = {r["shots"]: r for r in (combat.get("hit_prob_by_bullet") or {}).get("rifle", [])}
     bs = {r["shots"]: r for r in (sim.get("aim") or {}).get("rifle_hit_rate_by_shot_index", [])}
-    labels = [r["shots"].replace("-99", "+") if r["shots"] != "1-1" else "1" for r in pr]
+    keys = [r["shots"].replace("-30", "-99") for r in pr]
+    labels = [k.replace("-99", "+") for k in keys]
     labels = [lb if lb.split("-")[0] != lb.split("-")[-1] else lb.split("-")[0] for lb in labels]
     x = list(range(len(pr)))
-    ax.plot(x, [r["actual"] * 100 for r in pr], "-o", color=BLUE, lw=2, ms=6, label="pro (recorded hits)")
-    ax.plot(x, [r["pred"] * 100 for r in pr], "--o", color=BLUE, lw=1.5, ms=5, mfc="white", label="pro shots, ballistic replay")
-    yb = [bs[r["shots"]]["hit_rate"] * 100 if r["shots"] in bs and bs[r["shots"]]["n"] >= 20 else None for r in pr]
-    ax.plot([i for i, v in zip(x, yb) if v is not None], [v for v in yb if v is not None], "-o", color=ORANGE, lw=2, ms=6, label="bot")
+    if pv:
+        ax.plot(x, [pv[k]["hit"] * 100 if k in pv else None for k in keys], "-o", color=BLUE, lw=2, ms=6, label="pro, visible target in the cone (bots' population)")
+    ax.plot(x, [r["actual"] * 100 for r in pr], "-", color=BLUE, lw=1, alpha=0.5, label="pro, any enemy within 10° (replay population)")
+    ax.plot(x, [r["pred"] * 100 for r in pr], "--", color=BLUE, lw=1, alpha=0.5, label="... its ballistic replay")
+    yb = [bs[k]["hit_rate"] * 100 if k in bs and bs[k]["n"] >= 20 else None for k in keys]
+    ax.plot([i for i, v in zip(x, yb) if v is not None], [v for v in yb if v is not None], "-o", color=ORANGE, lw=2, ms=6, label="bot (target visible, within 10°)")
     ax.set_xticks(x, labels)
     style(ax, "Rifle hit rate by bullet of the trigger pull", "bullet number in the pull", "hit rate per shot (%)")
-    ax.legend(fontsize=8, frameon=False, loc="upper right")
+    ax.legend(fontsize=7.5, frameon=False, loc="lower left")
     ax.set_ylim(0, None)
 
     # 4. the trigger on the pros' own trajectories
@@ -116,7 +125,7 @@ def main():
     style(ax, "Trigger on the pros' own crosshair paths", "quantile (%)", "head error at the first shot (°, log)")
     ax.legend(fontsize=7, frameon=False, loc="upper left", ncol=1)
 
-    fig.text(0.01, 0.01, f"Pro: 40 annotated matches (aim.json). Bot: {sim.get('rounds')} rounds of {sim.get('scenario')} ({Path(args.sim).name}), rule brains.",
+    fig.text(0.01, 0.01, f"Pro: 40 annotated matches (aim.json; the bullet panel's visible-target curve: combat.json hit_prob_by_bullet, killing shots included). Bot: {sim.get('rounds')} rounds of {sim.get('scenario')} ({Path(args.sim).name}), rule brains.",
              fontsize=8, color=INK2)
     fig.tight_layout(rect=(0, 0.04, 1, 1))
     fig.savefig(args.out, facecolor="white")

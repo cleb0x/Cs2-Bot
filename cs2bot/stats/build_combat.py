@@ -32,8 +32,15 @@ PREFIRE_TICKS = 16
 AIM_DEG = 5.0
 STEADY_TICKS = 48
 DUEL_WINDOW = 4 * TPS
-# v2: round ids on every sample (reference groups), begin-plant / begin-defuse events, the time to aim stops at a death
-CACHE_VERSION = 2
+# The state the shot selection reads. The victim of a killing shot is already dead in the state of the shot's tick (and
+# often no longer marked visible on that frame: in one checked match 47 of 121 victims were, 98 on the frame before), so
+# the selection reads who is alive and visible on the tick before the shot (STATE_BEFORE_SHOT = True; build_aim.py reads
+# the shot tick through the default of pick_targets for its own cache).
+STATE_BEFORE_SHOT = True
+# cache versions: v2 round ids on every sample (reference groups), begin-plant / begin-defuse events, the time to aim stops
+# at a death; v3 the tick-before selection; v4 both (combat_v4)
+CACHE_VERSION = 4
+CACHE_DIR = "combat_v4"
 
 
 def load_vis(match_id, M):
@@ -63,15 +70,26 @@ def active_max_speed(wid, scoped):
     return np.where(scoped, WEAPONS.max_speed_alt[wid], WEAPONS.max_speed[wid])
 
 
-def pick_targets(M, V, F, att, tick):
-    """For each shot: visible+alive enemy closest to the crosshair (3-D angle). Returns (has_target, dist, enemy, ang)."""
+def vis_frame(F, tick):
+    """The visibility frame (32 Hz, every other tick) of a tick: the tick itself or the one before; -1 if neither."""
+    return np.where(F[tick], tick, np.where(F[np.maximum(tick - 1, 0)], tick - 1, -1))
+
+
+def pick_targets(M, V, F, att, tick, state_before=False):
+    """For each shot: visible+alive enemy closest to the crosshair (3-D angle). Returns (has_target, dist, enemy, ang).
+
+    state_before=False: alive and visible in the state of the shot's tick (build_aim.py's cache v2 selection of its
+    'tgt' / 'tdist' fields). state_before=True: alive and visible on the tick before the shot, so the victim of a killing
+    shot, dead in the state of the shot tick, is still the target (combat.json, STATE_BEFORE_SHOT). Positions and the
+    view are those of the shot tick in both cases."""
     a = M.a
-    ft = np.where(F[tick], tick, np.where(F[np.maximum(tick - 1, 0)], tick - 1, -1))
+    ts = np.maximum(tick - 1, 0) if state_before else tick
+    ft = vis_frame(F, ts)
     vis = np.zeros((len(tick), 10), dtype=bool)
     okf = ft >= 0
     vis[okf] = V[ft[okf], att[okf], :]
     side = M.team[tick, att][:, None]
-    enemy = (M.team[tick] != side) & (M.team[tick] >= 0) & a["player_alive"][tick] & vis
+    enemy = (M.team[tick] != side) & (M.team[tick] >= 0) & a["player_alive"][ts] & vis
     ax, ay, az = a["pos_x"][tick, att], a["pos_y"][tick, att], a["pos_z"][tick, att]
     dx = a["pos_x"][tick] - ax[:, None]
     dy = a["pos_y"][tick] - ay[:, None]
@@ -91,7 +109,8 @@ def extract_shots(M, V, F):
     tick = fe.tick.to_numpy().astype(np.int64)
     att = fe.player_id.to_numpy().astype(np.int64)
     wid = fe.weapon_id.fillna(0).to_numpy().astype(np.int64)
-    keep = WEAPONS.is_gun[np.clip(wid, 0, 1023)] & a["player_alive"][tick, att]
+    # the shooter alive in the state the selection reads (a shooter killed later in the same tick still fired)
+    keep = WEAPONS.is_gun[np.clip(wid, 0, 1023)] & a["player_alive"][np.maximum(tick - 1, 0) if STATE_BEFORE_SHOT else tick, att] & (tick >= 2)
     tick, att, wid = tick[keep], att[keep], wid[keep]
     o = np.lexsort((tick, att))
     tick, att, wid = tick[o], att[o], wid[o]
@@ -114,7 +133,7 @@ def extract_shots(M, V, F):
     rnd = np.where(ri >= 0, M.rounds.round_idx.to_numpy()[np.maximum(ri, 0)], -1) if len(tick) else np.zeros(0, np.int64)
     out = dict(tick=tick, att=att, wid=wid, cat=cat, speed=spd, msp=msp, hit=hit, rid=rid, rlen=rlen, rnd=rnd)
     if V is not None:
-        ht, dist, en, ang = pick_targets(M, V, F, att, tick)
+        ht, dist, en, ang = pick_targets(M, V, F, att, tick, state_before=STATE_BEFORE_SHOT)
         out.update(has_target=ht, dist=dist, target=en, ang=ang)
         # which hits fall outside the population (no visible target in cone)
     return out
@@ -153,8 +172,10 @@ def extract_reactions(M, V, F, K, shots):
                     f = Ms.first_after(ft, t, REACT_WINDOW)
                     react = np.nan
                     if f is not None:
-                        fv = f if F[f] else f - 1
-                        if V[fv, p, e]:
+                        # the enemy visible at the shot: in the frame of the tick before it (STATE_BEFORE_SHOT; a first
+                        # shot that kills often has its victim no longer marked visible on the frame of the kill)
+                        fv = int(vis_frame(F, np.array([f - 1 if STATE_BEFORE_SHOT else f]))[0])
+                        if fv >= 0 and V[fv, p, e]:
                             react = (f - t) * MS_PER_TICK
                     ks = np.arange(t, min(t + REACT_WINDOW, e0) + 1)
                     # the scan ends when either player dies (the bots' recorder stops there too, recorder.js)
@@ -373,6 +394,19 @@ def _cat(c):
     return CATS[int(c)]
 
 
+def _bullet_index(rid):
+    """Position of each shot in its trigger pull (1 = first bullet); shots are sorted by attacker and tick, so the
+    shots of a pull are consecutive."""
+    rid = np.asarray(rid)
+    idx = np.ones(len(rid), dtype=np.int64)
+    if len(rid) > 1:
+        same = rid[1:] == rid[:-1]
+        # run lengths of consecutive equal ids -> 1, 2, 3, ... within each run
+        start = np.flatnonzero(np.concatenate([[True], ~same]))
+        idx = np.arange(len(rid)) - np.repeat(start, np.diff(np.concatenate([start, [len(rid)]]))) + 1
+    return idx
+
+
 def aggregate(ds):
     rng = np.random.default_rng(0)
     out = {"version": 1}
@@ -445,6 +479,23 @@ def aggregate(ds):
         e["overall"] = round(float(SV["hit"][m_all].mean()), 4) if m_all.sum() >= MIN_N else None
         hp[c] = e
     out["hit_prob"] = hp
+    # by bullet of the trigger pull (the same population: a visible enemy in the cone; bullet = position of the shot in
+    # its event run, see 'burst'); the simulator's hit rate by bullet is compared with it (docs/SIM.md "Aim")
+    if vis_ds:
+        bidx = np.concatenate([_bullet_index(d["shots"]["rid"]) for d in vis_ds])
+        hb = {}
+        for c in ("rifle", "pistol"):
+            ci = CATS.index(c)
+            rows_ = []
+            for lo, hi in ((1, 1), (2, 2), (3, 4), (5, 7), (8, 12), (13, 99)):
+                m = ht & (SV["cat"] == ci) & (dist < BINS[-1]) & (bidx >= lo) & (bidx <= hi)
+                if m.sum() < MIN_N:
+                    continue
+                rows_.append(dict(shots=f"{lo}-{hi}", n=int(m.sum()), hit=round(float(SV["hit"][m].mean()), 4),
+                                  n_standing=int((m & ~moving).sum()), hit_standing=round(float(SV["hit"][m & ~moving].mean()), 4) if (m & ~moving).sum() >= MIN_N else None,
+                                  share_moving=round(float(moving[m].mean()), 4)))
+            hb[c] = rows_
+        out["hit_prob_by_bullet"] = hb
     # ---- headshots
     kc = np.concatenate([d["kill_cat"] for d in ds]); kh = np.concatenate([d["kill_hs"] for d in ds])
     hc = np.concatenate([d["hurt_cat"] for d in ds]); hh = np.concatenate([d["hurt_head"] for d in ds])
@@ -629,8 +680,8 @@ def aggregate(ds):
 
 
 # ---- reference groups: the same blocks on the full-buy rounds and on the other rounds (common.full_buy_flags)
-GROUP_KEYS = ("reaction_ms", "time_to_aim_ms", "hit_prob", "hs_rate", "hs_detail", "burst", "counter_strafe", "duels", "times",
-              "counts_by_split", "hit_prob_population")
+GROUP_KEYS = ("reaction_ms", "time_to_aim_ms", "hit_prob", "hit_prob_by_bullet", "hs_rate", "hs_detail", "burst", "counter_strafe",
+              "duels", "times", "counts_by_split", "hit_prob_population")
 
 
 def subset(d, keep: set):
@@ -671,6 +722,7 @@ NOTES = {
     "general": "The valid rounds of common.valid_rounds (no null row of the 10 team players from freeze end on, end_tick > start_tick: 803 rounds of the 40 annotated matches); t=0 is the round_freeze_end tick; 64 ticks/s; train/val/test pooled, see counts_by_split. The top-level blocks are over all valid rounds (what the simulator reads); 'groups' repeats the comparison blocks on the full-buy rounds (both teams at least 4 players with armor and a rifle or sniper 1 s after freeze end, common.full_buy_flags) and on the other rounds, so the scorecard compares a scenario with the pro rounds of the same buy.",
     "reaction_ms": "From visibility.parquet (32 Hz, pov_idx = player_id): an appearance is an enemy entry with visible=true after >= 16 frames (0.5 s) of not visible (absent or visible=false) with camera_known throughout, both players alive. Reaction = ticks (x15.625 ms) from the appearance frame to the POV player's first gun weapon_fire event within 1.5 s with the enemy visible in the frame at the shot. Appearances where the player already fired in the preceding 0.25 s are excluded (prefire, counted in share_prefired). Samples (<= 500) are a seeded random subset. Resolution is the 2-tick frame spacing; the quantiles are conditional on firing within 1.5 s (censoring).",
     "time_to_aim_ms": "Yaw error between the POV yaw and the direction to the enemy; time from appearance to first tick with error < 5 deg (0 if already aimed, reported as a share), within 1.5 s and before either player dies (the scan stops at a death, as the bots' recorder does). Shares and quantiles are over the appearances without a prefire. Only a yaw check, pitch ignored.",
+    "hit_prob_by_bullet": "The hit_prob population (rifles, pistols; distance < 3000 u) by the bullet's position in its trigger pull (event runs as in 'burst'): hit rate overall and of standing shooters, and the share of moving shooters.",
     "hit_prob": "Population: gun shots (weapon_fire events of pistol/smg/rifle/sniper/shotgun/mg by alive players) that have a visible (visibility.parquet visible=true), alive enemy within a 10 degree 3-D cone of the crosshair (view dir from yaw/pitch, target = feet+48 from eye = feet+64); distance = 3-D distance to that enemy. A shot is a hit if a player_hurt by the same attacker with the same weapon_id on an enemy occurs on the shot's tick or up to 4 ticks later and the shot is the attacker's latest shot at that time (in the data nearly all hurts are on the same tick). Moving = horizontal speed at the shot > 34% of the weapon's max_speed (max_speed_alt when scoped). Bins with < 20 shots are null. hits_outside_population in hit_prob_population counts hits without such a target (wallbangs, smoke, off-cone).",
     "hs_rate": "Headshot kills / kills with that weapon category (attacker and victim on opposite sides). hs_detail also gives the hitgroup=head share of player_hurt events.",
     "burst": "Trigger pulls from weapon_fire events: consecutive shots by the same attacker with the same weapon form a run unless the gap exceeds 1.5x the weapon cycle_time (weapons.json). tap = 1 shot, burst = 2-4, spray = 5+. Distance = 3-D distance to the visible enemy of the run's first shot that has one in the 10 degree cone (runs without such a target are not in the bins but are in 'overall'). The event method was chosen over the fire button because weapon_fire is an exact shot log, while button runs include clicks with an empty magazine, knife/grenade pulls, held buttons and the 64 Hz sampling of a semi-auto tap; see burst_method_check for how they differ. Note for semi-auto weapons (AWP, deagle) consecutive clicks within 1.5 cycle times count as a burst.",
@@ -687,9 +739,13 @@ def main():
     ap.add_argument("--extra", action="store_true", help="also use the unannotated extra matches (off by default; visibility parts are skipped for them)")
     ap.add_argument("--limit", type=int)
     ap.add_argument("--no-cache", action="store_true")
+    ap.add_argument("--state-at-shot", action="store_true",
+                    help="the former selection (alive and visible in the state of the shot tick; cache combat_v4_at) for comparison")
     ap.add_argument("--out", default=str(C.OUT_DIR / "combat.json"))
     args = ap.parse_args()
-    cache = C.PROC / "combat"
+    global STATE_BEFORE_SHOT
+    STATE_BEFORE_SHOT = not args.state_at_shot
+    cache = C.PROC / (CACHE_DIR + ("_at" if args.state_at_shot else ""))
     cache.mkdir(parents=True, exist_ok=True)
     ms = C.matches(args.extra, args.limit)
     ds = []

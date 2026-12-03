@@ -244,9 +244,26 @@ await test('aim controller: flick endpoints, durations and the pre-aimed adjustm
     ends.push(1 - o.h1 / 20);
     assert.ok(end > 0 && end < 1);
   }
-  const row = (A) => AIM.flick.endpoint_table.reduce((a, b) => (Math.abs(b.A - A) < Math.abs(a.A - A) ? b : a));
-  const g = mean(ends);
-  assert.ok(Math.abs(g - 0.7856) < 0.05 || Math.abs(g - row(20).gain_mean) < 0.05, `mean gain ${g}`);
+  // the endpoint is one of the measured pro flicks nearest in amplitude (aim.json flick.endpoint_samples, train), its
+  // tracking noise removed per sample: the median gain is the samples' (the noise removal only pulls toward 1)
+  const ES = AIM.flick.endpoint_samples;
+  const near = ES.rows.slice().sort((a, b) => Math.abs(a[0] - 20) - Math.abs(b[0] - 20)).slice(0, 200).map((r) => r[1]).sort((a, b) => a - b);
+  const gMed = ends.slice().sort((a, b) => a - b)[ends.length >> 1];
+  assert.ok(Math.abs(gMed - near[100]) < 0.05, `median gain ${gMed} vs the samples near 20 deg ${near[100]}`);
+  // the controller's error at the flick end (its noise included) against the val + test pros' (held-out check)
+  const rel = [];
+  for (let i = 0; i < 3000; i++) {
+    const ac = new AimController(m, rng);
+    for (let k = 0; k < 64; k++) ac.update(k / 64 - 2, 1 / 64, 0, 900);
+    const tE = ac.engage(0, 15, 0, 900);
+    let o = null;
+    for (let t = 1 / 64; t <= tE + 1e-9; t += 1 / 64) o = ac.update(t, 1 / 64, 0, 900);
+    rel.push(Math.hypot(o.h, o.v) / 15);
+  }
+  rel.sort((a, b) => a - b);
+  const ck = ES.check.find((c) => c.A_lo === 10).val_test;
+  assert.ok(Math.abs(rel[rel.length >> 1] - ck.p50) < 0.06, `end error / A p50 ${rel[rel.length >> 1].toFixed(3)} vs val + test pros ${ck.p50}`);
+  assert.ok(rel[Math.floor(0.25 * rel.length)] < 1.5 * ck.p25 + 0.03, `end error / A p25 ${rel[Math.floor(0.25 * rel.length)].toFixed(3)} vs ${ck.p25}`);
   const law = AIM.flick.min_jerk_duration_law;
   const dMed = durs.slice().sort((a, b) => a - b)[durs.length >> 1];
   const want = law.a + law.b * Math.log2(21);
@@ -254,10 +271,12 @@ await test('aim controller: flick endpoints, durations and the pre-aimed adjustm
   // crosshair path: starts at the offset, ends near the planned endpoint after the movement time
   const ac = new AimController(m, makeRng(9));
   const tEnd = ac.engage(0, 30, 0, 900);
-  const D30 = ac.mv.D;
+  const D30 = ac.mv.D, h1 = ac.mv.h1;
   const traj = [];
   for (let t = 0; t <= tEnd + 0.2; t += 1 / 64) traj.push(ac.update(t, 1 / 64, 0, 900).h);
-  assert.ok(Math.abs(traj[0] - 30) < 3 && Math.abs(traj[traj.length - 1]) < 12, `path ${traj[0].toFixed(1)} -> ${traj[traj.length - 1].toFixed(1)}`);
+  // (a measured endpoint can be far off: pros' flicks have a heavy tail of short ones; the path ends at the planned
+  // endpoint plus the tracking noise that builds up after it)
+  assert.ok(Math.abs(traj[0] - 30) < 3 && Math.abs(traj[traj.length - 1] - h1) < 4, `path ${traj[0].toFixed(1)} -> ${traj[traj.length - 1].toFixed(1)} (planned ${h1.toFixed(1)})`);
   // the flick ends (speed below 20% of its peak, the measured definition) at (MJ_END - MJ_ON) x D after its onset
   assert.ok(Math.abs(tEnd - (MJ_END - MJ_ON) * D30) < 1e-9, `flick end ${tEnd} vs ${(MJ_END - MJ_ON) * D30}`);
   // already aimed: a small adjustment, the error at the end is mostly below the start offset (measured gain ~0.85)
@@ -266,6 +285,36 @@ await test('aim controller: flick endpoints, durations and the pre-aimed adjustm
   const adj = AIM.aimed_adjust.by_amplitude.find((r) => r.A_lo === 2);
   const gAdj = 1 - mean(e1) / 3;
   assert.ok(Math.abs(gAdj - adj.gain_p50) < 0.08, `pre-aimed gain ${gAdj} vs ${adj.gain_p50}`);
+});
+
+await test('recoil compensation: the eye follows the instrumented slope of the pros (bullet of the pull as the instrument)', () => {
+  const m = makeAimModel(AIM);
+  const rc = AIM.ballistics.recoil_compensation;
+  const iv = rc.vertical_iv_median;
+  assert.ok(iv && Math.abs(m.compV - iv.slope) < 1e-12, `compV ${m.compV}`);
+  // the least-squares slope is attenuated by the error of the reconstructed kick; the instrumented ones are not (means
+  // and medians per bullet), and the held-out matches put the slope at or above the train value
+  assert.ok(iv.slope > rc.vertical.slope && rc.vertical_iv.slope > rc.vertical.slope, 'IV slopes above the attenuated OLS slope');
+  assert.ok(Math.abs(iv.val_test.slope - iv.slope) < 0.1 && Math.abs(rc.vertical_iv.val_test.slope - rc.vertical_iv.slope) < 0.06, `val + test ${iv.val_test.slope} / ${rc.vertical_iv.val_test.slope}`);
+});
+
+await test('body: an enemy in the crosshair is noticed after the measured readiness, and the crosshair waits for it', async () => {
+  const sim = await createSim({ ctx });
+  sim.loadScenario(JSON.parse(await fs.readFile(path.join(root, 'web/data/scenarios/long_a_duel.json'), 'utf8')), { seed: 5 });
+  const w = sim.world, b = w.bodies.get(w.players[0].pid), e = w.players.find((q) => q.team !== w.players[0].team);
+  // pretend the free crosshair was looking 40 deg to the side when e appears in it: until the notice the view target is held
+  b.lastFreeAng = [w.players[0].yaw + 40, 0];
+  const p = w.players[0];
+  p.yaw = Math.atan2(e.y - p.y, e.x - p.x) * 180 / Math.PI;
+  b.onAppear(e.pid);
+  const r = b.react.get(e.pid);
+  assert.ok(r.aimed && r.notice === r.ready && r.notice > w.t, 'aimed: noticed at the readiness draw');
+  assert.ok(b.lookHold && b.lookHold.until === r.notice, 'the view target is held until the notice');
+  const R = AIM.trigger.readiness_lognormal.aimed;
+  const rs = [];
+  for (let i = 0; i < 2000; i++) rs.push(b.am.readiness(true, b.rng, 'rifle'));
+  rs.sort((a, c) => a - c);
+  assert.ok(Math.abs(rs[1000] / R.median_s - 1) < 0.1, `readiness median ${rs[1000]} vs ${R.median_s}`);
 });
 
 // ------------------------------------------------------------------ determinism and the shot path in the sim
