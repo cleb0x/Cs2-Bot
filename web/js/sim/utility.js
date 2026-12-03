@@ -12,8 +12,11 @@
 //   at (the freshest one he located, 200-2500 u away) with the hazard fitted on pros (throws.js), before and after
 //   the plant: a measured lineup landing near that enemy from where he stands, else a direct throw (line of sight);
 //   flashes pop 70% of the way, 140 u up.
-// - Retake CT: when the retake goes, each CT with a flash flashes within 2 s: at a T the team knows near the bomb,
-//   else a measured CT flash lineup near the bomb, else 380 u ahead on his path; a fire on the bomb is smoked out.
+// - After the plant [postplant, measured]: the throws that are not at a located enemy (post-plant smokes, flashes,
+//   HE, molotovs of both sides) by a hazard per kind, landing where the pro whose release point was nearest threw it
+//   (postplant.js throws). The former retake flashes (every CT with a flash within 2,200 u flashing in the 2 s after
+//   the go) and the smoke on a fire on the bomb are gone: pros' retake flashes are reactive (above), and pros did not
+//   smoke out T fires on the bomb (0 of 13; 1 of 65 CT post-plant smokes landed on a burning T molotov).
 
 import { makeThrowModel, reactiveTarget, reactiveP, teamClass, drawLineups, REACT_KINDS } from './throws.js';   // [ct-plans]
 import { viewOf } from './ctplan.js';
@@ -35,7 +38,6 @@ export class UtilityPlanner {
     this.count = {};
     this.cool = new Map();      // lineup id / key -> t of the last throw
     this.lastThrow = new Map(); // pid -> t
-    this.retakeFlash = false;
     this.execPlanned = false;
     this.stats = { thrown: 0, reactive_def: {}, why: {} };
   }
@@ -96,7 +98,7 @@ export class UtilityPlanner {
     // planned lineups whose time has come
     for (let i = 0; i < this.planned.length; i++) {
       const P = this.planned[i];
-      if (P.why === 'retake' || w.t < P.t) continue;          // retake flashes are handled in _retake
+      if (w.t < P.t) continue;
       if (w.t > P.until || planted) { this.planned.splice(i--, 1); continue; }
       const p = this._thrower(P.kind, P.L, P.pid);
       if (p && this._throw(p, P.kind, P.L, P.why)) this.planned.splice(i--, 1);
@@ -106,7 +108,7 @@ export class UtilityPlanner {
       if (!this.planned.some((q) => q.kind === 'flash' && q.why === 'execute')) this._popFlash(b.S.siteCenter[b.plan.site]);
     }
     this._reactive(TICK_DT);
-    if (planted && this.team === 'CT') this._retake(bomb);
+    if (planted && this.b.pp) this.b.pp.throws(this, bomb, TICK_DT);   // [postplant] measured post-plant throws (postplant.js)
   }
 
   // ------------------------------------------------------------------ helpers
@@ -238,45 +240,8 @@ export class UtilityPlanner {
     return this._throw(p, kind, { x: e.x, y: e.y, z: kind === 'he' ? e.z + 20 : e.z, id: null }, 'reactive');
   }
 
-  _retake(bomb) {
-    const w = this.w, R = this.b.plan.retake;
-    if (!R) return;
-    // a fire on the bomb: smoke it out
-    const fire = w.nades.knownFires(this.team).find((f) => Math.hypot(f.x - bomb.x, f.y - bomb.y) < f.rFull);
-    if (fire && w.t - (this.cool.get('ext') ?? -1e9) > 4) {
-      const cands = this._mates().filter((p) => p.utility.smoke > 0 && this._free(p) && Math.hypot(p.x - fire.x, p.y - fire.y) < 1600)
-        .sort((a, c) => Math.hypot(a.x - fire.x, a.y - fire.y) - Math.hypot(c.x - fire.x, c.y - fire.y));
-      if (cands.length && w.throwSmoke(cands[0], fire.x, fire.y, fire.z)) this.cool.set('ext', w.t);
-    }
-    if (!R.go || R.save) return;
-    if (!this.retakeFlash) {
-      this.retakeFlash = true;
-      for (const p of this._mates()) {
-        if (!(p.utility.flash > 0) || Math.hypot(p.x - bomb.x, p.y - bomb.y) > 2200) continue;
-        this.planned.push({ L: null, kind: 'flash', t: w.t + this.rng() * 2, until: w.t + 6, why: 'retake', pid: p.pid });
-      }
-    }
-    for (let i = 0; i < this.planned.length; i++) {
-      const P = this.planned[i];
-      if (P.why !== 'retake' || w.t < P.t) continue;
-      if (w.t > P.until) { this.planned.splice(i--, 1); continue; }
-      const p = w.byPid.get(P.pid);
-      if (!this._free(p) || !(p.utility.flash > 0)) continue;
-      let L = null;
-      for (const q of this.lineups) {
-        if (q.kind !== 'flash' || Math.hypot(q.x - bomb.x, q.y - bomb.y) > 1000) continue;
-        if (q.from && Math.hypot(p.x - q.from.x, p.y - q.from.y) <= FROM_R) { L = q; break; }
-      }
-      // a T the team knows near the bomb (< 5 s, within 1500 u of it): flash him (pop 70% of the way, 140 u up,
-      // with a line of sight to him); else a measured CT flash lineup near the bomb, else a pop flash ahead
-      const known = this._fresh(5).filter((e) => Math.hypot(e.x - bomb.x, e.y - bomb.y) < 1500)
-        .sort((a, c) => Math.hypot(a.x - p.x, a.y - p.y) - Math.hypot(c.x - p.x, c.y - p.y))[0];
-      if ((known && this._flashAt(p, known)) || (L ? this._throw(p, 'flash', L, 'retake') : this._popFlashFor(p, bomb))) this.planned.splice(i--, 1);
-    }
-  }
-
   // pop flash toward a known enemy: 70% (else 55%, 85%) of the way, 140 u up, line of sight from the pop to him
-  _flashAt(p, e, why = 'retake') {
+  _flashAt(p, e, why = 'reactive') {
     const w = this.w, d = Math.hypot(e.x - p.x, e.y - p.y);
     if (d < 300 || d > 1600) return false;
     for (const f of [0.7, 0.55, 0.85]) {
@@ -285,14 +250,5 @@ export class UtilityPlanner {
       return this._throw(p, 'flash', { x, y, z, id: null, spread: 30 }, why);
     }
     return false;
-  }
-
-  _popFlashFor(p, toward) {
-    const w = this.w, body = w.bodies.get(p.pid);
-    let q = body && body.path && body.pathIdx < body.path.length ? body._lookAhead(380) : null;
-    if (!q) { const d = Math.hypot(toward.x - p.x, toward.y - p.y) || 1; q = [p.x + (toward.x - p.x) / d * Math.min(380, d), p.y + (toward.y - p.y) / d * Math.min(380, d), p.z]; }
-    const z = (q[2] ?? p.z) + 180;
-    if (!w.los(p.x, p.y, this._eye(p), q[0], q[1], z, false)) return false;
-    return this._throw(p, 'flash', { x: q[0], y: q[1], z, id: null }, 'retake');
   }
 }
