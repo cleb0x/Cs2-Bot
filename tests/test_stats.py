@@ -164,3 +164,19 @@ def test_flash_rates_use_matching_denominator():
             assert 0.4 < pf["enemies_blinded_per_flash"][s] < 2.0
             assert 0.2 < pf["teammates_blinded_per_flash"][s] < 2.0
     assert fl["enemies_blinded_per_flash"] == fl["per_flash"]["all"]["enemies_blinded_per_flash"]
+
+
+def test_bomb_checks_back_world_rules():
+    """bomb_checks.json is the source of world.js DEFUSE_RANGE and of the C4 armor rule (armor never reduced)."""
+    import re
+    b = json.loads((ROOT / "web/data/stats/bomb_checks.json").read_text())
+    assert b["matches"] == {"train": 30, "val": 5, "test": 5}
+    world = (ROOT / "web/js/sim/world.js").read_text()
+    rng = float(re.search(r"DEFUSE_RANGE = (\d+(?:\.\d+)?);", world).group(1))
+    d = b["defuse"]["bomb_defused"]
+    assert d["n"] >= 90 and d["d2"][-1] <= rng < d["d2"][-1] + 1.0      # the range is the pros' upper edge
+    assert b["defuse"]["bomb_begindefuse"]["d2"][-1] <= rng
+    c = b["c4_blast"]
+    assert c["hurts"] > 100 and c["hurts_dmg_armor_gt0"] == 0
+    assert c["survivors"]["armored"] > 100 and c["survivors"]["armored_lost_armor"] == 0
+    assert c["deaths"]["total"] == c["deaths"]["T"] + c["deaths"]["CT"]
