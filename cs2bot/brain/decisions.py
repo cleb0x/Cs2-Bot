@@ -520,12 +520,14 @@ def _build_one(mid, split, force):
     meta = OUT_DIR / "ds" / f"{mid}.json"
     if not force and f.exists() and meta.exists():
         m = json.loads(meta.read_text())
-        if m.get("feature_version") == FEATURE_VERSION and m.get("call_delay") == C.CALL_DELAY_S:
+        if (m.get("feature_version") == FEATURE_VERSION and m.get("call_delay") == C.CALL_DELAY_S
+                and m.get("knowledge_version", 1) == C.KNOWLEDGE_VERSION):
             return m
     t0 = time.time()
     d = build_match(mid, split)
     f.parent.mkdir(parents=True, exist_ok=True)
-    m = dict(match=mid, split=split, feature_version=FEATURE_VERSION, call_delay=C.CALL_DELAY_S, n=0, n_contact=0)
+    m = dict(match=mid, split=split, feature_version=FEATURE_VERSION, call_delay=C.CALL_DELAY_S,
+             knowledge_version=C.KNOWLEDGE_VERSION, n=0, n_contact=0)
     if d:
         np.savez(f, **d)
         m.update(n=int(len(d["tick"])), n_contact=int(d["contact"].sum()), seconds=round(time.time() - t0, 1))

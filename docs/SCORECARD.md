@@ -402,9 +402,9 @@ The **Pro or bot?** tab plays a 25-40 s clip, drawn with the same `render.js` vi
 ## Regenerate
 
 ```
-node tools/simulate.mjs --scenario full_round_rifles --rounds 100 --seed 1 --out web/data/sim/sim_rules.json --quiet   # and the learned runs, see docs/SIM.md
+node tools/simulate.mjs --scenario full_round_rifles --rounds 100 --seed 1 --out web/data/sim/sim_rules.json --quiet   # and the learned and match runs: docs/SIM.md, docs/RESULTS.md
 node tools/scorecard.mjs
 node tools/export_sim_replays.mjs
-python tools/export_blindtest.py                     # web/data/blindtest/ (the clips the tab plays)
+python tools/export_blindtest.py --seed 20261202     # web/data/blindtest/ (the clips the tab plays; the committed seed)
 NODE_PATH=/opt/node22/lib/node_modules node tests/scorecard_smoke.mjs [--shots docs/img]
 ```

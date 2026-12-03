@@ -4,9 +4,9 @@
 
 | Tool | For | Notes |
 |---|---|---|
-| Python 3.13 | `cs2bot/`, `pytest` | A venv. `pip install -r requirements-dev.txt` (adds `pytest` to `requirements.txt`). Install torch first: CPU build `pip install torch --index-url https://download.pytorch.org/whl/cpu`, or the CUDA build for training. |
+| Python 3.13 | `cs2bot/`, `pytest` | A venv. `pip install -r requirements-dev.txt` (adds `pytest` to `requirements.txt`). Install torch first (`requirements.txt` lists it without a version, so pip keeps the build already installed): CPU build `pip install torch --index-url https://download.pytorch.org/whl/cpu`, or a CUDA or ROCm (AMD) build for training (docs/BRAIN.md, "Train it on your machine"). |
 | Node 22 | `tests/*.mjs`, `tools/*.mjs`, the simulator in Node | No npm packages are needed for the core and the non-browser tests. |
-| Playwright + Chromium | `viewer_smoke`, `sandbox_smoke`, `scorecard_smoke`, `sim_browser`, `tools/sim_stills.mjs` | `npm i -g playwright && npx playwright install chromium`, then run those tests with `NODE_PATH=$(npm root -g)`. |
+| Playwright + Chromium | `viewer_smoke`, `sandbox_smoke`, `scorecard_smoke`, `pvb_smoke`, `sim_browser`, `tools/sim_stills.mjs` | `npm i -g playwright && npx playwright install chromium`, then run those tests with `NODE_PATH=$(npm root -g)`. |
 | Dataset and awpy-data | pipeline, data tests, parity tests | Optional for the web app (its data is committed). |
 
 Everything outside git lives under one root, `CS2BOT_DATA` (default `~/cs2-data`). `cs2bot/paths.py` is the only place that
@@ -36,11 +36,16 @@ generates the LOS parity cases itself (a few seconds) when `los_cases.json` is m
 ## Running the tests
 
 ```bash
-python -m pytest tests/
-node tests/los_basic.mjs && node tests/los_parity.mjs && node tests/brain_parity.mjs && node tests/brain_api.mjs && node tests/sim_engine.mjs
-export NODE_PATH=$(npm root -g)                     # global Playwright
-node tests/viewer_smoke.mjs && node tests/sandbox_smoke.mjs && node tests/scorecard_smoke.mjs
+python -m pytest tests/ -q                          # 88 tests, under a minute with the data and warm caches (the data tests skip without it)
+export NODE_PATH=$(npm root -g)                     # global Playwright, for the six browser tests
+for t in tests/*.mjs; do echo "== $t"; node "$t" || break; done   # every node test, about 7 min on a 4-CPU machine
 ```
+
+The node tests, one file each (`node tests/<name>.mjs`): the unit and engine tests `los_basic`, `los_parity` (needs the LOS
+cases, see above), `brain_parity`, `brain_api`, `decide_parity`, `sim_engine` (`--quick` halves it), `sim_aim`,
+`sim_movement`, `sim_tplans`, `sim_ctplans`, `sim_postplant`, `sim_economy`, `sim_plan_decisions`, `pvb_engine`; the
+browser tests (Playwright) `sim_browser`, `viewer_smoke`, `sandbox_smoke`, `scorecard_smoke`, `pvb_smoke`. The browser
+tests' frame-time checks are wall-clock checks and can fail on a loaded machine (docs/SANDBOX.md, "Tests").
 
 ## Licences
 

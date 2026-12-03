@@ -27,7 +27,7 @@ Scope for now: one map (**de_dust2**) in a top-down simulator. Integration with 
 
 ## Data
 
-- Source: the Hugging Face dataset `ArnieRamesh/CounterStrike-Dataset` (CC BY-NC 4.0). It has per-match Parquet files with 64 Hz states and actions, events, and camera-view visibility for professional CS2 matches on Dust2. Raw pro demos (`.dem`) can be parsed with demoparser2 or awpy into the same shape.
+- Source: the Hugging Face dataset `ArnieRamesh/CounterStrike-Dataset` (CC BY-NC 4.0). It has per-match Parquet files with 64 Hz states and actions, events, and camera-view visibility for professional CS2 matches on Dust2. Raw pro demos (`.dem`) could be parsed with demoparser2 or awpy into the same shape later; no part of the pipeline does this yet.
 - **What each player knew.** Every training example contains only information the player could have had:
   - enemies in their field of view and line of sight, not blocked by smoke;
   - teammates' vision and hearing, after the measured callout delay (pros call everything out, about 0.8 s later; docs/BRAIN.md "TeamMemory");
@@ -54,12 +54,13 @@ Scope for now: one map (**de_dust2**) in a top-down simulator. Integration with 
   - survival chance per player.
 - Team outputs: round-win chance and a heatmap of where enemies probably are, trained against true enemy positions.
 - **Pick, don't average:** the bot samples one option instead of averaging them, and commits to it until something meaningful changes.
+- **Where it stands:** the transformer above is built and trained only as a smoke test (docs/BRAIN.md); the full training run is for a machine with a GPU. The simulator's default brain is the "Pro-stats rule brain" (docs/SIM.md): plan layers copied from pro rounds and a small model of what pros chose in the same situation, all measured.
 
 ## Body
 
-- **Movement** follows the nav mesh, uses the game's acceleration and friction, and counter-strafes before shooting.
-- **Aim:** reaction delay drawn from pro reaction times; a flick, then a correction; crosshair kept on likely angles.
-- **Shooting:** tap, burst or spray by weapon and distance, with hit chances measured from pro shots.
+- **Movement** follows the nav mesh and uses the game's acceleration and friction. How pros drive that physics (walk or run, the hold shuffle, ducking, stops before shooting, corners, peeks) is measured from their 64 Hz inputs.
+- **Aim:** a crosshair controller measured from the pros' view angles: an onset delay, a flick with measured endpoints, corrections, tracking noise and recoil compensation; the crosshair is kept on likely angles when no enemy is in sight.
+- **Shooting:** the trigger is pulled by the measured hazard of the crosshair error, kept down bullet by bullet and released as pros do; every bullet is traced from the crosshair with CS2 spread and recoil against player hitboxes and the map. There is no hit-chance table.
 
 ## World
 

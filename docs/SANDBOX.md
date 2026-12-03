@@ -47,7 +47,7 @@ Intent bars (hold, peek, push, fall back, rotate, plant, defuse) with the picked
 Players are drawn from the true state (god view); only the bot's decisions use team knowledge.
 
 ## Ask the bot
-Select a bot and move **HP** or **Bomb timer left** (**Round time left** when no bomb is planted). The round is rebuilt from the scenario start with those values, one tick is stepped, and the intent bars update at once, paused. In `ten_hp_corner` select the 10 HP CT (P5): rules brain at 15 s says hold 88% / fall back 10% / peek 1%; at 100 HP hold 97%; with 5 s left fall back 99%. The learned brain answers the same sliders (weakly). Overrides are never saved; **Clear** removes them.
+Select a bot and move **HP** or **Bomb timer left** (**Round time left** when no bomb is planted). The round is rebuilt from the scenario start with those values, one tick is stepped, and the intent bars update at once, paused. In `ten_hp_corner` select the 10 HP CT (P5): with 15 s left on the bomb the rules brain's measured model gives hold 19% and fall back 7% (the rest peek, push and rotate); at 100 HP hold 16%, fall back 7% (pros' hold and fall back differ by only 2-3 points between HP ≤ 20 and > 70 in the same situations, docs/SIM.md); with 35 s left hold 26%; with little time left the team's measured save probability rises (team plan). The learned brain answers the same sliders (weakly). These are the numbers of `tests/sandbox_smoke.mjs` on the final code. Overrides are never saved; **Clear** removes them.
 
 ## Editor (Edit button or E)
 Paused; every change restarts the round from this setup and the thoughts refresh live. Random spawns are fixed to positions once you edit.

@@ -29,6 +29,7 @@ import polars as pl
 from cs2bot.attribution import ATTRIBUTION
 from cs2bot.data import load as L
 
+from .build_movement import VERSION as MOVE_VERSION
 from .common import ASSETS, OUT_DIR, PROC, ROOT, WEAPONS, CATS, quantiles
 from .navplaces import NavPlaces
 
@@ -96,6 +97,9 @@ def extract_match(mid: str, split: str, NP: NavPlaces) -> dict:
     if not f.exists():
         raise FileNotFoundError(f"{f}: run python -m cs2bot.stats.build_movement first (it fills the movement cache)")
     d = dict(np.load(f, allow_pickle=False))
+    if int(d.get("version", -1)) != MOVE_VERSION:   # e.g. a v1 cache that lost 0312516b8d rounds 3-18 (build_movement.py)
+        raise RuntimeError(f"{f}: movement cache version {int(d.get('version', -1))}, not {MOVE_VERSION}; "
+                           "run python -m cs2bot.stats.build_movement first (it rebuilds the movement cache)")
     rounds = L.rounds(mid)
     rinfo = {int(r[0]): r for r in d["rinfo"]}
     rounds = rounds[rounds.round_idx.isin(list(rinfo))].reset_index(drop=True)
@@ -156,11 +160,12 @@ def load_match(mid: str, split: str, NP: NavPlaces, use_cache: bool = True) -> d
     if use_cache and f.exists():
         with open(f, "rb") as fh:
             dd = pickle.load(fh)
-        if dd.get("version") == VERSION:
+        # the extraction is keyed on the movement cache it was made from, so a rebuilt movement cache rebuilds it too
+        if dd.get("version") == VERSION and dd.get("move_version") == MOVE_VERSION:
             return dd
     t0 = time.time()
     dd = extract_match(mid, split, NP)
-    dd["version"] = VERSION
+    dd["version"], dd["move_version"] = VERSION, MOVE_VERSION
     with open(f, "wb") as fh:
         pickle.dump(dd, fh, protocol=4)
     print(f"  {mid} [{split}] {len(dd['rounds'])} rounds, {time.time() - t0:.1f} s", flush=True)

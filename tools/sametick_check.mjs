@@ -1,4 +1,4 @@
-// Same-tick shots: who shoots first when shots of both sides fall in one 64 Hz tick (docs/SIM.md "Correctness pass").
+// Same-tick shots: who shoots first when shots of both sides fall in one 64 Hz tick (docs/SIM.md "Pass history": the correctness pass, PR #29).
 //   node tools/sametick_check.mjs --rounds 300 --seed 1 [--scenario full_round_rifles] [--root <checkout>]
 // Runs rule-brain rounds (round i uses seed + i, as tools/simulate.mjs) and counts, per tick:
 //   - mutual exchanges: two enemies whose bodies both decided to fire at each other on that tick, and which of them

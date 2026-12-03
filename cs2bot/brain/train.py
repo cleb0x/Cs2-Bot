@@ -54,6 +54,8 @@ SMOKE = dict(
 
 
 def pick_device(want: str | None = None) -> torch.device:
+    """'auto': cuda > mps > cpu. ROCm builds of PyTorch present an AMD GPU through the torch.cuda API, so an AMD GPU is
+    'cuda' here too (torch.version.hip is set; device_info() logs which backend ran)."""
     if want and want != "auto":
         return torch.device(want)
     if torch.cuda.is_available():
@@ -142,9 +144,20 @@ def merge(base: dict, over: dict) -> dict:
     return out
 
 
+def device_info(device: torch.device) -> dict:
+    """What the run trained on, for log.jsonl and summary.json: the GPU's name and 'cuda <version>' or 'rocm <HIP
+    version>' (an AMD GPU under a ROCm build is device 'cuda' too), else the device type."""
+    if device.type == "cuda":
+        hip = getattr(torch.version, "hip", None)
+        return dict(device_name=torch.cuda.get_device_name(device),
+                    backend=f"rocm {hip}" if hip else f"cuda {torch.version.cuda}")
+    return dict(device_name=device.type, backend=device.type)
+
+
 def choose_amp_dtype(pref, device):
     """AMP dtype: 'bf16' / 'fp16' force one; 'auto' uses bf16 only on GPUs with native bf16 (compute capability
-    >= 8.0) and fp16 with GradScaler below that (Pascal/Volta/Turing, where bf16 would only be emulated)."""
+    >= 8.0) and fp16 with GradScaler below that (Pascal/Volta/Turing, where bf16 would only be emulated). Under ROCm
+    the capability is the GPU's gfx architecture (e.g. gfx1100 -> 11.0), so current AMD GPUs get bf16."""
     if pref == "bf16":
         return torch.bfloat16
     if pref == "fp16":
@@ -174,7 +187,7 @@ def train(cfg: dict, device_name: str | None = None) -> dict:
     tr = S.load(cfg["data_dir"], cfg["train_splits"], cfg.get("train_matches"), cfg.get("max_train_samples"), cfg["seed"])
     va = S.load(cfg["data_dir"], cfg["val_split"], cfg.get("val_matches"), cfg.get("max_val_samples"), cfg["seed"])
     log(dict(event="data", train=len(tr["tick"]), val=len(va["tick"]), train_matches=tr["match_ids"],
-             val_matches=va["match_ids"], device=str(device), load_s=round(time.time() - t_start, 1)))
+             val_matches=va["match_ids"], device=str(device), **device_info(device), load_s=round(time.time() - t_start, 1)))
     stats = S.norm_stats(tr)
     np.savez(out / "norm.npz", **stats)
     freq = S.class_freq(tr["intent"][tr["own_alive"]], len(C.INTENTS))
@@ -296,7 +309,7 @@ def train(cfg: dict, device_name: str | None = None) -> dict:
     summary = dict(stop_reason=stop_reason, steps=step, best_val=best, best_step=best_step, initial_val=v0,
                    train_minutes=round((time.time() - t_train) / 60, 2), params=n_params(model),
                    ms_per_batch_median=round(1000 * float(np.median(batch_times)), 1) if batch_times else None,
-                   batch_size=bs, device=str(device), train_samples=n, val_samples=len(va["tick"]),
+                   batch_size=bs, device=str(device), **device_info(device), train_samples=n, val_samples=len(va["tick"]),
                    samples_per_s=round(bs / float(np.median(batch_times)), 1) if batch_times else None,
                    threads=torch.get_num_threads(), history=hist)
     (out / "summary.json").write_text(json.dumps(summary, indent=1))
@@ -309,7 +322,7 @@ def main(argv=None) -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--config", default=None, help="JSON file merged over the defaults")
     ap.add_argument("--smoke", action="store_true", help="short CPU smoke preset (max 7 min of training)")
-    ap.add_argument("--device", default="auto", help="auto | cpu | cuda | mps")
+    ap.add_argument("--device", default="auto", help="auto | cpu | cuda | mps (an AMD GPU under a ROCm build of PyTorch is cuda)")
     ap.add_argument("--out", default=None)
     ap.add_argument("--data-dir", default=None)
     ap.add_argument("--max-minutes", type=float, default=None)
