@@ -774,11 +774,12 @@ export class Body {
     return { p: 1 - Math.exp(-lam * DT), s };
   }
 
-  // the view at the moment s of this tick (0 = the previous tick's view, 1 = this tick's)
+  // the view at the moment s of this tick (0 = the previous tick's view, 1 = this tick's); s also orders the tick's
+  // shots of all players (world.js step: CS2 resolves them by their sub-tick time)
   _subtickView(s) {
     const p = this.p, pv = this.prevView;
     if (!pv) return null;
-    return { yaw: wrap(pv.yaw + s * wrap(p.yaw - pv.yaw)), pitch: pv.pitch + s * (p.pitch - pv.pitch) };
+    return { yaw: wrap(pv.yaw + s * wrap(p.yaw - pv.yaw)), pitch: pv.pitch + s * (p.pitch - pv.pitch), s };
   }
 
   // a living teammate on the line of sight from the eye along the view, closer than the target

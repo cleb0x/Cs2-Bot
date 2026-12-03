@@ -5,8 +5,9 @@
 //   w.players, w.bomb, w.smokes, w.t, w.over, w.winner, w.reason, w.events (replay vocabulary)
 //
 // Tick order: smokes -> grenades (throws, flashes, HE, fires) -> perception (seen pairs every `perceptionEvery` ticks, sounds, team memories) ->
-// brains -> bodies (aim, steering, trigger) -> movement -> actions (fire, reload, plant, defuse) -> bomb clock
-// -> round end. Everything random draws from seeded streams, players are processed in pid order.
+// brains -> bodies (aim, steering, trigger) -> movement -> actions (reload, switch, plant / defuse state) -> the tick's
+// shots in the order of their sub-tick moment -> plant / defuse completion, bomb pickup -> bomb clock -> round end.
+// Everything random draws from seeded streams; apart from the shots, players are processed in pid order.
 //
 // Hooks for other drivers (used by recorded.js, Pros vs bots; all optional, unset = normal play):
 //   p.driver = { move(p), act(p) }   replaces the movement and action steps of that player (e.g. a recorded pro)
@@ -62,6 +63,7 @@ export class World {
       setup: root.fork('setup'), combat: root.fork('combat'), body: root.fork('body'),
       T: root.fork('brainT'), CT: root.fork('brainCT'), misc: root.fork('misc'),
     };
+    this.rng.order = root.fork('order');   // tie-break of shots at the same moment within a tick (and recorded drivers)
     this.perceptionEvery = opts.perceptionEvery ?? 2;
     this.tick = 0;
     this.t0 = scenario.t ?? 0;
@@ -231,7 +233,21 @@ export class World {
     for (const p of living) { const b = this.bodies.get(p.pid); if (b) b.update(DT); }
     for (const p of living) { if (p.driver) p.driver.move(p); else this._move(p); }
     for (const p of living) this._gunStep(p);
-    for (const p of living) if (p.alive) { if (p.driver) p.driver.act(p); else this._act(p); }
+    // actions: reloads, switches and the plant / defuse state in pid order; then the shots of this tick in the order of
+    // their moment within the tick (CS2 sub-tick: the body gives each shot its moment, body.js _subtickView), so a
+    // player hit by an earlier shot that kills him does not fire; then plant / defuse completions and bomb pickups
+    const shots = [];
+    for (const p of living) {
+      if (!p.alive) continue;
+      if (p.driver) shots.push({ p, s: this.rng.order(), k: 0, drv: true });     // a recorded player's tick: moment unknown
+      else { const sh = this._act(p); if (sh) shots.push(sh); }
+    }
+    if (shots.length > 1) { for (const sh of shots) sh.k = this.rng.order(); shots.sort((a, b) => a.s - b.s || a.k - b.k); }
+    for (const sh of shots) {
+      if (!sh.p.alive) continue;
+      if (sh.drv) sh.p.driver.act(sh.p); else this.fire(sh.p, sh.target);
+    }
+    for (const p of living) if (p.alive && !p.driver) this._actEnd(p);
     this._bombClock();
     if (this.endRule) this.endRule(this); else this._checkEnd();
     for (const h of this.hooks) h(this);
@@ -378,11 +394,16 @@ export class World {
       const w = this.weapon(p);
       p.scoped = !!(o.scope && w && w.max_speed_alt && w.max_speed_alt < w.max_speed);
     }
-    // plant / defuse
+    // plant / defuse (started, kept or stopped; completed in _actEnd after the shots)
     this._plantDefuse(p, o);
-    // fire
-    if (o && o.fire != null && !p.planting && !p.defusing) this.fire(p, o.fire);
-    // bomb pickup
+    // the shot of this tick, if any, at its moment within the tick (resolved in World.step)
+    if (o && o.fire != null && !p.planting && !p.defusing) return { p, target: o.fire, s: o.fireView && o.fireView.s != null ? o.fireView.s : 1, k: 0 };
+    return null;
+  }
+
+  // after the shots of the tick: plant / defuse completion, bomb pickup, the carried bomb follows its carrier
+  _actEnd(p) {
+    this._plantDefuseDone(p);
     if (this.bomb.state === 'dropped' && p.team === 'T' &&
         (p.x - this.bomb.x) ** 2 + (p.y - this.bomb.y) ** 2 <= PICKUP_RANGE ** 2 && Math.abs(p.z - this.bomb.z) < 64) {
       p.has_bomb = true; this.bomb.state = 'carried'; this.bomb.carrier = p.pid;
@@ -406,11 +427,7 @@ export class World {
       const site = this.ctx.spots.plantSite(p.x, p.y, p.z);
       if (site) {
         if (!p.planting) { p.planting = 1; p.plant_start = this.t; this.pendingSounds.push({ pid: p.pid, x: p.x, y: p.y, z: p.z, kind: 'plant' }); }
-        if (this.t - p.plant_start >= rules.plantTime - 1e-9) {
-          p.planting = 0; p.has_bomb = false;
-          Object.assign(this.bomb, { state: 'planted', x: p.x, y: p.y, z: p.z, site, planted_t: this.t, carrier: null });
-          this.emit({ type: 'plant', pid: p.pid, x: Math.round(p.x), y: Math.round(p.y), z: Math.round(p.z), site });
-        }
+        p.plant_site = site;
         return;
       }
     }
@@ -424,15 +441,26 @@ export class World {
       }
       // the defuse is audible (step radius, docs/SIM.md): one sound per second
       if (((this.tick - Math.round(p.defuse_start * 64)) % 64) === 0) this.pendingSounds.push({ pid: p.pid, x: p.x, y: p.y, z: p.z, kind: 'defuse' });
-      if (this.t - p.defuse_start >= p.defuse_needed - 1e-9) {
-        p.defusing = 0;
-        this.bomb.state = 'defused'; this.bomb.defuser = null;
-        this.emit({ type: 'defuse', pid: p.pid, x: Math.round(this.bomb.x), y: Math.round(this.bomb.y), z: Math.round(this.bomb.z), site: this.bomb.site });
-        this._end('CT', 'bomb_defused');
-      }
       return;
     }
     if (p.defusing) { p.defusing = 0; p.defuse_start = null; if (this.bomb.defuser === p.pid) this.bomb.defuser = null; }
+  }
+
+  // a plant or defuse held long enough completes at the end of the tick, after the tick's shots (a planter or defuser
+  // killed by one of them never completes)
+  _plantDefuseDone(p) {
+    if (p.planting && this.t - p.plant_start >= this.rules.plantTime - 1e-9) {
+      const site = p.plant_site;
+      p.planting = 0; p.has_bomb = false;
+      Object.assign(this.bomb, { state: 'planted', x: p.x, y: p.y, z: p.z, site, planted_t: this.t, carrier: null });
+      this.emit({ type: 'plant', pid: p.pid, x: Math.round(p.x), y: Math.round(p.y), z: Math.round(p.z), site });
+    }
+    if (p.defusing && this.bomb.state === 'planted' && this.t - p.defuse_start >= p.defuse_needed - 1e-9) {
+      p.defusing = 0;
+      this.bomb.state = 'defused'; this.bomb.defuser = null;
+      this.emit({ type: 'defuse', pid: p.pid, x: Math.round(this.bomb.x), y: Math.round(this.bomb.y), z: Math.round(this.bomb.z), site: this.bomb.site });
+      this._end('CT', 'bomb_defused');
+    }
   }
 
   // Fire the active weapon at target pid (or null = no target). Returns true when a shot was fired.

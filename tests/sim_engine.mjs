@@ -380,6 +380,48 @@ await test('C4 blast: armor halves the health damage whatever its amount and is 
   }
 });
 
+// ------------------------------------------------------------------ same-tick shots resolve by their sub-tick moment
+// CS2 orders the shots of a tick by their time within the tick. Two AWPers on Long A, each certain to kill with his shot,
+// fire on the same tick at drawn moments s_T, s_CT (fireView.s, body.js _subtickView): the earlier shot kills and the
+// later shooter never fires, whatever the pids; over the trials each side wins about half (the former pid order gave
+// every such exchange to the lower pid, i.e. to the T side in every shipped scenario).
+await test('same-tick shots: the earlier sub-tick moment fires first, whatever the pid; both sides win about half', async () => {
+  const rng = makeRng(99);
+  const wins = { T: 0, CT: 0 };
+  let killed = 0, both = 0;
+  const N = 40;
+  for (let k = 0; k < N; k++) {
+    const tLow = k % 2 === 0;                       // half the trials with the T on the lower pid
+    const sc = { name: 'duel', t: 30, players: [
+      { pid: tLow ? 0 : 1, team: 'T', x: 1290, y: 1233, z: 2, weapon_id: 9, armor: 100, helmet: true },
+      { pid: tLow ? 1 : 0, team: 'CT', x: 1290, y: 1433, z: 3, weapon_id: 9, armor: 100, helmet: true }] };
+    const w = new World(ctx, sc, { seed: 1 + k });
+    w.brainList = [];
+    const s = { T: rng(), CT: rng() };
+    const FIRE = 3;
+    for (const p of w.players) {
+      const o = w.players.find((q) => q !== p);
+      const ez = w.eye(p);
+      p.yaw = Math.atan2(o.y - p.y, o.x - p.x) * 180 / Math.PI;
+      p.pitch = -Math.atan2(o.z + 48 - ez, Math.hypot(o.x - p.x, o.y - p.y)) * 180 / Math.PI;   // the chest
+      const yaw = p.yaw, pitch = p.pitch;
+      w.bodies.set(p.pid, { p, cmd: {}, pathAreas: null, out: { wx: 0, wy: 0, mode: 'run', fire: null, fireView: null, scope: true },
+        update() { const f = w.tick === FIRE; this.out.fire = f ? o.pid : null; this.out.fireView = f ? { yaw, pitch, s: s[p.team] } : null; this.out.scope = true; },
+        onAppear() {}, onHurt() {}, onFlash() {}, onNadePerceived() {}, shotIndexInPull: () => 1, debug: () => null });
+    }
+    while (!w.over && w.tick < FIRE + 2) w.step();
+    const fires = w.events.filter((e) => e.type === 'fire');
+    const first = w.players.find((p) => p.team === (s.T < s.CT ? 'T' : 'CT')), second = w.players.find((p) => p !== first);
+    assert.equal(fires[0].pid, first.pid, `trial ${k}: the shot at s ${Math.min(s.T, s.CT).toFixed(3)} resolves first (pids ${w.players.map((p) => p.team + p.pid)})`);
+    if (!second.alive) {
+      killed++; wins[first.team]++;
+      assert.equal(second.stats.shots, 0, `trial ${k}: the later shooter, killed by the earlier shot, does not fire`);
+    } else { both++; assert.equal(second.stats.shots, 1, `trial ${k}: the earlier shot missed, so the later shooter fires`); }
+  }
+  console.log(`     ${N} same-tick AWP exchanges (pids alternated): the earlier moment fired first in all; it killed in ${killed} (won by T ${wins.T}, CT ${wins.CT}), missed in ${both} (both fired)`);
+  assert.ok(killed >= N / 2 && wins.T >= 0.25 * killed && wins.CT >= 0.25 * killed);
+});
+
 // ------------------------------------------------------------------ learned-brain defuse (one defuse range: world.js inDefuseRange)
 // The adapter, the body and the world share the range (the sharp 62 u edge of the pro defuses). With the model's pick
 // fixed to 'defuse', a lone CT with a kit defuses from 45, 56 and 61 u (the former body rule of 50 u left him standing
