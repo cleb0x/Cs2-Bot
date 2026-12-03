@@ -36,9 +36,9 @@ generates the LOS parity cases itself (a few seconds) when `los_cases.json` is m
 ## Running the tests
 
 ```bash
-python -m pytest tests/ -q                          # 88 tests, about 4 min with the data (the data tests skip without it)
+python -m pytest tests/ -q                          # 88 tests, under a minute with the data and warm caches (the data tests skip without it)
 export NODE_PATH=$(npm root -g)                     # global Playwright, for the six browser tests
-for t in tests/*.mjs; do echo "== $t"; node "$t" || break; done   # every node test, about 15 min on a 4-CPU machine
+for t in tests/*.mjs; do echo "== $t"; node "$t" || break; done   # every node test, about 7 min on a 4-CPU machine
 ```
 
 The node tests, one file each (`node tests/<name>.mjs`): the unit and engine tests `los_basic`, `los_parity` (needs the LOS
