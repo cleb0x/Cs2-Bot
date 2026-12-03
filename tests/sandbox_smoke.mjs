@@ -33,6 +33,16 @@ const errors = [], results = [];
 const check = (name, ok, info = '') => { results.push({ name, ok: !!ok, info }); console.log(`${ok ? 'PASS' : 'FAIL'}  ${name}${info ? '  ' + info : ''}`); };
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
+// the Thoughts card's team plan (no browser needed): an entry predicted beyond the round's end (tplan.js searches up to
+// 200 s) reads 'no entry predicted'
+{
+  const { teamPlan } = await import('../web/js/sandbox/thoughts.js');
+  const P = (o) => teamPlan('T', { plan: { name: 'pro round', site: 'B', phase: 'default', ...o } }, 115);
+  check('thoughts: no entry predicted beyond the round; a predicted or done entry is shown',
+    / no entry predicted$/.test(P({ arrive: 200.9 })) && /entry predicted at 75\.9 s$/.test(P({ arrive: 75.9 })) && /on the site at 80\.2 s$/.test(P({ entered: 80.2 })),
+    P({ arrive: 200.9 }));
+}
+
 async function open(ctxOpts = {}, init) {
   const ctx = await browser.newContext({ viewport: { width: 1500, height: 1000 }, ...ctxOpts });
   if (init) await ctx.addInitScript(init);
