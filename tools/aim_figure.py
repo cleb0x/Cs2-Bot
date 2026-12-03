@@ -7,7 +7,9 @@ Panels:
      rifles standing / moving and pistols standing.
   2. Crosshair error to the head at the first shot of an engagement by distance: pro (aim.json shots) vs bot (the
      simulator summary's aim block), median with the 25-75% band.
-  3. Rifle hit rate by shot index within the trigger pull: pro (actual hits of the replay population) vs bot.
+  3. Rifle hit rate by shot index within the trigger pull: bot (target visible, within 10 deg of the crosshair) vs the
+     same pro population (combat.json hit_prob_by_bullet), with the replay population (any enemy within 10 deg of the
+     view, visible or not) for reference.
   4. The trigger checked on the pros' own crosshair trajectories (val + test appearances, aim.json trigger.check): the
      head error at the first shot, pro vs the fitted trigger hazard vs a trigger at the measured time wherever the
      crosshair is (the previous bots' rule).
@@ -123,7 +125,7 @@ def main():
     style(ax, "Trigger on the pros' own crosshair paths", "quantile (%)", "head error at the first shot (°, log)")
     ax.legend(fontsize=7, frameon=False, loc="upper left", ncol=1)
 
-    fig.text(0.01, 0.01, f"Pro: 40 annotated matches (aim.json). Bot: {sim.get('rounds')} rounds of {sim.get('scenario')} ({Path(args.sim).name}), rule brains.",
+    fig.text(0.01, 0.01, f"Pro: 40 annotated matches (aim.json; the bullet panel's visible-target curve: combat.json hit_prob_by_bullet, killing shots included). Bot: {sim.get('rounds')} rounds of {sim.get('scenario')} ({Path(args.sim).name}), rule brains.",
              fontsize=8, color=INK2)
     fig.tight_layout(rect=(0, 0.04, 1, 1))
     fig.savefig(args.out, facecolor="white")

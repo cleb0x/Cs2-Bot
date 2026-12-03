@@ -15,8 +15,8 @@
 //     scatter (aim.json aimed_adjust, scatter in units at the target);
 //  2. primary flick: a minimum-jerk submovement whose duration follows the measured law in the amplitude and whose
 //     endpoint is one of the measured pro flicks of about the same amplitude (gain along the movement and the
-//     perpendicular error, relative to the aim point: aim.json flick.endpoint_samples, train); that endpoint has the
-//     tracking noise of the moment in it, so the flick carries none and the noise process starts again from it;
+//     perpendicular error, relative to the aim point: aim.json flick.endpoint_samples, train), its error shrunk in
+//     quadrature by the tracking noise that the measured endpoint carries and the controller adds;
 //  3. corrections: after the measured gap, if the error left is above the player's correction threshold (drawn from
 //     the measured share of flicks corrected by the error left), a corrective submovement with the measured gain;
 //  4. tracking: between submovements the crosshair keeps its residual offset from the aim point, plus a smooth
@@ -138,14 +138,16 @@ export function makeAimModel(aim) {
     endpoint: (A, rng, ouSd = 0) => {
       if (eps) {
         // one of the measured pro flicks nearest in amplitude (aim.json flick.endpoint_samples: the joint gain and
-        // perpendicular error at the end, relative to the aim point). The measured endpoint has the tracking noise of
-        // that moment in it, so the flick carries no noise of its own and the noise process starts again from the
-        // endpoint (update: quiet movement)
+        // perpendicular error at the end, relative to the aim point). The measured endpoint has the pro's tracking
+        // noise of that moment in it and the controller adds its own, so the sample's error is shrunk by the noise in
+        // quadrature (its expected share 2 sd^2 of the squared error); the noise process itself runs on unchanged
         let lo = 0, hi = eps.length;
         while (lo < hi) { const mid = (lo + hi) >> 1; if (eps[mid][0] < A) lo = mid + 1; else hi = mid; }
         const a = Math.max(0, Math.min(eps.length - EPK, lo - (EPK >> 1)));
         const [, g, pp] = eps[a + Math.floor(rng() * Math.min(EPK, eps.length))];
-        return { gain: g, perp: pp, quiet: true };
+        const dh = A * (1 - g), d2 = dh * dh + pp * pp;
+        const k = d2 > 1e-12 ? Math.sqrt(Math.max(0, 1 - 2 * ouSd * ouSd / d2)) : 0;
+        return { gain: 1 - k * (1 - g), perp: k * pp };
       }
       const along = Math.sqrt(Math.max(0, (tableAt(rows, A, 'gain_sd') * A) ** 2 - ouSd * ouSd));
       const perp = Math.sqrt(Math.max(0, tableAt(rows, A, 'perp_sd_deg') ** 2 - ouSd * ouSd));
@@ -265,9 +267,9 @@ export class AimController {
   _plan(t, h, v, primary) {
     const A = Math.hypot(h, v);
     const m = this.m, rng = this.rng;
-    let gain, perp, quiet = false;
+    let gain, perp;
     if (primary === 'adjust') ({ gain, perp } = m.adjust(A, this.dist, rng, m.noiseSdAt(this.dist)));
-    else if (primary) ({ gain, perp, quiet = false } = m.endpoint(A, rng, m.noiseSdAt(this.dist)));
+    else if (primary) ({ gain, perp } = m.endpoint(A, rng, m.noiseSdAt(this.dist)));
     else { gain = m.corrGain(rng); perp = 0; }
     const ux = A > 1e-6 ? h / A : 1, uy = A > 1e-6 ? v / A : 0;
     // end offset: (1 - gain) of the start offset along it, plus the perpendicular scatter
@@ -275,7 +277,7 @@ export class AimController {
     const D = m.duration(A, rng);
     // the measured onset is where the speed passes 20 deg/s (about 10% of the peak): start the curve MJ_ON earlier
     const t0 = t - MJ_ON * D;
-    this.mv = { t0, D, h0: h, v0: v, h1: th, v1: tv, quiet };
+    this.mv = { t0, D, h0: h, v0: v, h1: th, v1: tv };
     if (this.log) this.log.push({ t, A, gain, perp, D, primary });
     return t0 + MJ_END * D;
   }
@@ -336,13 +338,10 @@ export class AimController {
         this.rh = mv.h1; this.rv = mv.v1; this.mv = null;
         this.nextCheck = t + m.corrGap(this.rng());
         this.recheck = t + 1.0;
-        // a measured endpoint has the noise of that moment in it: the noise process starts again from it
-        if (mv.quiet) for (let a = 0; a < 4; a++) z[a] = 0;
       }
-      // the noise builds up only once the movement is over (submovements carry their own endpoint scatter); none
-      // during a flick to a measured endpoint (quiet)
-      const f = Math.max(0, Math.min(1, s)), fn = mv.quiet ? 0 : f;
-      return { h: h + this.oh * fn - m.lagTau * omegaH * f, v: v + this.ov * fn };
+      // the noise builds up only once the movement is over (submovements carry their own endpoint scatter)
+      const f = Math.max(0, Math.min(1, s));
+      return { h: h + this.oh * f - m.lagTau * omegaH * f, v: v + this.ov * f };
     }
     if (t >= this.nextCheck) {
       if (Math.hypot(this.rh, this.rv) > this.thr) this._plan(t, this.rh, this.rv, false);
