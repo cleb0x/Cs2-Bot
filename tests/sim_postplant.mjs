@@ -133,6 +133,34 @@ await test('T copy: at the plant each T copies one of the k pro Ts of the site n
   assert.ok(checked > 0);
 });
 
+await test('the hold history runs from the round\'s start: at the plant it covers the last 2 s, so holding() is defined at once', async () => {
+  // the pros' online hold (build_postplant.py online_hold) runs over the whole round; when the history began at the plant
+  // nobody was holding for its first 2 s, and the approach and T leave hazards could not fire then
+  const sc = await scenario('full_round_rifles');
+  const H0 = ctx.postplant.hold.window_s;
+  let planted = 0, players = 0, holding = 0;
+  for (let seed = 1; seed <= 40 && planted < 3; seed++) {
+    const sim = await createSim({ ctx });
+    sim.loadScenario(sc, { seed });
+    const w = sim.world;
+    while (!w.over && w.t < 200 && w.bomb.state !== 'planted') sim.step(1);
+    if (w.bomb.state !== 'planted' || w.over) continue;
+    planted++;
+    sim.step(9);   // past the next 8 Hz team layer of both brains
+    for (const b of w.brainList) {
+      for (const pid of b.pids) {
+        const p = w.byPid.get(pid);
+        if (!p.alive) continue;
+        const H = b.pp.hist.get(pid);
+        assert.ok(H && H[0] <= w.t - H0 + 1e-6, `${b.team} ${pid}: history from ${H && H[0]} at t ${w.t}`);
+        players++; holding += b.pp.holding(p);
+      }
+    }
+  }
+  console.log(`     ${planted} plants: ${players} players with 2 s of history at the plant, ${holding} of them holding`);
+  assert.ok(planted > 0 && players > 0);
+});
+
 await test('pros reweighted to the bots\' alive counts at the plant (thin cells pool the same CT count)', async () => {
   const z = { never: 0, save: 0, defused: 0, exploded: 0, ct_killed: 0, deaths_T: 0, deaths_CT: 0 };
   const byAlive = { '2-3': { ...z, n: 10, never: 0.5 }, '2-4': { ...z, n: 2, never: 1 }, '1-3': { ...z, n: 4, never: 0.25 } };

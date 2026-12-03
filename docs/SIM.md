@@ -50,7 +50,7 @@ node tools/decisions_report.mjs --rounds 100 --seed 1 [--root <checkout of the '
 /home/user/cs2-venv/bin/python -m cs2bot.stats.build_ctplans --jobs 2            # web/data/stats/ctplans.json (2 min cached, 7 min fresh)
 node tests/sim_ctplans.mjs                                                        # 14 CT plan / throw tests, about 15 s
 /home/user/cs2-venv/bin/python -m cs2bot.stats.build_postplant --jobs 2          # web/data/stats/postplant.json (2 min cached; then build_retake)
-node tests/sim_postplant.mjs                                                      # 9 post-plant / retake / defuse tests, about 60 s
+node tests/sim_postplant.mjs                                                      # 10 post-plant / retake / defuse tests, about 60 s
 node tools/postplant_check.mjs --rounds 150 --seed 1 --out check.json [--summary-out runner.json] [--root <checkout>]
 node tools/sim_compare.mjs web/data/sim/sim_rules.json                           # realism targets + heatmap correlations
 node tools/sim_timeline.mjs web/data/sim/sim_rules.json                          # deaths by phase, alive at the plant vs pros
@@ -1092,7 +1092,7 @@ The owner: "skip the most probability tables that isnt needed and can be done wi
 /home/user/cs2-venv/bin/python -m cs2bot.stats.build_postplant --jobs 2   # web/data/stats/postplant.json (2 min; the first run extracts the defuse attempts, 1 min)
 /home/user/cs2-venv/bin/python -m cs2bot.stats.build_retake --jobs 2      # retake.json with the new need (2.5 min), then
 /home/user/cs2-venv/bin/python -m cs2bot.stats.compare_saves --jobs 2     # save_models.json (4.5 min)
-node tests/sim_postplant.mjs                                                # 9 tests, about 60 s
+node tests/sim_postplant.mjs                                                # 10 tests, about 60 s
 node tools/postplant_check.mjs --rounds 150 --seed 1|151 --quiet --out check_s1.json --summary-out run_s1.json [--root <before checkout>]
 /home/user/cs2-venv/bin/python -m cs2bot.stats.postplant_figure --before run_b*.json --after run_a*.json \
     --before-check check_b*.json --after-check check_a*.json            # docs/img/sim_postplant.png
@@ -1115,7 +1115,7 @@ node tools/postplant_check.mjs --rounds 150 --seed 1|151 --quiet --out check_s1.
 
 **Proxies and choices that are not measurements.** The hold rule (2 s, 150 u), "in" (600 u), the defuse population (200 u), the approach event (reach 600 u, or die after the path fell by 300 u), the last-departure event (never 50 u closer, ≥ 400 u farther), the after-entry window (1,200 u) and the tap length (< 1 s) are event definitions shared by pros and bots, chosen once and not tuned. The weight 2 of height differences in the nearest-pro copies is the CT plan layer's. A defuse, once started, is kept until done or death (no measured abort; Known gaps). The urgent move through known fires for a retaking CT (left < need + 2 s) and the Ts' stop-the-defuse push (a CT known < 1.5 s old within 140 u of the bomb) remain hand-set triggers (Known gaps). The forced defuse intent of a CT whose start hazard fired is the commitment of that measured start, not a clock rule.
 
-**No wallhack.** `tests/sim_postplant.mjs` proxies every enemy player during the brains' ticks after the plant (b_retake_2v3 seeds 1-2, the planted full rounds seeds 2 and 7): every read of an enemy's position, HP, weapon or defuse state happened while his team saw him (13,446 brain ticks after the plant, 188 reads); the one-defuser rule reads only the own team's `defusing`.
+**No wallhack.** `tests/sim_postplant.mjs` proxies every enemy player during the brains' ticks after the plant (b_retake_2v3 seeds 1-2, the planted full rounds seeds 2 and 7): every read of an enemy's position, HP, weapon or defuse state happened while his team saw him (17,920 brain ticks after the plant, 334 reads); the one-defuser rule reads only the own team's `defusing`.
 
 ### Validation: post-plant, bots against pros
 
@@ -1184,7 +1184,7 @@ The matches agree with the 300 rounds: the CT savers now survive the lost rounds
 
 **Mechanisms on held-out pro data** (every fit on the 30 train matches; the details are in the table of mechanisms above): the approach hazard −0.0950 against −0.1075 for a constant and −0.1067 for the former go rule (val + test log-likelihood per 0.25 s sample, 51 events); the defuse start −0.2324 against −0.2794 and −0.2478 (33 starts); the T leave hazard −0.0098 against −0.0136 and −0.0133 (21 departures); the T post-plant copy (k = 10) energy score at +5 / +10 / +20 / +30 s on test 251 / 376 / 558 / 862 u against 459 / 569 / 655 / 936 u for the former spot rule; the savers' copies 554 u (T, against 2,178 u for the spawn box) and 787 u (CT, against 1,766 u for the former anchors); the closing speed 161 u/s (val 173, test 168); the retake need through `retake.json` (val + test log-loss 0.358 against 0.634 for the base rate); post-plant smoke −0.0157 against −0.0164 (14 events).
 
-**Determinism, knowledge, cost.** `tests/sim_postplant.mjs` (9 tests): the same seed gives the same round, the no-wallhack proxy above, and the rule-brain cost after the plant 0.04-0.11 ms per tick (5,760 ticks, b_retake_2v3; the range of the runs on the shared machine); the full suite of node and Python tests passes (Tests).
+**Determinism, knowledge, cost.** `tests/sim_postplant.mjs` (10 tests): the same seed gives the same round, the hold history covers the last 2 s at the plant, the no-wallhack proxy above, and the rule-brain cost after the plant 0.04-0.11 ms per tick (5,760 ticks, b_retake_2v3; the range of the runs on the shared machine); the full suite of node and Python tests passes (Tests).
 
 The figure (`docs/img/sim_postplant.png`): T and CT positions after the plant (pros, bots before, bots after, with r), the retake start and the time left at the completed defuses' start as cumulative shares, and the outcomes of the planted rounds with a CT alive against the pros and the pros at the bots' alive counts.
 
