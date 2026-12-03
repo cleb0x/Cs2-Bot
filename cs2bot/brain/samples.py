@@ -22,6 +22,8 @@ def split_matches(data_dir, split, matches=None) -> list[str]:
     man = manifest(data_dir)
     if man.get("feature_version") != C.FEATURE_VERSION:
         raise SystemExit(f"{data_dir}: feature_version {man.get('feature_version')} != {C.FEATURE_VERSION}; rebuild with cs2bot.brain.dataset")
+    if man.get("knowledge_version", 1) != C.KNOWLEDGE_VERSION:
+        raise SystemExit(f"{data_dir}: knowledge_version {man.get('knowledge_version', 1)} != {C.KNOWLEDGE_VERSION} (perception rules changed); rebuild with cs2bot.brain.dataset")
     splits = [split] if isinstance(split, str) else list(split)
     out = [m for m, v in sorted(man["matches"].items()) if v["split"] in splits and v.get("file")]
     if matches:

@@ -23,7 +23,7 @@ from . import rounddata as R
 # working dir of the callout measurement and the decision model (caches, samples, runs); not in git
 DECISIONS_DIR = Path(os.environ["CS2_DECISIONS_DIR"]).expanduser() if os.environ.get("CS2_DECISIONS_DIR") else paths.PROCESSED / "decisions"
 CACHE = DECISIONS_DIR / "kn"
-VERSION = 2     # 2: rebuilt with the loader fixes of PR #16 (recovered rounds, phantom players)
+VERSION = 3     # 2: rebuilt with the loader fixes of PR #16 (recovered rounds, phantom players); 3: blind observers see nobody
 
 
 def _pack(b: np.ndarray):

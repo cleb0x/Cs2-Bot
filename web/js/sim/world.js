@@ -291,9 +291,9 @@ export class World {
   _perception() {
     const K = this.ctx.knowledge;
     if (this.tick % this.perceptionEvery === 0 || this.tick === 1) {
+      // the knowledge model's rule, also for a flash-blinded observer, who sees nobody (knowledge.js seen / isBlind, the
+      // same rule as the training knowledge, cs2bot/brain/knowledge.py)
       this.seenPairs = computeSeenPairs(this, this.ctx.los, this.smokes.length ? this.smokes : null);
-      // a flashed player sees nothing while the flash amount is >= 0.7 (grenades.js)
-      if (this.players.some((p) => p.flash > 0)) this.seenPairs = this.seenPairs.filter(([o]) => !this.nades.isBlind(this.byPid.get(o)));
       const sees = new Map();
       for (const p of this.players) sees.set(p.pid, new Set());
       for (const [o, e] of this.seenPairs) {

@@ -49,6 +49,15 @@ KNOWLEDGE_HZ = 16              # dataset: knowledge (LOS, sounds, memory) is eva
 # teammates' turns toward a newly seen enemy, beyond what they do toward unknown enemies; web/data/stats/comms.json),
 # rounded to the 1/16 s knowledge step so the vectorised dataset and the sequential memory agree exactly.
 CALL_DELAY_S = 0.8125
+# Flash blindness (the simulator's rule, docs/SIM.md "Grenades"): an observer sees nobody while the remaining blind
+# time is more than BLIND_SEE_FRAC of the flash's total (flash amount >= 0.7, sv_flashed_amount_for_blind_kill) and the
+# flash lasted at least BLIND_MIN_S (shorter flashes never reach full white). Kept out of as_dict(): the shipped
+# model.json was trained before the rule (KNOWLEDGE_VERSION 1) and its constants must stay as trained.
+BLIND_SEE_FRAC = 0.3
+BLIND_MIN_S = 1.2
+# Version of the perception rules behind the dataset knowledge (seen, heard, memory): 1 = before the blind rule,
+# 2 = flash-blinded observers see nobody. Feature and decision caches built with another version are rebuilt.
+KNOWLEDGE_VERSION = 2
 
 # ---------------------------------------------------------------- decisions and labels
 DECISION_STRIDE = 8            # ticks between decisions (8 Hz)

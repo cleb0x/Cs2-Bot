@@ -24,7 +24,7 @@
 //   after 0.28 s (measured: 79% put out within 100 u, 50% at 100-150 u, 3% beyond); a molotov landing in a smoke
 //   goes out at once.
 
-import { inFrustum } from '../brain/knowledge.js';
+import { inFrustum, isBlind, BLIND } from '../brain/knowledge.js';
 
 export const NADE_ID = { flash: 43, he: 44, smoke: 45, molotov: 46, incendiary: 48 };
 export const GRENADE_LIMITS = { total: 4, flash: 2, he: 1, smoke: 1, molotov: 1 };   // gamemode_competitive.cfg
@@ -32,8 +32,11 @@ export const GRENADE_LIMITS = { total: 4, flash: 2, he: 1, smoke: 1, molotov: 1 
 const EYE = 64, EYE_DUCK = 46;
 const D2R = Math.PI / 180;
 export const THROW_PREP = 0.5;        // s with the grenade out before the release (proxy, docs/SIM.md)
-export const BLIND_SEE = 0.3;         // can see again when the remaining blind time < 30% of the total (flash amount < 0.7)
-export const BLIND_MIN_S = 1.2;       // a flash shorter than this never blinds fully (proxy)
+// the blind rule is the knowledge model's (brain/knowledge.js isBlind, mirrored in cs2bot/brain/knowledge.py): can see
+// again when the remaining blind time < 30% of the total (flash amount < 0.7); a flash shorter than 1.2 s never blinds
+// fully (proxy)
+export const BLIND_SEE = BLIND.see_frac;
+export const BLIND_MIN_S = BLIND.min_s;
 export const G_NADE = 320;            // u/s^2: grenade gravity, 0.4 x sv_gravity 800 (CS grenade projectiles)
 
 // Flight: a ballistic arc from the thrower's eye at the release to the detonation point, with the flight time of the
@@ -190,7 +193,7 @@ export class Grenades {
 
   // blind = cannot see: the flash amount is >= 0.7 (remaining > 30% of the total) and the flash was a full one
   // (total >= BLIND_MIN_S; shorter flashes, typically from behind, never reach full white)
-  isBlind(p) { return p.flash > 0 && (p.flashTotal || 0) >= BLIND_MIN_S && p.flash > BLIND_SEE * p.flashTotal; }
+  isBlind(p) { return isBlind(p); }
 
   // ------------------------------------------------------------------ flash
   _flash(g) {
