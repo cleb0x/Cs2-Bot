@@ -32,10 +32,13 @@ const severity = (measure, d) => (measure === 'pearson' ? (1 - d) / (1 - THRESHO
 // Rows whose bot value is drawn from (or set to) the very pro distribution the row compares with. They check that the
 // mechanism reproduces its input, which is worth knowing, but they are not independent evidence of realism, so the
 // headline counts and the biggest-gap list leave them out. Each entry: row name pattern, the rows in words, what the simulator draws.
-// (Re-checked on main 029df54: the reaction times, rifle hit probabilities, counter-strafe share and trigger pulls of the
-// QA list are no longer inputs since the aim and trigger passes; they emerge from measured mechanisms.)
+// (Re-checked on main 92b8981: the reaction times, rifle hit probabilities, counter-strafe share and trigger pulls of the
+// QA list are no longer inputs since the aim and trigger passes; they emerge from measured mechanisms. The reaction
+// given aimed only times the pre-aimed adjustment, the shot itself comes from the trigger hazard of aim.json.)
 export const CALIBRATED = [
   [/^(Plant time \(s\)|Plants after 90 s)$/, 'Plant time, plants after 90 s', 'T plans copy the commit and plant times of pro rounds (tplans.json library, tplan.js), re-timed by the measured commit hazard'],
+  [/^(T|CT): (share of rounds reaching each callout|median first-arrival time \(s\))$/, 'T and CT: share of rounds reaching each callout, median first-arrival time', 'the T bots follow the routes of a pro round with his times (tplans.json library, tplan.js) and the CTs take the stations of a pro CT round (ctplans.json set-ups, ctplan.js), so the places reached and their times are those of the copied pro rounds unless a fight or a hazard changes them'],
+  [/^(T|CT) positions, 0-20 s$/, 'T and CT positions, 0-20 s', 'before the first contact (pro first kill p50 25 s in full-buy rounds) the positions are the copied pro routes and stations (tplan.js, ctplan.js)'],
   [/^(T|CT) (smokes|flashes|HE grenades|molotovs \/ incendiaries) per round$/, 'T and CT smokes, flashes, HE grenades and molotovs per round', 'every lineup is drawn with its share of pro rounds of the same buy class, CT throws copied from a pro round (utility.json lineups, ctplans.json; utility.js, throws.js)'],
   [/^Stops out of a fight with a counter-strafe$/, 'Stops out of a fight with a counter-strafe', 'each stop draws the counter-strafe with the measured near / far share (movement.json stops.fit; gait.js)'],
   [/^Holding an area: (still \/ walk \/ run \/ crouch|still stretch \(s\)|ducked share)$/, 'Holding an area: still / walk / run / crouch, still stretch, ducked share', 'key presses, gaps, directions and the duck rate are drawn from the measured hold shuffle (movement.json hold.fit; gait.js)'],
