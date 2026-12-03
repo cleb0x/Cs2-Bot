@@ -2,7 +2,7 @@
 
 The brain is a small situation-aware model. For every living player of one team it outputs an intent, a movement, a look direction and a survival estimate. For the team it outputs a round-win estimate and a heatmap of where the enemies probably are. It uses only what that team could know, and it is trained by imitating what pros did in similar situations.
 
-> **Status.** The whole pipeline is built and tested here (knowledge, labels, features, dataset, model, training, evaluation, export, browser runtime, parity tests). The model in `web/data/brain/model.json` is a **smoke test**: 6.5 minutes of CPU training on 6 train matches (early-stopped; the exported checkpoint is from about one epoch; retrained on `brain-features-v2` in the callouts pass), `"smoke": true`. It proves that the pipeline learns. It is not a usable bot brain. The real training run is for a stronger machine; see [Train it on your machine](#train-it-on-your-machine).
+> **Status.** The whole pipeline is built and tested here (knowledge, labels, features, dataset, model, training, evaluation, export, browser runtime, parity tests). The model in `web/data/brain/model.json` is a **smoke test**: 6.5 minutes of CPU training on 6 train matches (early-stopped; the exported checkpoint is from about one epoch; retrained on `brain-features-v2` in the callouts pass), `"smoke": true`. It proves that the pipeline learns. It is not a usable bot brain. It was also trained before the blind rule (knowledge version 1, section "Knowledge model"). The real training run is for a stronger machine; see [Train it on your machine](#train-it-on-your-machine).
 
 Code: `cs2bot/brain/` (Python), `web/js/brain/` (browser/Node), tests in `tests/test_brain.py`, `tests/brain_parity.mjs` and `tests/brain_api.mjs`.
 
@@ -34,7 +34,7 @@ Code: `cs2bot/brain/` (Python), `web/js/brain/` (browser/Node), tests in `tests/
                                                      team win_prob + enemy_belief (64 x 64)
 ```
 
-The model has 1,001,306 parameters (about 4 MB as float32). A `decide()` call for one team takes about 11 ms in Node 22 on this machine (see [JS API](#js-api-for-the-simulator)).
+The model has 1,001,562 parameters (about 4 MB as float32). A `decide()` call for one team takes about 11-21 ms in Node 22 on the project machine, depending on its load (see [JS API](#js-api-for-the-simulator)).
 
 ## Knowledge model (who saw / heard what)
 
@@ -218,8 +218,10 @@ The smoke run is meant to prove that the pipeline learns, nothing more.
 ```bash
 python -m cs2bot.brain.dataset --matches 0312516b8d 21e79c0028 226d3b421f 22cf775ba9 273d7f8c27 2b2b1b87de 2762714ec0 41bcd2c602 16d22dd71d b2303576eb   # 36 s
 python -m cs2bot.brain.train --smoke --config cs2bot/brain/configs/smoke.json --threads 2
-python -m cs2bot.brain.evaluate --ckpt $CS2BOT_DATA/processed/brain/runs/smoke/checkpoint_best.pt --split test --out .../eval_test.json   # and --split val
-python -m cs2bot.brain.export --ckpt .../checkpoint_best.pt --eval .../eval_val.json .../eval_test.json
+R=$CS2BOT_DATA/processed/brain/runs/smoke
+python -m cs2bot.brain.evaluate --ckpt $R/checkpoint_best.pt --split val --out $R/eval_val.json
+python -m cs2bot.brain.evaluate --ckpt $R/checkpoint_best.pt --split test --out $R/eval_test.json
+python -m cs2bot.brain.export --ckpt $R/checkpoint_best.pt --eval $R/eval_val.json $R/eval_test.json
 ```
 
 - **Data.** Retrained in the callouts pass on `brain-features-v2` (two-layer knowledge with the measured call delay, known enemy HP) with the fixed loader. Train: 6 train matches, 170,108 samples (0312516b8d now gives all 19 rounds instead of 3). Val: 2 val matches, a 20,000-sample subset for early stopping, all 48,986 samples for metrics. Test: 2 test matches (16d22dd71d, b2303576eb), 42,246 samples, never seen in training or model selection. (The v1 smoke model it replaces was trained on 147,088 samples with the old loader; its metrics were within 0.02 of these on every head.)
@@ -354,48 +356,86 @@ Notes for the simulator:
 
 ## Train it on your machine
 
-**What changed for the full (GPU) run in the callouts pass** (`brain-features-v2`). The full training has to be run on the new features; nothing in the commands below changed.
+The full run is meant for the owner's machine: **AMD Ryzen 7 7800X3D (8 cores, 16 threads), 32 GB RAM, AMD Radeon RX 9070 XT (16 GB)**. Nothing in this repository has been run on that machine or on any GPU, so every time below that is marked *estimate* is an extrapolation from the rates measured on this project's 4-CPU machine (no GPU), not a measurement.
 
-- **Knowledge:** the team memory is now two layers (own perception at once, teammates' calls after the measured 0.8125 s, damage dealt known to the shooter at once and to the team after the delay). The enemy tokens are the team's *called* knowledge, so they lag 0.8 s behind the old instant memory; `seen now` stays instant.
-- **Features:** own token + `near_enemy_hp`, and its nearest enemy now comes from that player's own view (59 features, was 58); enemy token + `hp` (known HP from the called damage; 31, was 30). Global token unchanged (21).
-- **Data:** `rounddata` now also reads `player_hurt` (opposite-team health damage, capped at the victim's HP). Every `.npz` built with v1 is rejected by `samples.load` (feature-version check); rebuild with step 1 below (`--force` is not needed: the manifest version changed).
-- **Labels, model and losses are unchanged.** The shipped smoke model was retrained with the same smoke command on v2 features (see "Smoke run").
-- To compare the full model's intent head with the measured decision model on the same held-out decisions: `python -m cs2bot.brain.decisions brainprobs --tag full` (reads `web/data/brain/model.json`, builds its features with the measured call delay), then `python -m cs2bot.brain.decisions eval` (`brain_full` in `results.json`).
-- The rule brain no longer needs this model for its decisions: it uses the small measured decision model of docs/SIM.md ("Rule brain: measured decisions", `web/data/brain/decisions.json`), which is trained on CPU in minutes from all 30 train matches.
+### What changed for the full run
 
-Everything below runs from the repository root with the project venv. Paths default to `$CS2BOT_DATA/...` (default `~/cs2-data`; see `cs2bot/paths.py`); set `CS2_HF_DIR` (raw data) and `CS2_BRAIN_DIR` (brain outputs) or pass `--data-dir`/`--out` if your layout differs.
+The shipped `model.json` is the smoke model: features `brain-features-v2` with knowledge version 1 (trained before the blind rule). The full run must use the current versions, which every step below checks by itself:
+
+| What | Version the full run uses | Where it is checked |
+|---|---|---|
+| Brain features | `brain-features-v2` (`constants.FEATURE_VERSION`): own token 59 features (with `near_enemy_hp`; the nearest enemy comes from the player's own view), enemy token 31 (with the known HP from the called damage), global token 21 | `dataset.py` rebuilds a manifest of another version; `samples.load` refuses it; `export.py` writes it into `model.json` |
+| Knowledge model | `KNOWLEDGE_VERSION = 2` (`constants.py`): two-layer team memory (own perception at once, teammates' calls after the measured 0.8125 s, damage dealt known to the shooter at once and to the team after the delay) **and the blind rule** (a flash-blinded observer sees nobody, section "Knowledge model") | as above, plus the knowledge cache (`kcache.py` `VERSION` 3) and the decision samples (`decisions build`), which rebuild when it changes |
+| Data | `rounddata` reads `player_hurt` (opposite-team health damage, capped at the victim's HP) | the feature version |
+| Labels, model, losses | unchanged since the smoke run | |
+
+Since the smoke model was trained, only the knowledge rule changed (version 1 to 2): about 8.9% of the seen pairs (those of blinded observers) are gone from the training inputs, which matches what the simulator feeds the brain. No command option is needed for any of this.
+
+### The GPU: PyTorch with ROCm
+
+- **Linux (recommended).** PyTorch's ROCm builds present an AMD GPU through the `torch.cuda` API: `torch.cuda.is_available()` is true, the device is `cuda` and `torch.version.hip` is set. `train.py --device auto` (the default) therefore picks the RX 9070 XT as `cuda`, with no code change. AMP runs on it: `amp_dtype: "auto"` picks bf16 when the device's compute capability is 8 or more, and under ROCm the capability is the GPU's gfx architecture (gfx1201 for the RX 9070 XT, so bf16). The first `event: data` line of `log.jsonl` (and `summary.json`, and `model.json` `training`) records `device_name` and `backend` (`rocm <HIP version>` or `cuda <version>`), so you can see which one trained the model. If the loss turns NaN with bf16, set `"amp_dtype": "fp16"` (GradScaler) or `"amp": false` in a copy of the config.
+- Install a ROCm release whose compatibility list includes the RX 9070 XT (gfx1201), then the PyTorch ROCm wheel that the selector on pytorch.org gives for that release (Linux, Pip, ROCm). Install torch **before** `requirements.txt`: it lists `torch` without a version, so pip keeps the ROCm build that is already installed.
+- **Windows.** PyTorch's ROCm wheels are built for Linux. Use WSL2 if AMD's ROCm-on-WSL compatibility list includes the RX 9070 XT (the steps are then the Linux ones), or a native Linux install. Otherwise use the CPU path: the CPU build of torch (`pip install torch --index-url https://download.pytorch.org/whl/cpu`) and `--device cpu --threads 8`; the 7800X3D runs the full training in an estimated 1.5-2 h. (`mps` is the Apple GPU path and does not apply.)
 
 ```bash
-export CS2BOT_DATA=~/cs2-data                    # default root of data outside git
-export AWPY_DATA_DIR=$CS2BOT_DATA/awpy-data      # awpy map data, release 2000951 (default)
-# 1. features for all 40 official 1k matches (train 30 / val 5 / test 5)
-python -m cs2bot.brain.dataset --threads 4
-# 2. train (auto-detects CUDA / MPS / CPU; AMP on CUDA)
-python -m cs2bot.brain.train --config cs2bot/brain/configs/full.json
-# 3. metrics on val and test, plus the scenario probes
-python -m cs2bot.brain.evaluate --ckpt $CS2BOT_DATA/processed/brain/runs/full/checkpoint_best.pt --split val  --out $CS2BOT_DATA/processed/brain/runs/full/eval_val.json
-python -m cs2bot.brain.evaluate --ckpt $CS2BOT_DATA/processed/brain/runs/full/checkpoint_best.pt --split test --out $CS2BOT_DATA/processed/brain/runs/full/eval_test.json
-# 4. export into the web app (writes web/data/brain/model.json with "smoke": false), then re-check parity
-python -m cs2bot.brain.export --ckpt $CS2BOT_DATA/processed/brain/runs/full/checkpoint_best.pt --eval $CS2BOT_DATA/processed/brain/runs/full/eval_val.json
-python -m cs2bot.brain.fixtures && node tests/brain_parity.mjs && node tests/brain_api.mjs
+# once: environment (Linux / WSL2). <rocm-index> = the ROCm wheel index pytorch.org gives for your ROCm release,
+# of the form https://download.pytorch.org/whl/rocmX.Y; on the CPU path use https://download.pytorch.org/whl/cpu
+python3 -m venv .venv && . .venv/bin/activate
+pip install torch --index-url <rocm-index>
+pip install -r requirements-dev.txt
+python -c "import torch; print(torch.__version__, torch.version.hip, torch.cuda.is_available(), torch.cuda.is_available() and torch.cuda.get_device_name(0))"
+#   expected on the GPU path: a +rocm version, a HIP version, True, the RX 9070 XT's name
+export CS2BOT_DATA=~/cs2-data                    # default root of data outside git (cs2bot/paths.py)
+python -m cs2bot.data.download                   # the 40 annotated matches at the pinned commit, about 1.5 GB (docs/DATA.md)
+AWPY_DATA_DIR=$CS2BOT_DATA/awpy-data awpy get 2000951   # awpy map data for line of sight (docs/SETUP.md)
 ```
 
-The browser loads `web/data/brain/model.json` (`loadBrain('data/brain/model.json')`), so step 4 is all the web app needs. Commit the new `model.json` and `tests/fixtures/brain_parity.json` together. `--fp16` halves the file if a bigger model ever exceeds the 15 MB limit.
+### The full run, in order
 
-**Extra matches (opt-in).** `python -m cs2bot.brain.dataset --include-extra` also builds the 200 extra matches (split `extra`; they have no visibility annotations, which the brain does not need). To train on them, add `"train_splits": ["train", "extra"]` to the config. They are about 5x the 1k data, so use `"max_train_samples"` (for example 3000000) or a machine with 32 GB or more RAM (see below).
+Everything runs from the repository root in the venv. Outputs outside git go to `$CS2BOT_DATA/processed/brain` (`$CS2_BRAIN_DIR`) and `$CS2BOT_DATA/processed/decisions` (`$CS2_DECISIONS_DIR`).
 
-**Expected cost.** Measured here (4-core CPU, no GPU) unless marked as an estimate:
+```bash
+R=$CS2BOT_DATA/processed/brain/runs/full
+# 1. features of the 40 annotated matches (train 30 / val 5 / test 5), knowledge version 2
+python -m cs2bot.brain.dataset --threads 8
+# 2. train (auto device: the RX 9070 XT under ROCm, else CPU; AMP on the GPU). CPU path: add --device cpu --threads 8
+python -m cs2bot.brain.train --config cs2bot/brain/configs/full.json
+# 3. held-out metrics, baselines and the scenario probes
+python -m cs2bot.brain.evaluate --ckpt $R/checkpoint_best.pt --split val  --out $R/eval_val.json
+python -m cs2bot.brain.evaluate --ckpt $R/checkpoint_best.pt --split test --out $R/eval_test.json
+# 4. export into the web app ("smoke": false, both versions written in), then the parity fixture and the JS checks
+python -m cs2bot.brain.export --ckpt $R/checkpoint_best.pt --eval $R/eval_val.json $R/eval_test.json
+python -m cs2bot.brain.fixtures && node tests/brain_parity.mjs && node tests/brain_api.mjs
+# 5. the learned brain's intent head against the measured decision model, on the same held-out decisions
+python -m cs2bot.brain.decisions build --jobs 4
+python -m cs2bot.brain.decisions brainprobs --tag full
+CS2_DECISIONS_RUN=run_all python -m cs2bot.brain.decisions train --pop all --epochs 10 --threads 8 --baseline web/data/brain/decisions.json
+# 6. the simulator runs that use the learned brain, then the scorecard
+node tools/simulate.mjs --scenario full_round_rifles --rounds 4 --seed 1 --brainT learned --brainCT learned --out web/data/sim/sim_learned.json
+node tools/simulate.mjs --scenario full_round_rifles --rounds 4 --seed 1 --brainT learned --brainCT rules --out web/data/sim/sim_learnedT_vs_rulesCT.json
+node tools/scorecard.mjs
+```
 
-| Step | Measured here | Full run (all 40 matches) |
-|---|---|---|
-| Feature build (`dataset.py`) | 3.7 s per match on average, 6.0 s for the largest (2 awpy LOS threads); peak 1.1 GB RAM; 1.84 KB per sample on disk | about 1.08 M samples (train 862,896 / val 114,992 / test 106,042; built with the fixed loader, 2.0 GB of `.npz`; 8.5 min wall clock on a shared 4-CPU machine with 2 LOS threads) |
-| Training on CPU | 4 threads: 86 ms per batch of 256 (2,970 samples/s), 382 ms per batch of 1024 (2,680 samples/s). 2 threads: 133 / 576 ms | about 5.2 min per epoch on 4 cores; 40 epochs about 3.5 h. Early stopping (patience 10 evaluations of 1,000 steps) may end it earlier. Extrapolated from the measured rate. |
-| Training on a CUDA GPU | no GPU here; the CUDA, AMP and MPS code paths are **not tested** | estimate only: 815 steps of batch 1024 per epoch. With a 1 M-parameter model a step should take a few ms to about 20 ms (Python and host-to-device copies dominate), so about 10-30 s per epoch and well under 30 min for 40 epochs. |
-| RAM for training | smoke run: 147 k samples, about 0.3 GB of arrays | about 1.6 GB of train arrays + 0.2 GB val; about 4 GB peak while loading (estimate) |
-| Evaluation | under a minute per split (2 matches) | a few minutes per split on CPU |
-| Extras (`--include-extra`) | one extra match built as a check (001cd2419a: 13,004 samples in 2.1 s); not used for training | about 3,500 usable rounds, about 4.8 M samples, about 9 GB on disk, about 15-20 min to build. Training on all of them needs about 8 GB of arrays in RAM (the loader keeps everything in memory), so cap `max_train_samples` on a 16 GB machine; the cap is applied per match while loading. |
+| Step | Produces | Time on the 7800X3D / RX 9070 XT | Measured on the project machine (4 CPUs, no GPU) |
+|---|---|---|---|
+| 1. `dataset` | `features/<match>.npz` (one per match) and `manifest.json` (`feature_version`, `knowledge_version`): about 1.08 M samples (train 862,896 / val 114,992 / test 106,042), 2.0 GB | estimate 4-6 min (`--threads 8` awpy line-of-sight threads; one match at a time) | 8.5 min with 2 threads on the shared machine; 3.7 s per match on average, peak 1.1 GB RAM |
+| 2. `train` | `runs/full/`: `checkpoint_best.pt` (lowest val loss), `checkpoint_last.pt` (4 MB each, no optimizer state), `log.jsonl`, `summary.json`, `config.json`, `norm.npz` | GPU: estimate 5-20 s per epoch of 815 steps of batch 1024 (a 1 M-parameter model: Python and host-to-device copies dominate), so 40 epochs well under 30 min. CPU, `--threads 8`: estimate 2-3 min per epoch, 1.5-2 h for 40 epochs. Early stopping (10 evaluations of 1,000 steps without improvement) can end either earlier | CPU, 4 threads: 382 ms per batch of 1024, about 5.2 min per epoch, about 3.5 h for 40 epochs (extrapolated from the measured rate); the GPU, AMP and ROCm paths have never been run |
+| 3. `evaluate` | `eval_val.json`, `eval_test.json`: every head against the baselines of section "Smoke run", plus the probes (also printed as a table) | estimate a few minutes per split (CPU, 2 threads fixed in `evaluate.py`) | under a minute per split of 2 matches (smoke run) |
+| 4. `export`, `fixtures`, parity | `web/data/brain/model.json` (`"smoke": false`, about 5.4 MB), `tests/fixtures/brain_parity.json` (stores the model's sha256) | under a minute | `fixtures` 32 s; the two node checks a few seconds |
+| 5. decisions | `decisions/ds/` (decision samples rebuilt with knowledge version 2), `decisions/brain_probs/full/`, `decisions/run_all/results.json`: `eval.val` / `eval.test` with `brain_full` (the learned brain on the decisions in contact, with its coverage), `mlp` (the decision MLP refitted on the same samples) and `former_shipped` (the committed `decisions.json`) | estimate 10-15 min in all | build 6 min (2 jobs), brainprobs 3 min, train 4 min |
+| 6. learned runs, scorecard | `web/data/sim/sim_learned.json`, `sim_learnedT_vs_rulesCT.json` (4 rounds each), `web/data/sim/scorecard.json`, `docs/SCORECARD.md` | estimate 1-2 min | 95 s and 55 s; the scorecard a few seconds |
 
-Checkpoints are small (4 MB each, best + last; no optimizer state is saved).
+Memory: about 1.6 GB of training arrays plus 0.2 GB of validation, about 4 GB peak while loading (estimate), so 32 GB is ample; the model and a batch of 1024 need well under 1 GB of the GPU's 16 GB.
+
+**What to commit afterwards** (one branch and pull request, CLAUDE.md):
+
+- `web/data/brain/model.json` and `tests/fixtures/brain_parity.json` together (the fixture stores the model's hash; `node tests/brain_parity.mjs` fails on a mismatch).
+- The learned runs and the scorecard of step 6: `web/data/sim/sim_learned.json`, `web/data/sim/sim_learnedT_vs_rulesCT.json`, `web/data/sim/scorecard.json`, `docs/SCORECARD.md`. Four rounds are only a pipeline check; for a result, run more rounds (`--rounds 100`; estimate 15-40 min per run on the 7800X3D, the learned brain costs about 11-21 ms per team decision here).
+- This document: the metrics table and the per-intent F1 of section "Smoke run" from `eval_test.json` / `eval_val.json`, the probes from the same files (re-run them: the smoke answers are not meaningful), and the comparison of step 5 (`results.json` `eval`: `brain_full` against `mlp` and `former_shipped`; log loss, accuracy, macro-F1) in section "Scenario probe" or a new "Full run" section.
+- The texts that still call the learned brain a smoke test: `web/js/sandbox.js` (`SMOKE_NOTE`, `BRAIN_LABEL`, the "smoke test" badge), `web/js/pvb.js` (`BRAINS`), `tools/scorecard.mjs` (the "Learned runs (smoke model)" heading; the scorecard tab's banner already follows the run's `smoke_model`), and the tests that expect the smoke flag or its badge: `tests/sim_browser.mjs` (`res.smoke === true`), `tests/sandbox_smoke.mjs` (the smoke-test warning) and `tests/scorecard_smoke.mjs` (the smoke-model banner). Change them in the same pull request and run every test (docs/SETUP.md).
+- `web/data/brain/decisions.json` does **not** change in steps 1-6: step 5 refits the decision MLP only in `$CS2_DECISIONS_DIR`, for the comparison. Shipping a decision model trained on knowledge version 2 (docs/SIM.md "Known gaps") is a separate step: the training sequence of docs/SIM.md "Measured decisions", `python -m cs2bot.brain.decide_fixtures && node tests/decide_parity.mjs`, and then every simulator output of docs/SIM.md "Regenerating the outputs", since the rule brain reads `decisions.json`.
+
+**Extra matches (opt-in).** `python -m cs2bot.brain.dataset --include-extra` also builds the 200 extra matches (split `extra`; they have no visibility annotations, which the brain does not need). To train on them, add `"train_splits": ["train", "extra"]` to a copy of the config. They are about 5x the annotated data: about 4.8 M samples, about 9 GB on disk, about 15-20 min to build here (estimate), and about 8 GB of arrays in RAM (the loader keeps everything in memory), which fits in 32 GB; on 16 GB cap `"max_train_samples"` (for example 3000000; the cap is applied per match while loading). One extra match was built as a check (001cd2419a: 13,004 samples in 2.1 s); none has been used for training.
 
 
 ## Files
