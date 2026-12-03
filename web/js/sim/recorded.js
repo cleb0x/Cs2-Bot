@@ -152,8 +152,8 @@ export function startTime(rec, key) {
 //   shooter's previous shots of the same weapon within 2 s (gunAt), with the shot's mode and stance;
 // - CS spread (inaccuracy from stance, speed, air and the fire penalty; weapons.vdata values), one trace per pellet;
 // - the replay settings fitted on the train matches (aim.json `ballistics.replay`): the shot leaves at a uniform
-//   sub-tick moment between the previous tick's view and this tick's view, with a Gaussian noise of `sigmaPos` units at
-//   the cone target's distance (what the 64 Hz record cannot show), and every other player is where he was `shift` s
+//   sub-tick moment between the previous tick's view and this tick's view, with a Gaussian noise of `sigma` degrees and
+//   `sigmaPos` units at the cone target's distance (what the 64 Hz record cannot show), and every other player is where he was `shift` s
 //   (4 ticks) earlier (lag compensation);
 // - the hitboxes of every living player but the shooter, and the map: a bullet stops at the first player or wall; a
 //   pellet that meets a teammate is stopped by him and does no damage.
@@ -167,7 +167,7 @@ export const isGun = (weapons, id) => { const w = weapons[String(id)]; return !!
 // tools/aim_ballistics.mjs --fit); the defaults are those fitted values.
 export function replaySettings(aim) {
   const r = (aim && aim.ballistics && aim.ballistics.replay) || {};
-  return { subtick: r.subtick ?? true, sigma: r.sigma ?? 0, sigmaPos: r.sigmaPos ?? 8, lagTicks: Math.round((r.shift ?? 4 / 64) * 64) };
+  return { subtick: r.subtick ?? true, sigma: r.sigma ?? 0.3, sigmaPos: r.sigmaPos ?? 4, lagTicks: Math.round((r.shift ?? 4 / 64) * 64) };
 }
 
 // 64 Hz tick of a recorded event (frames at `hz` since the round start).

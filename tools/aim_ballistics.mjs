@@ -186,8 +186,8 @@ const evalCfg = (name, cfg, set = sub) => {
   console.log(`variant ${name}: ${JSON.stringify(v)}`);
   return v;
 };
-// default replay settings (chosen by --fit on the train matches; see docs/SIM.md "Ballistics validation")
-let REPLAY = { offset: 0, subtick: true, sigma: 0, sigmaPos: 8, shift: 4 / 64 };
+// default replay settings (chosen by --fit on the train matches of the aim cache v3; see docs/SIM.md "Ballistics validation")
+let REPLAY = { offset: 0, subtick: true, sigma: 0.3, sigmaPos: 4, shift: 4 / 64 };
 const fit = argv.includes('--fit');
 const bestOf = (names, key = 'll_hit') => names.reduce((a, b) => (variants[b][key] > variants[a][key] ? b : a));
 if (fit) {
@@ -231,7 +231,7 @@ if (fit) {
   ];
   const arms = BL.BONES.filter((b) => b.group === 'arm');
   const armC = Object.fromEntries(arms.map((b) => [b.bone, [b.stand.c.slice(), b.crouch.c.slice()]]));
-  const cur = { spine_1_group: 'chest', spine_3_z: 59, spine_2_z: 52, neck_z: 58.4, head_z: 66, head_r: 4.2, arms_dx: 0, arms_dz: 0 };   // = ballistics.js (arms relative); the anatomical guess was stomach / 53 / 48
+  const cur = { spine_1_group: 'chest', spine_3_z: 59, spine_2_z: 52, neck_z: 58.4, head_z: 66, head_r: 4.2, arms_dx: 0, arms_dz: 0 };   // the start of the search (the placements before the trigger pass; the arms relative to ballistics.js); the anatomical guess was stomach / 53 / 48
   const setAll = (c) => { const keep = { ...cur }; Object.assign(cur, c); for (const [k, , f] of params) f(c[k]); Object.assign(cur, keep); };
   const geomFit = [];
   for (let pass = 0; pass < 2; pass++) {
