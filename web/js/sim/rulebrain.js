@@ -1,8 +1,8 @@
 // 'Pro-stats brain': the default rule brain (docs/SIM.md "Rule brain").
 //
 // Strategic layer (per team): T plays a plan copied from a pro round of its buy class (tplan.js: each bot follows one
-// pro's route with his timing, the commit and the plant); CT takes setups sampled from the CT hold heatmap and
-// rotates on information; after the plant Ts take post-plant spots and CTs retake as a group (or save).
+// pro's route with his timing, the commit and the plant); CT copies a measured pro set-up and rotates with the measured
+// rotation hazard (ctplan.js); after the plant Ts take post-plant spots and CTs retake as a group (or save).
 // Reactive layer (per player, 8 Hz, staggered by pid): in contact, the intent is sampled from the measured model of
 // what pros chose in the same combination of circumstances (decide.js, data/brain/decisions.json) over the intents
 // that are possible now; otherwise the plan's intent stands. Then a committed pick and a body command.
@@ -14,6 +14,7 @@ import { makeDuel, findPeekSpot, findCoverSpot, likelyAngle, appearancePoint, si
 import { R2D, wrap180 } from './geom.js';
 import { UtilityPlanner } from './utility.js';
 import { makeDecider, RecentEvents, intentProbs, sampleIntent, tradeTarget, retakeSaveProb, tSaveProb } from './decide.js';   // [team-decisions]
+import { CTPlan, winProb as measuredWinProb, survive as measuredSurvive, saveSpot as measuredSaveSpot, viewOf } from './ctplan.js';   // [ct-plans]
 import { TPlanner } from './tplan.js';   // [t-plans]
 
 export const INTENTS = ['hold', 'peek', 'push', 'fall_back', 'rotate', 'plant', 'defuse'];
@@ -27,32 +28,16 @@ export const CT_ZONES = {
   Mid: ['MidDoors', 'Middle', 'CTSpawn'],
   B: ['BombsiteB', 'BDoors', 'Hole'],
 };
-export const CT_SETUPS = [
-  { w: 0.55, zones: ['A_long', 'B', 'A_site', 'Mid', 'B'] },
-  { w: 0.15, zones: ['A_long', 'B', 'A_site', 'Mid', 'Mid'] },
-  { w: 0.15, zones: ['A_long', 'B', 'A_long', 'Mid', 'B'] },
-  { w: 0.15, zones: ['A_long', 'B', 'A_site', 'A_site', 'B'] },
-];
-const ZONE_SITE = { A_long: 'A', A_site: 'A', Mid: null, B: 'B' };
-// CT info plays: a forward spot taken early and held a few seconds, then back to the setup spot. Per zone, the
-// options are tried in order with these chances (calibrated toward the measured CT reach shares of LongDoors,
-// Catwalk and Middle, combat.json times.CT; docs/SIM.md).
-export const CT_INFO = { A_long: [['LongDoors', 0.45]], Mid: [['Middle', 0.3], ['Catwalk', 0.35]], A_site: [['Catwalk', 0.3]], B: [['UpperTunnel', 0.2]] };
-// places from which a site is being hit (CT rotation trigger)
+// [ct-plans] the CT set-ups, info plays, repositions, rotations and the regroup are measured (ctplan.js, ctplans.json).
+// Places from which a site is being hit: the CT delay smoke looks for known Ts there (_delaySmoke)
 export const SITE_APPROACH = {
   A: ['LongA', 'ARamp', 'Pit', 'Side', 'ShortStairs', 'Catwalk', 'ExtendedA', 'BombsiteA', 'UnderA'],
   B: ['UpperTunnel', 'BombsiteB', 'BDoors', 'Hole', 'TunnelStairs'],
 };
 
 const SPEED = 225;           // planning speed (u/s) for travel-time estimates
-const NADE_INFO = 0.6;
 // trades: a teammate killed within r u in the last s seconds, killer known -> peek bonus
 const TRADE = { r: 1000, s: 2.5, peek: 2.2 };
-const CT_REGROUP = true;
-// site entrances (centres of the nav portals between the places): B tunnel exit, short (catwalk -> stairs), long doors
-export const CT_CHOKE = { B: [-1984, 1814, 30], A_site: [245, 1416, 3], A_long: [1266, 957, 3] };
-const CT_CROSS = true;
-const ROT_ALL = 3.5;             // rotation score of a confirmed hit: every CT but one anchor of the other site rotates       // rotation score per enemy grenade the team perceived on a site's approach (last 5 s)
 const DECIDE_EVERY = 8;      // ticks (8 Hz)
 const COMMIT_S = 2.0;        // [team-decisions] commitment = the intent label window (docs/BRAIN.md, constants.INTENT_WINDOW)
 
@@ -77,6 +62,7 @@ export class RuleBrain {
     // [team-decisions] measured intent choice (decide.js) and the events each player saw
     this.decider = world.ctx.decisions ? (world.ctx.decider || (world.ctx.decider = makeDecider(world.ctx.decisions, world.ctx))) : null;
     this.recent = this.decider ? new RecentEvents(world, this.decider.M.recent) : null;
+    this.ct = team === 'CT' ? new CTPlan(this) : null;   // [ct-plans] the measured CT plan layer
   }
 
   // pids this brain controls (set by index.js; a scenario can mix brains per player)
@@ -161,50 +147,10 @@ export class RuleBrain {
       this.util.initRound();
     } else {
       const fixed = w.scenario.plan && w.scenario.plan.CT;
-      const setup = CT_SETUPS[rng.weighted(CT_SETUPS.map((q) => q.w))];
-      this.plan = { kind: 'CT', setup, rotated: { A: false, B: false }, retake: null, phase: 'setup' };
-      const taken = [];
-      const zoneMain = new Map();
-      mine.forEach((p, i) => {
-        const m = this.mind(p.pid);
-        const zone = (fixed && fixed.zones && fixed.zones[i]) || setup.zones[i % setup.zones.length];
-        m.role = zone;
-        // two-phase setup: an early spot weighted by where CTs are at 0-20 s (aggressive info positions), then
-        // the main spot weighted by the 20-45 s positions, moved to at 12-30 s (pros give up early aggression)
-        const early = this._ctSpot(zone, taken, 'CT_pos_0_20');
-        let main = this._ctSpot(zone, taken, 'CT_pos_20_45');
-        // crossfire: the main spots of a zone cover its entrance (nav portal between the places, CT_CHOKE) with line
-        // of sight, a second CT of the zone from an angle at least 35 deg away from the first
-        if (CT_CROSS && CT_CHOKE[zone]) {
-          const ch = CT_CHOKE[zone], first = zoneMain.get(zone);
-          const sees = (s) => w.los(s.x, s.y, s.z + 64, ch[0], ch[1], ch[2] + 40, false);
-          const ang = (s) => Math.atan2(ch[1] - s.y, ch[0] - s.x) * R2D;
-          const ok = (s) => s && sees(s) && (!first || (Math.abs(wrap180(ang(s) - ang(first))) >= 35 && Math.hypot(s.x - first.x, s.y - first.y) >= 300));
-          for (let k = 0; k < 12 && !ok(main); k++) main = this._ctSpot(zone, taken, 'CT_pos_20_45') || main;
-          if (ok(main) && !first) zoneMain.set(zone, main);
-        }
-        m.setup = { zone, spot: early || main };
-        m.mainSpot = main; m.switchAt = w.t + 12 + rng() * 18;
-        if (early) taken.push(early);
-        m.reposition = w.t + 35 + rng() * 25;
-        // info play: forward spot (CT hold spots of that place, weighted by the 0-20 s CT positions)
-        for (const [place, pr] of CT_INFO[zone] || []) {
-          if (rng() >= pr) continue;
-          const spot = this.S.sample(rng, 'CT_hold_pre', (s) => s.place === place, { sharpen: 1.2, weight: (s) => this.S.value('CT_pos_0_20', s.x, s.y) + 0.02 }) ||
-            this.S.sample(rng, 'CT_pos_0_20', (s) => s.place === place, { sharpen: 1.2 });
-          if (spot) { m.info = { place, spot, goAt: w.t + 3 + rng() * 9, hold: 3 + rng() * 7, state: 'pending' }; break; }
-        }
-      });
+      this.plan = { kind: 'CT', rotated: { A: false, B: false }, retake: null, phase: 'setup' };
+      this.ct.init(mine, fixed && fixed.zones);   // [ct-plans] a measured pro set-up (ctplan.js)
       this.util.initRound();
     }
-  }
-
-  // CT hold spot in a zone: measured hold heatmap x (optionally) the CT position heatmap of a phase
-  _ctSpot(zone, taken, phaseKey = null) {
-    const places = CT_ZONES[zone];
-    const S = this.S;
-    return S.sample(this.rng, 'CT_hold_pre', (s) => places.includes(s.place),
-      { sharpen: 1.6, avoid: taken, minDist: 300, weight: phaseKey ? (s) => Math.pow(S.value(phaseKey, s.x, s.y) + 0.02, 1.5) : null });
   }
 
   // team-level updates at 8 Hz: phase changes, rotations, retake grouping
@@ -226,7 +172,7 @@ export class RuleBrain {
     } else {
       const P = this.plan;
       if (bomb.state === 'planted' && !P.retake) this._startRetake(bomb);
-      if (!P.retake) { this._rotations(); this._regroup(); }
+      if (!P.retake) this.ct.tick(DECIDE_EVERY / 64);   // [ct-plans] stations, contact, rotations (measured hazards)
       else this._retakeGroup();
     }
     this.util.tick();
@@ -277,101 +223,6 @@ export class RuleBrain {
     }
   }
 
-  _rotations() {
-    const w = this.w, P = this.plan, mem = w.memory[this.team];
-    const level = P.rotLevel || (P.rotLevel = { A: 0, B: 0 });
-    for (const site of ['A', 'B']) {
-      if (level[site] >= 2) continue;
-      let score = 0;
-      for (const e of mem.enemies.values()) {
-        if (e.dead || e.source === 'none' || w.t - e.t > 4) continue;
-        const place = w.nav.placeAt(e.x, e.y, e.z);
-        if (SITE_APPROACH[site].includes(place)) score += e.source === 'seen' ? 1 : 0.7;
-      }
-      // a teammate killed at the site is information too
-      for (const k of this.teamKills) if (w.t - k.t < 4 && SITE_APPROACH[site].includes(w.nav.placeAt(k.x, k.y, k.z))) score += 0.8;
-      // so is enemy utility landing on the site or its approaches (heard or seen detonations, last 5 s)
-      const sc = this.S.siteCenter[site];
-      for (const g of w.nades.heardNades(this.team, w.t - 5)) {
-        if (g.team === this.team || !sc) continue;
-        if (Math.hypot(g.x - sc.x, g.y - sc.y) < 1300 || SITE_APPROACH[site].includes(w.nav.placeAt(g.x, g.y, g.kind === 'flash' ? g.z - 150 : g.z))) score += NADE_INFO;
-      }
-      // first call (>= 1.6): the mid player and/or the closest (2 if >= 2.6); a confirmed hit (>= ROT_ALL) later
-      // pulls every other CT except one anchor of the other site
-      let n = 0;
-      if (level[site] === 0 && score >= 1.6) { n = score >= 2.6 ? 2 : 1; level[site] = 1; P.rotated[site] = true; this._delaySmoke(site); }
-      if (score >= ROT_ALL) { n = 4; level[site] = 2; }
-      if (!n) continue;
-      const other = site === 'A' ? 'B' : 'A';
-      let cands = this.pids.map((pid) => w.byPid.get(pid)).filter((p) => p && p.alive && ZONE_SITE[this.mind(p.pid).setup?.zone] !== site &&
-        !(this.mind(p.pid).rotate && this.mind(p.pid).rotate.site === site));
-      // mid player first, then the closest
-      const c = this.S.siteCenter[site];
-      cands.sort((a, b) => ((this.mind(a.pid).setup?.zone === 'Mid' ? 0 : 1) - (this.mind(b.pid).setup?.zone === 'Mid' ? 0 : 1)) ||
-        (Math.hypot(a.x - c.x, a.y - c.y) - Math.hypot(b.x - c.x, b.y - c.y)));
-      if (level[site] === 2) {
-        // keep one anchor on the other site (the one closest to it)
-        const anchors = cands.filter((p) => ZONE_SITE[this.mind(p.pid).setup?.zone] === other);
-        if (anchors.length) {
-          const oc = this.S.siteCenter[other];
-          anchors.sort((a, b) => Math.hypot(a.x - oc.x, a.y - oc.y) - Math.hypot(b.x - oc.x, b.y - oc.y));
-          cands = cands.filter((p) => p !== anchors[0]);
-        }
-      }
-      const taken = [];
-      for (const p of cands.slice(0, n)) {
-        const m = this.mind(p.pid);
-        const zone = site === 'A' ? 'A_site' : 'B';
-        const spot = this._ctSpot(zone, taken);
-        if (!spot) continue;
-        taken.push(spot);
-        m.rotate = { site, at: w.t + 0.5 + this.rng() * 2, spot };
-        m.dirty = true;
-      }
-    }
-  }
-
-  // Man advantage (scoreboard: at least 2 more CTs than Ts, at most 3 Ts left): the CTs regroup so that each site
-  // is held by at least two, the extra player going to the site closer to where the Ts were last known; re-evaluated
-  // whenever the alive counts change.
-  _regroup() {
-    const w = this.w, P = this.plan, mem = w.memory[this.team];
-    if (!CT_REGROUP) return;
-    const mine = this.pids.map((pid) => w.byPid.get(pid)).filter((p) => p && p.alive);
-    const nE = mem.enemiesAlive;
-    const sig = mine.length + ':' + nE;
-    if (P.regroupSig === sig || !(mine.length >= nE + 2 && nE <= 3 && nE > 0)) return;
-    P.regroupSig = sig;
-    const siteOf = (p) => { const m = this.mind(p.pid); const z = m.rotate ? (m.rotate.site === 'A' ? 'A_site' : 'B') : m.setup?.zone; return ZONE_SITE[z] ?? null; };
-    // where the Ts are believed to be: the latest known positions
-    let sx = 0, sy = 0, sn = 0;
-    for (const e of mem.enemies.values()) if (!e.dead && e.source !== 'none' && w.t - e.t < 20) { sx += e.x; sy += e.y; sn++; }
-    const cA = this.S.siteCenter.A, cB = this.S.siteCenter.B;
-    const lean = sn ? (Math.hypot(sx / sn - cA.x, sy / sn - cA.y) < Math.hypot(sx / sn - cB.x, sy / sn - cB.y) ? 'A' : 'B') : null;
-    const want = { A: Math.floor(mine.length / 2), B: Math.floor(mine.length / 2) };
-    if (mine.length % 2) want[lean || 'A']++;
-    const count = { A: 0, B: 0 };
-    for (const p of mine) { const s = siteOf(p); if (s) count[s]++; }
-    for (const site of ['A', 'B']) {
-      const other = site === 'A' ? 'B' : 'A';
-      while (count[site] < want[site]) {
-        // the closest player who is not needed elsewhere (mid first, then from the site with more than it needs)
-        const c = this.S.siteCenter[site];
-        const pool = mine.filter((p) => siteOf(p) == null || (siteOf(p) === other && count[other] > want[other]));
-        if (!pool.length) break;
-        pool.sort((a, b) => Math.hypot(a.x - c.x, a.y - c.y) - Math.hypot(b.x - c.x, b.y - c.y));
-        const p = pool[0], m = this.mind(p.pid);
-        const from = siteOf(p);
-        const spot = this._ctSpot(site === 'A' ? 'A_site' : 'B', []);
-        if (!spot) break;
-        m.rotate = { site, at: w.t + 0.3 + this.rng() * 1.5, spot };
-        if (m.info) m.info.state = 'done';
-        m.dirty = true;
-        count[site]++; if (from) count[from]--;
-      }
-    }
-  }
-
   // CT delay smoke on the approach the Ts are using (measured CT smoke spots, e.g. B upper tunnel, long doors)
   _delaySmoke(site) {
     const w = this.w, mem = w.memory[this.team];
@@ -391,23 +242,16 @@ export class RuleBrain {
 
   _startRetake(bomb) {
     const w = this.w;
-    const R = { site: bomb.site, x: bomb.x, y: bomb.y, z: bomb.z, go: false, defuser: null, staging: new Map() };
+    const R = { site: bomb.site, x: bomb.x, y: bomb.y, z: bomb.z, go: false, defuser: null, staging: new Map(), atPlant: new Map() };
     this.plan.retake = R; this.plan.phase = 'retake';
     for (const pid of this.pids) {
       const p = w.byPid.get(pid);
       if (!p || !p.alive) continue;
-      const path = w.nav.findPath({ x: p.x, y: p.y, z: p.z, ai: p.ai }, { x: bomb.x, y: bomb.y, z: bomb.z });
-      let st = { x: p.x, y: p.y, z: p.z };
-      if (path && path.length > 900) {
-        // staging point 850 u before the bomb along the path
-        let left = path.length - 850, prev = path.pts[0];
-        for (let i = 1; i < path.pts.length; i++) {
-          const q = path.pts[i], L = Math.hypot(q[0] - prev[0], q[1] - prev[1]);
-          if (L >= left) { const f = left / L; st = { x: prev[0] + (q[0] - prev[0]) * f, y: prev[1] + (q[1] - prev[1]) * f, z: q[2] }; break; }
-          left -= L; prev = q;
-        }
-      }
-      R.staging.set(pid, { ...st, pathLen: path ? path.length : 0 });
+      // [ct-plans] his position at the plant: the key of the staging and of the save-spot copies (pros paired the same way)
+      R.atPlant.set(pid, { x: p.x, y: p.y, z: p.z });
+      // [ct-plans] staging: the held area of the pro retaker whose position at the plant was nearest; null: that pro went
+      // straight in (no held area 500-2,500 u from the bomb on his way), so the bot does too
+      R.staging.set(pid, this.ct ? this.ct.staging(p, bomb.site) : null);
       this.mind(pid).dirty = true;
     }
   }
@@ -523,7 +367,7 @@ export class RuleBrain {
     m.mode = dec.mode; m.contact = dec.contact; m.model = dec.model;
     m.intent = pick; m.probs = probs; m.scores = null;
     // a CT who picks fall_back while the retake is lost (impossible in time, or the team chose to save) saves for the
-    // rest of the round: run to a spot >= 1800 u from the bomb (C4 blast) away from the known Ts
+    // rest of the round: run to the end spot of the pro saver nearest to his position at the plant (_saveSpot)
     if (this.team === 'CT' && pick === 'fall_back' && !m.save && this.plan.retake && info.nEnemies > 0 &&
         (info.left < this.plan.retake.needTime + 0.5 || this.plan.retake.save)) {
       m.save = this._saveSpot(p, info);
@@ -533,30 +377,18 @@ export class RuleBrain {
     this._command(p, m, pick, plan, info);
   }
 
+  // [ct-plans] where a saver goes: the spot of the nearest pro saver (CT) / blast escape (T) (ctplan.js saveSpot)
   _saveSpot(p, info) {
-    const w = this.w, b = info.bomb;   // the bomb as the team knows it (world.bombView), not the true bomb
-    const anchors = this.team === 'CT'
-      ? [[-473, 2061], [-1131, 2291], [258, 2408], [786, 2238], [-354, 1330], [1365, 1545]]
-      : [[-760, -806], [-1609, 388], [327, 42], [-382, 321], [-1720, 1141], [719, 807], [-764, 1403], [1365, 1545]];
-    let best = null, bs = -Infinity;
-    for (const [x, y] of anchors) {
-      const q = w.nav.nearest(x, y, null, 300, { twoWay: true });
-      if (!q) continue;
-      const dB = b && b.x != null ? Math.hypot(q.x - b.x, q.y - b.y) : 2600;
-      let s = Math.min(dB, 2600) - Math.hypot(q.x - p.x, q.y - p.y) * 0.4;
-      for (const e of info.fresh) s -= 1200 / (1 + Math.hypot(e.x - q.x, e.y - q.y) / 300);
-      if (dB < 1800) s -= 2000;
-      if (s > bs) { bs = s; best = q; }
-    }
-    return best;
+    const b = info.bomb;
+    // a CT saver copies the pro saver whose position at the plant was nearest to his own position at the plant
+    const R = this.team === 'CT' ? this.plan.retake : null;
+    const key = (R && R.atPlant && R.atPlant.get(p.pid)) || p;
+    return measuredSaveSpot(this.w.ctx.ctplans, this.w, this.team, key, b && b.site ? b.site : null);
   }
 
+  // [ct-plans] P(alive in 5 s): the measured death hazard on what he knows (ctplans.json display.survive)
   _survive(p, info) {
-    const th = info.threat;
-    if (!th) return 0.97;
-    const pd = this.duel(p.hp, info.enHp, info.myCat, info.enCat, false, true);
-    const exposure = th.visible ? 0.7 : th.age < 3 && th.d < 1200 ? 0.3 : 0.08;
-    return Math.max(0.02, Math.min(0.99, 1 - exposure * (1 - pd)));
+    return measuredSurvive(this.w.ctx.ctplans, this.w, p, this.team, info.view || viewOf(this.w.memory[this.team], p.pid));
   }
 
   // The plan's intent for this player: { intent, goal, look, mode, action, force }
@@ -626,49 +458,16 @@ export class RuleBrain {
         if (m.save) return { intent: 'fall_back', goal: m.save, mode: 'run', save: true };
       }
       if (R.go) return { intent: 'push', goal: { x: R.x, y: R.y, z: R.z }, mode: dB < 700 ? 'walk' : 'run', stopDist: 220 };
-      const s = R.staging.get(p.pid) || { x: p.x, y: p.y, z: p.z };
+      const s = R.staging.get(p.pid);
+      if (!s) return { intent: 'push', goal: { x: R.x, y: R.y, z: R.z }, mode: dB < 700 ? 'walk' : 'run', stopDist: 220 };   // [ct-plans] straight in
       if (Math.hypot(p.x - s.x, p.y - s.y) > 120) return { intent: 'rotate', goal: s, mode: 'run' };
       return { intent: 'hold', goal: s, look: { x: R.x, y: R.y, z: R.z }, mode: 'walk' };
     }
-    // info play: go forward, hold a few seconds, come back (aborted on a rotation, on damage, or when two or
-    // more Ts are known close to the spot)
-    if (m.info && m.info.state !== 'done') {
-      const I = m.info;
-      const near = (q, r) => info.fresh.filter((e) => e.age < 4 && Math.hypot(e.x - q.x, e.y - q.y) < r).length;
-      const body = w.bodies.get(p.pid);
-      if (I.state === 'pending' && w.t >= I.goAt) {
-        I.state = near(I.spot, 900) <= 1 ? 'go' : 'done';
-        // flash for the peek first (a measured CT flash lineup from here, or a pop flash past the spot)
-        if (I.state === 'go' && p.utility.flash > 0) {
-          const pop = this.util.infoFlash(p, I.spot);
-          if (pop != null) { I.state = 'flash'; I.goAt = pop - 0.25; }
-        }
-      }
-      if (I.state === 'flash' && w.t >= I.goAt) I.state = 'go';
-      // waiting for his own flash to pop: look toward the spot he is about to take (the spot's measured yaw is for the
-      // spot itself; from here it can face a wall). The flash reaction (body.js) turns him away if it would blind him.
-      if (I.state === 'flash') return { intent: 'hold', goal: { x: p.x, y: p.y, z: p.z }, look: { x: I.spot.x, y: I.spot.y, z: I.spot.z }, mode: 'walk' };
-      if (I.state !== 'pending' && (m.rotate || near(p, 700) >= 2 || (body && body.hurtBy && w.t - body.hurtBy.t < 2))) I.state = 'done';
-      const d = Math.hypot(p.x - I.spot.x, p.y - I.spot.y);
-      if (I.state === 'go' && d < 70) { I.state = 'hold'; I.until = w.t + I.hold; }
-      if (I.state === 'hold' && w.t > I.until) I.state = 'done';
-      if (I.state === 'go') return { intent: 'rotate', goal: I.spot, mode: d > 450 ? 'run' : 'walk' };
-      if (I.state === 'hold') return { intent: 'hold', goal: I.spot, holdYaw: I.spot.yaw, mode: 'walk' };
-    }
+    if (this.ct) this.ct.plan(p, m);   // [ct-plans] arrival at the copied station (leaving it: ctplan.js tick)
     // rotation on information
     if (m.rotate && w.t >= m.rotate.at) {
-      m.setup = { zone: m.rotate.site === 'A' ? 'A_site' : 'B', spot: m.rotate.spot };
+      m.setup = { zone: m.rotate.site, spot: m.rotate.spot };
       m.rotate = null;
-    }
-    // early aggressive spot -> main spot (unless in a fight)
-    if (m.mainSpot && w.t > m.switchAt && !info.contact) { m.setup.spot = m.mainSpot; m.mainSpot = null; }
-    // mid-round reposition inside the zone (pros move after giving info)
-    if (m.setup && m.reposition && w.t > m.reposition && !info.contact && !(info.threat && info.threat.age < 3)) {
-      m.reposition = null;
-      if (this.rng() < 0.35) {
-        const spot = this._ctSpot(m.setup.zone, [m.setup.spot].filter(Boolean));
-        if (spot) m.setup.spot = spot;
-      }
     }
     const spot = m.setup && m.setup.spot;
     if (!spot) return { intent: 'hold', goal: null };
@@ -915,6 +714,7 @@ export class RuleBrain {
       move_target: m.goal ? { x: Math.round(m.goal.x), y: Math.round(m.goal.y), z: Math.round(m.goal.z ?? 0) } : null,
       look_yaw: lookYaw, survive: m.survive ?? null, nade: m.lastNade || null,
       stop: m.route ? { i: m.stop, place: m.route.steps[m.stop]?.place ?? null, release: m.route.steps[m.stop]?.tOut ?? null, hold: !!m.route.steps[m.stop]?.hold } : null,   // [t-plans]
+      station: m.ct ? { i: m.ct.k, n: m.ct.st.length, place: m.ct.st[m.ct.k].place, next: m.ct.next, contact: m.ct.contact } : null,   // [ct-plans]
     };
   }
 
@@ -922,28 +722,14 @@ export class RuleBrain {
     const w = this.w, P = this.plan || {};
     return {
       brain: 'rules', plan: P.kind === 'T' ? { name: P.name, site: P.site, arrive: Math.round(P.arrive * 10) / 10, phase: P.phase, entered: P.entered != null ? Math.round(P.entered * 10) / 10 : null, switched: !!P.switched, save: !!P.save, p_save: P.pSave != null ? Math.round(P.pSave * 1000) / 1000 : null }
-        : P.kind === 'CT' ? { phase: P.phase, rotated: P.rotated, retake: P.retake ? { site: P.retake.site, go: P.retake.go, defuser: P.retake.defuser, save: !!P.retake.save, p_save: P.retake.pSave != null ? Math.round(P.retake.pSave * 1000) / 1000 : null } : null } : null,
+        : P.kind === 'CT' ? { phase: P.phase, rotated: P.rotated, setup: this.ct ? this.ct.stats.library : null, rotations: this.ct ? this.ct.stats.rotations.length : 0, retake: P.retake ? { site: P.retake.site, go: P.retake.go, defuser: P.retake.defuser, save: !!P.retake.save, p_save: P.retake.pSave != null ? Math.round(P.retake.pSave * 1000) / 1000 : null } : null } : null,
       win_prob: this.winProb(),
     };
   }
 
-  // Heuristic round-win estimate from what the team knows: alive counts (scoreboard), own HP, known enemy
-  // damage, bomb state and clock. Not learned; documented in docs/SIM.md.
-  winProb() {
-    const w = this.w, mem = w.memory[this.team];
-    const mine = w.alive(this.team);
-    const nE = mem.enemiesAlive;
-    if (!mine.length) return 0;
-    if (nE === 0 && w.bomb.state !== 'planted') return 1;
-    let hpUs = 0; for (const q of mine) hpUs += q.hp;
-    let hpThem = 0; for (const e of mem.enemies.values()) if (!e.dead) hpThem += w.knownEnemyHp(this.team, e.pid);
-    let x = 0.85 * (mine.length - nE) + (hpUs - hpThem) / 250;
-    const b = w.bombView(this.team);
-    const sideT = this.team === 'T';
-    if (b.state === 'planted') x += sideT ? 0.9 : -0.9;
-    else if (w.timeLeft() < 25) x += sideT ? -0.8 : 0.8;
-    return Math.round(sigmoid(x) * 1000) / 1000;
-  }
+  // [ct-plans] round-win estimate from what the team knows (alive counts, own HP and the damage it dealt, the bomb, the
+  // clocks, kits): the logistic fitted on pro round outcomes (ctplans.json display.win)
+  winProb() { return measuredWinProb(this.w.ctx.ctplans, this.w, this.team); }
 }
 
 function argmaxKey(P) { let b = null; for (const k in P) if (b === null || P[k] > P[b]) b = k; return b; }
