@@ -6,7 +6,7 @@
 //   world.throwGrenade(p, kind, target)    // kind 'flash' | 'he' | 'molotov'; target { x, y, z } (detonation point)
 //   G.knownFires(team)                     // fires this team can know about (seen in LOS, heard, or own)
 //   G.isBlind(p)                           // the player cannot see (flash amount >= 0.7)
-//   G.renderState()                        // { molotovs, flashes } in the shapes render.js draws
+//   G.renderState()                        // { molotovs, flashes, projectiles } in the shapes render.js draws
 //
 // Flash: duration = a x band(view angle) x (1 - distance / R) for a visible flash, the median fit of 2,099 pro
 //   player_blind events (a 5.355 s, R 3000 u, bands cos >= 0.6 / 0.3 / 0 / below: 1, 0.7, 0.4, 0.2; 60% of the
@@ -367,8 +367,13 @@ export class Grenades {
     return {
       molotovs: this.fires.map((f) => ({ x: f.x, y: f.y, z: f.z, r: Math.round(this.fireRadius(f)), t_left: Math.max(0, Math.min(f.t_end, f.ext ?? Infinity) - w.t), team: f.team })),
       flashes: this.pops.map((f) => ({ x: f.x, y: f.y, z: f.z, r: 110, dur: 0.5, t_left: Math.max(0, 0.5 - (w.t - f.t)) })),
-      // grenades in flight on their arcs (position now, kind, thrower's team, seconds to the detonation)
-      projectiles: this.pending.map((g) => ({ kind: g.kind, x: g.pos[0], y: g.pos[1], z: g.pos[2], team: g.team, t_left: Math.max(0, g.t_det - w.t) })),
+      // grenades in flight on their arcs: position now, kind, thrower's team, seconds to the detonation and the part of
+      // the arc flown so far (`arc`: [[x, y], ...] from the release to now, 8 segments; render.js drawProjectile)
+      projectiles: this.pending.map((g) => {
+        const now = nadePos(g, w.t), arc = [];
+        for (let i = 0; i <= 8; i++) { const q = nadePos(g, g.t_rel + (w.t - g.t_rel) * i / 8); arc.push([Math.round(q[0]), Math.round(q[1])]); }
+        return { kind: g.kind, x: now[0], y: now[1], z: now[2], team: g.team, by: g.by, t_left: Math.max(0, g.t_det - w.t), arc };
+      }),
     };
   }
 }

@@ -1,5 +1,6 @@
 // Replay tab: pro rounds from web/data/replays.
 import { createMapView, decodeFlags, TEAM_COLORS, FOV_DEG, SMOKE_RADIUS } from './render.js';
+import { replayFlights, projectilesAt } from './nadearcs.js';
 
 const SMOKE_LIFE = 18, MOLO_LIFE = 7, KILL_TTL = 1.6, SHOT_TTL = 0.22, FLASH_TTL = 0.5, HE_TTL = 0.5;
 const SPEEDS = [0.25, 0.5, 1, 2, 4, 8];
@@ -126,7 +127,8 @@ export function init(app, root) {
         const p = snap.get(e.pid); if (p && p.alive) events.push({ kind: 'shot', x: p.x, y: p.y, yaw: p.yaw, len: 500, age, ttl: SHOT_TTL, team: rep.byPid.get(e.pid).team });
       }
     }
-    const state = { players, smokes, molotovs, flashes, events, bomb: bombAt(f), overlays: { cones: opt.cones.checked, labels: opt.labels.checked } };
+    const projectiles = rep.flights ? projectilesAt(rep.flights, f, hz) : [];
+    const state = { players, smokes, molotovs, flashes, projectiles, events, bomb: bombAt(f), overlays: { cones: opt.cones.checked, labels: opt.labels.checked } };
     state.smokesRaw = smokes; state.snap = snap;
     return state;
   }
@@ -304,6 +306,7 @@ export function init(app, root) {
       const res = await fetch(`data/replays/${meta.file}`);
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
       r = await res.json(); prepare(r);
+      r.flights = await replayFlights(r, sample);            // grenades in flight, reconstructed (nadearcs.js)
     } catch (e) {
       console.error(e);
       errEl.hidden = false; errEl.textContent = `Could not load data/replays/${meta.file} (${e.message}).`;
