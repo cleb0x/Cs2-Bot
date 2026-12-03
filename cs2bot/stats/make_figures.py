@@ -109,7 +109,10 @@ def fig_hit():
             y = [np.nan if v is None else v for v in e[mode]]
             axs[0].plot(mid, y, ls, marker="o", color=cols[c], label=f"{c} {mode}")
     axs[0].set_xlabel("distance (units)"); axs[0].set_ylabel("P(shot hits | visible enemy near crosshair)")
-    axs[0].set_title("Hit probability by distance"); axs[0].legend(fontsize=7, ncol=2); axs[0].set_ylim(0, 0.45)
+    # the axis fits every plotted rate (snipers reach 0.6+; with the silenced weapons' hits, docs/DATA.md quirk 11, rifles 0.5)
+    top = max([v for c in cols for m in ("standing", "moving") for v in CB["hit_prob"][c][m] if v is not None] + [0.45])
+    axs[0].set_title("Hit probability by distance"); axs[0].legend(fontsize=7, ncol=4, loc="upper center")
+    axs[0].set_ylim(0, np.ceil(top * 20) / 20 + 0.1)
     e = CB["hit_prob"]["rifle"]
     w = 180
     axs[1].bar(np.array(mid) - w / 2, e["n_standing"], w, label="standing", color="#d62728")
