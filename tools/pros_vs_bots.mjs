@@ -500,8 +500,11 @@ async function runSet(name, dir, entries, all, shipped, deadline) {
   for (const f of files) parts.push(...JSON.parse(await fs.readFile(f, 'utf8')));
   await fs.rm(tmp, { recursive: true, force: true });
   if (cacheDir) {
+    let missing = 0;
+    for (const e of entries) if (!(await cached(e))) missing++;
+    if (missing) return { incomplete: missing };
     parts = [];
-    for (const e of entries) { if (!(await cached(e))) return { incomplete: entries.length - parts.length }; parts.push(JSON.parse(await fs.readFile(path.join(cacheDir, e.id + '.json'), 'utf8'))); }
+    for (const e of entries) parts.push(JSON.parse(await fs.readFile(path.join(cacheDir, e.id + '.json'), 'utf8')));
   }
   // per-round results in the order of the index (the aggregation does not depend on the worker split)
   const order = new Map(entries.map((e, i) => [e.id, i]));
