@@ -194,7 +194,9 @@ export class PostPlant {
     R.defuser = null; R.chosen = false;
   }
 
-  _path(R, p) { const d = R.field[p.ai]; return Number.isFinite(d) ? d : Math.hypot(p.x - R.x, p.y - R.y) * 1.3; }
+  // path distance to the bomb; an area with no path falls back to the straight distance, as in the fit (build_postplant.py
+  // prep: dP = d2 where the field is not finite)
+  _path(R, p) { const d = R.field[p.ai]; return Number.isFinite(d) ? d : Math.hypot(p.x - R.x, p.y - R.y); }
 
   // the team's defuse need: the fastest CT's path / measured speed + his defuse time
   need(R, alive) {
