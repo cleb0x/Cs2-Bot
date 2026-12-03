@@ -1443,7 +1443,153 @@ Gaps:
 
 ## Results: rule brain on `full_round_rifles`
 
-`sim_rules.json` is the committed 100-round run (seeds 1-100, intent labels on); with the measured decisions merged on top of the movement pass it gives T 54%, plants 43%, deaths traded 13.1 / 6.0% (T / CT); with the economy merged it gives T 55%, plants 44%, time-outs 17% (main `86fda8d`); with the T plans copied from pro rounds on top T 52%, plants 48%, time-outs 27%, deaths traded 20.6 / 6.4%, against T 49.3% and plants 46% over seeds 1-300; with the trigger pass on top T 43%, plants 44%, time-outs 28%, deaths traded 18.3 / 10.9%, against T 46.3% and plants 45.7% over seeds 1-300 (seeds 1-100 are a low draw of T wins); with the CT plan layer merged on top (the committed file) T 55%, plants 43%, time-outs 24%, deaths traded 20.3 / 11.8%, against T 55.0% and plants 47.0% over seeds 1-300 (section "CT plan layer and throw choices, measured"); 300-round comparisons below. A 100-round win rate has a standard error of about 5 points, so each before/after comparison uses more rounds: 300 rounds for the aim pass (seeds 1-100 and 20001-20200) and for the behaviour pass (seeds 1-300), and 1,200 rounds (seeds 20001-21200, `--no-labels`) for the earlier pass (main `5b5a62e` against its result; there the code before that pass gave a T win rate of 56.1 ± 1.4%, and the 51% of the earlier `sim_rules.json` was a favourable draw of seeds 1-100). The comparison group is the pro **full-buy** rounds (both teams with at least 4 players with armor and a rifle or sniper 1 s after freeze end, `common.full_buy_flags`); pro durations and plant times are live time (freeze end to `round_end`), which has no tactical pauses: rounds without a plant end by 115.0 s, and the full-buy rounds longer than 120 s (17%) are late plants with the 40 s bomb timer (an earlier version of this paragraph said pauses). With the plan-aware decisions on top of the CT plan layer: T 55%, plants 44%, time-outs 19%, deaths traded 24.0 / 11.4% (T / CT), against T 58.0% and plants 47.0% over seeds 1-300. With the measured post-plant layer merged on top of the plan-aware decisions (the committed file, identical to the after chunk of seeds 1-100 of its 300-round validation): T 54%, plants 44%, explosions 22%, defuses 7%, CT eliminations 32%, time-outs 19%, deaths traded 22.7 / 11.9% (T / CT), against T 57.7% and plants 47.0% over seeds 1-300 (section "Post-plant, retake and defuse").
+`sim_rules.json` is the committed 100-round run (seeds 1-100, intent labels on); with the measured decisions merged on top of the movement pass it gives T 54%, plants 43%, deaths traded 13.1 / 6.0% (T / CT); with the economy merged it gives T 55%, plants 44%, time-outs 17% (main `86fda8d`); with the T plans copied from pro rounds on top T 52%, plants 48%, time-outs 27%, deaths traded 20.6 / 6.4%, against T 49.3% and plants 46% over seeds 1-300; with the trigger pass on top T 43%, plants 44%, time-outs 28%, deaths traded 18.3 / 10.9%, against T 46.3% and plants 45.7% over seeds 1-300 (seeds 1-100 are a low draw of T wins); with the CT plan layer merged on top (the committed file) T 55%, plants 43%, time-outs 24%, deaths traded 20.3 / 11.8%, against T 55.0% and plants 47.0% over seeds 1-300 (section "CT plan layer and throw choices, measured"); 300-round comparisons below. A 100-round win rate has a standard error of about 5 points, so each before/after comparison uses more rounds: 300 rounds for the aim pass (seeds 1-100 and 20001-20200) and for the behaviour pass (seeds 1-300), and 1,200 rounds (seeds 20001-21200, `--no-labels`) for the earlier pass (main `5b5a62e` against its result; there the code before that pass gave a T win rate of 56.1 ± 1.4%, and the 51% of the earlier `sim_rules.json` was a favourable draw of seeds 1-100). The comparison group is the pro **full-buy** rounds (both teams with at least 4 players with armor and a rifle or sniper 1 s after freeze end, `common.full_buy_flags`); pro durations and plant times are live time (freeze end to `round_end`), which has no tactical pauses: rounds without a plant end by 115.0 s, and the full-buy rounds longer than 120 s (17%) are late plants with the 40 s bomb timer (an earlier version of this paragraph said pauses). With the plan-aware decisions on top of the CT plan layer: T 55%, plants 44%, time-outs 19%, deaths traded 24.0 / 11.4% (T / CT), against T 58.0% and plants 47.0% over seeds 1-300. With the measured post-plant layer merged on top of the plan-aware decisions (the committed file, identical to the after chunk of seeds 1-100 of its 300-round validation): T 54%, plants 44%, explosions 22%, defuses 7%, CT eliminations 32%, time-outs 19%, deaths traded 22.7 / 11.9% (T / CT), against T 57.7% and plants 47.0% over seeds 1-300 (section "Post-plant, retake and defuse"). With the stats files rebuilt on the 803 rounds (the committed file): T 56%, plants 49%, explosions 21%, defuses 9%, CT eliminations 35%, time-outs 12%, deaths traded 21.3 / 9.4%, against T 59.7% and plants 48.7% over seeds 1-300 (section "Integration pass").
+
+### Integration pass: the stats files on the 803 rounds, reference groups and definitions (before / after)
+
+This branch changes no bot logic (`body.js` `DEFAULT_REACTIONS`, the fallback without `behaviour.json`, only mirrors the rebuilt file). What changes for the simulator is its inputs: the stats files that were built before the loader fix of PR #16 (768 rounds; the movement cache 766) were rebuilt on the 803 valid rounds (docs/STATS.md lists every file and its round counts): `combat.json` (the reaction given aimed, which times the pre-aimed adjustment; plant and defuse times), `behaviour.json` (the grenade-reaction mechanism, mirrored in `body.js` `DEFAULT_REACTIONS`), `movement.json` (the gait fits: the step radius of the walk model 1,250 u instead of 1,100 u, the windows 3 / 45 / 10 s, the stop shares), `tplans.json` (a library of 464 pro rounds instead of 438), `utility.json` (the lineups), `ctplans.json` (set-ups, hazards, throw plans; the molotov reactive radius 700 u instead of 800 u) and `postplant.json` (the throw fits). What changes for the comparison is the definitions (QA F5, F6, F8, STATS-2 to STATS-6): every pro number of a run's `reference` block comes from the pro rounds of the scenario's group (the full-buy rounds of `common.full_buy_flags` for `full_round_rifles`, all rounds for the matches), the kills of the C4 blast after the round end are counted apart (`c4_deaths_per_round`), the time-to-aim shares and quantiles are over the appearances without a pre-fire, and the scorecard counts calibration checks and rows against another pro group apart (docs/SCORECARD.md).
+
+"Before" = main `92b8981` run in a detached copy with this branch's passive recorders and runners (`recorder.js`, `ppmetrics.js`, `simulate.mjs`, `simulate_match.mjs`; they draw no random numbers), so both columns use the same definitions: its rounds are main's published ones (seeds 1-300: T 57.7%, plants 47.0%, explosions 27.0%; the committed 100-round `sim_rules.json` round for round, except the kill counts of the 9 rounds in which the blast killed players after the round end). "After" = this branch. `full_round_rifles`, rules against rules, seeds 1-300 (`node tools/simulate.mjs --scenario full_round_rifles --rounds 300 --seed 1 --no-labels`); pro = the full-buy rounds (364). The rebuilt library and set-ups change the pro round that the T and CT teams copy from the first tick, so the two columns are two independent samples of 300 rounds: a share has a standard error of about 2.8 points, a difference of about 4 points.
+
+| | Before (main, new definitions) | After (rebuilt inputs) | Pro (full buy) |
+|---|---|---|---|
+| T win | 57.7% | 59.7% | 50.8% |
+| Plants | 47.0% | 48.7% | 56.6% |
+| Round ends: CT eliminated / T eliminated / exploded / defused / time | 30.7 / 23.0 / 27.0 / 6.0 / 13.3% | 38.7 / 22.3 / 21.0 / 6.7 / 11.3% | 31.0 / 32.4 / 19.8 / 11.3 / 5.5% |
+| Plant time p25 / p50 / p75 / p90 | 66.5 / 78.7 / 93.9 / 103.5 s | 69.3 / 85.3 / 97.5 / 109.2 s | 60.9 / 84.1 / 96.7 / 105.7 s |
+| Plants after 90 s (share of plants) | 32.6% | 40.4% | 38.3% |
+| Kills per round | 6.54 | 6.78 | 6.69 |
+| Deaths per round before the plant, T / CT | 2.65 / 3.05 | 2.72 / 3.18 | 3.02 / 2.43 |
+| Deaths per round after the plant (to the round end), T / CT | 0.41 / 0.43 | 0.39 / 0.49 | 0.55 / 0.70 |
+| Deaths by the C4 blast after the round end, per 100 rounds, T / CT | 6.0 / 6.0 | 4.0 / 5.3 | 1.65 / 0.55 |
+| Deaths traded within 5 s, T / CT | 23.1 / 10.9% | 22.5 / 10.2% | 23.7 / 19.8% |
+| Reaction p50, all / already aimed | 375 / 336 ms | 375 / 328 ms | 297 / 281 ms |
+| Already aimed at the appearance (no pre-fire) | 55.0% | 55.4% | 64.2% |
+| Time to aim p50; not aimed within 1.5 s | 188 ms; 7.2% | 203 ms; 6.6% | 281 ms; 9.4% |
+| Counter-strafe share (rifles and pistols) / rifle headshot rate | 91.0 / 46.3% | 91.0 / 48.8% | 85.5 / 54.9% |
+| CT rotations per round | 0.88 | 0.97 | 1.07 |
+
+- **The definitions alone** (main's rounds, old against new recorder): the post-plant deaths fall from T 0.47 / CT 0.49 to 0.41 / 0.43 per round, because 6 T and 6 CT deaths per 100 rounds came from the blast after the round end (the pros count to the round end; their blast deaths are 1.65 / 0.55 per 100 full-buy rounds, so the bots die in the blast several times as often: after this pass T 4.0 / CT 5.3 per 100 rounds; Known gaps). The share of appearances not aimed within 1.5 s is 17.2% of the not-aimed appearances on main and 7.2% of all appearances without a pre-fire (the pros' denominator; pro 9.4% in full buys, 9.0% over all rounds now that the pro scan stops at a death, 6.5% before). The already-aimed share leaves out the pre-fired appearances (54.9 → 55.0%). On the pro side the counter-strafe share is 85.5% in full buys against 81.1% over all rounds (81.3% on main's 768 rounds) (pistols are 17% of those shots over all rounds and 1% in full buys), the CTs reach Catwalk and Middle later (median 22.0 / 47.2 s in full buys against 16.0 / 29.8 s; reach 54 / 56% against 58 / 61%), and the movement, view and grenade-reaction targets are those of the full-buy rounds.
+- **The rebuilt inputs** (same definitions): the plant times move to the pros' (p50 78.7 → 85.3 s, pro 84.1; plants after 90 s 32.6 → 40.4%, pro 38.3%) with the larger T library; these rows are calibration checks, since the T plans copy the pro plant times. CT eliminations rise 30.7 → 38.7% (2.1 standard errors; CT deaths before the plant 3.05 → 3.18, pro 2.43) and explosions fall 27.0 → 21.0% (pro 19.8%); the T win moves 57.7 → 59.7% (0.5 standard errors). The blast deaths fall (T 6.0 → 4.0, CT 6.0 → 5.3 per 100 rounds). The aim and reaction rows move little (reaction p50 375 ms both, already aimed 55.0 → 55.4%, rifle headshots 46.3 → 48.8%): no aim code changed, and of these rows only the reaction given aimed reads the rebuilt `combat.json` quantiles directly (they time the pre-aimed adjustment; 336 → 328 ms).
+- **STATS-2, the plant tail:** the truncated tail the QA found (9% of the bots' plants after 90 s against 38.6% of the pros') came from the 80 s execute cap, which the T plans removed (PR #24): on main 32.6% of the plants come after 90 s, on this branch 40.4% (pros 38.3%). The new scorecard row "Plants after 90 s" keeps a truncated tail from hiding behind the median of the quantile errors.
+
+**Scorecard** (`node tools/scorecard.mjs`; the rule-brain run is the committed `sim_rules.json`, seeds 1-100). The headline now counts only the independent rows (docs/SCORECARD.md "Which rows count"): 26 rows are calibration checks (plant times, the grenades per round, first arrivals and reach, the 0-20 s positions, the stop, hold, post-kill and corner draws, the flash turn knots, the aim point) and 11 compare with all pro rounds because no full-buy reference exists (`aim.json`, the intent labels). Main's scorecard counted all of them: 57 close / 66 off / 30 far of 153 rows. In three steps:
+
+| Rule-brain run (100 rounds) | Independent rows | Calibration checks | Against all pro rounds |
+|---|---|---|---|
+| Main (old definitions, every row counted) | (57 / 66 / 30 of 153 in all; on the rows that are independent now 47 / 48 / 22 of 117) | | |
+| Main's rounds, new definitions and references | 48 / 51 / 20 of 119 | 7 / 11 / 8 of 26 | 3 / 7 / 1 of 11 |
+| This branch (rebuilt inputs) | 46 / 54 / 19 of 119 | 7 / 12 / 7 of 26 | 2 / 7 / 2 of 11 |
+| Same, 300 rounds: main's rounds / this branch | 43 / 58 / 18 → 46 / 55 / 18 of 119 | 9 / 14 / 3 → 10 / 11 / 5 of 26 | 2 / 6 / 2 → 3 / 5 / 2 of 10 |
+
+Three rows are new: plants after 90 s (a calibration check, off) and the T and CT deaths by the C4 blast per 100 rounds (6 / 8 against 1.65 / 0.55: off and far on the committed run). Every row whose status changed between main's scorecard and this branch's, with its difference (points, relative error, total variation or r) at each step; the last column is the same comparison on 300 rounds (main's rounds with the new definitions → this branch), which says whether a change on 100 rounds is more than noise:
+
+| Row | main | definitions | rebuilt inputs | 300 rounds (definitions → rebuilt) |
+|---|---|---|---|---|
+| T win rate | close (3.2 pts) | close (3.2 pts) | off (5.2 pts) | off (6.9 pts) → off (8.9 pts) |
+| Round end: T wiped out (t_killed, CT win) | far (12.4 pts) | far (12.4 pts) | off (9.4 pts) | off (9.4 pts) → off (10.1 pts) |
+| Round end: Time ran out | far (13.5 pts) | far (13.5 pts) | off (6.5 pts) | off (7.8 pts) → off (5.8 pts) |
+| Plant rate | far (12.9 pts) | far (12.6 pts) | off (7.6 pts) | off (9.6 pts) → off (7.9 pts) |
+| Site A share of plants | off (5.7 pts) | off (5.5 pts) | close (0.7 pts) | close (1.1 pts) → close (1.0 pts) |
+| T: share of rounds reaching each callout (calibration) | close (3.7 pts) | off (5.6 pts) | off (5.1 pts) | close (4.8 pts) → close (4.9 pts) |
+| T positions, after the plant | close (r 0.80) | off (r 0.78) | off (r 0.78) | close (r 0.81) → off (r 0.76) |
+| CT positions, after 75 s | off (r 0.74) | off (r 0.73) | close (r 0.80) | close (r 0.82) → close (r 0.85) |
+| Rifle trigger pulls by distance (units) | close (0.09) | off (0.10) | off (0.13) | off (0.12) → off (0.13) |
+| Rifle hit probability by distance, standing | off (5.4 pts) | close (5.0 pts) | close (3.9 pts) | close (5.0 pts) → close (4.5 pts) |
+| Shots per rifle pull | close (0.11) | close (0.14) | off (0.16) | off (0.15) → off (0.15) |
+| Counter-strafe share (rifle) | off (5.3 pts) | off (5.7 pts) | close (4.9 pts) | off (5.0 pts) → off (5.1 pts) |
+| Duel win, I stand and the enemy moves | close (0.4 pts) | close (3.5 pts) | off (11.7 pts) | close (4.0 pts) → off (8.0 pts) |
+| Crosshair error at the first shot, already aimed (deg) (pro: all rounds) | off (0.32) | off (0.32) | far (0.41) | far (0.39) → far (0.36) |
+| Crosshair error at the first shot, after a flick (deg) (pro: all rounds) | close (0.13) | close (0.13) | off (0.21) | close (0.15) → off (0.18) |
+| T smokes per round (calibration) | off (0.16) | off (0.16) | close (0.13) | close (0.11) → close (0.15) |
+| T flashes per round (calibration) | far (0.35) | far (0.35) | off (0.33) | off (0.34) → off (0.33) |
+| T HE grenades per round (calibration) | off (0.24) | off (0.24) | far (0.41) | off (0.20) → off (0.35) |
+| T molotovs / incendiaries per round (calibration) | off (0.31) | off (0.31) | far (0.35) | off (0.28) → far (0.37) |
+| CT smokes per round (calibration) | far (0.36) | far (0.36) | off (0.35) | off (0.34) → off (0.33) |
+| T flash: enemies blinded per flash | off (0.17) | off (0.17) | close (0.12) | close (0.14) → close (0.13) |
+| CT flash: enemies blinded per flash | off (0.34) | off (0.34) | far (0.41) | off (0.29) → far (0.39) |
+| Teammate blind duration | far (0.35) | off (0.32) | off (0.22) | off (0.31) → off (0.16) |
+| CT HE damage to enemies per round | close (0.11) | close (0.13) | off (0.21) | off (0.23) → off (0.23) |
+| CT rotations per round | close (0.14) | close (0.13) | off (0.22) | off (0.18) → close (0.10) |
+| Rounds with a CT rotation | close (3.1 pts) | close (3.0 pts) | off (7.0 pts) | off (7.0 pts) → close (4.0 pts) |
+| CT rotation start (s into the round) | off (0.15) | off (0.18) | close (0.05) | off (0.15) → close (0.15) |
+| CT rotation start after the first information on that side | close (0.12) | close (0.13) | off (0.22) | close (0.08) → close (0.14) |
+| T reactive HE grenades per round | far (0.38) | off (0.21) | close (0.12) | off (0.22) → close (0.09) |
+| Defuse attempts per planted round | off (0.28) | off (0.25) | close (0.02) | far (0.43) → far (0.36) |
+| Retake: no CT ever within 600 u of the bomb | off (10.6 pts) | off (11.5 pts) | far (18.4 pts) | far (17.4 pts) → far (16.0 pts) |
+| T distance to the bomb at the explosion | close (0.01) | close (0.10) | off (0.16) | close (0.12) → off (0.19) |
+| View still on calm ticks | close (4.8 pts) | off (5.1 pts) | off (6.0 pts) | off (6.2 pts) → off (5.6 pts) |
+| Unexplained big turns per minute | close (0.08) | off (0.16) | close (0.12) | close (0.13) → close (0.09) |
+| Flash: thrower's teammates with LOS to the pop who turned away | close (2.5 pts) | close (3.9 pts) | off (6.8 pts) | close (3.2 pts) → off (5.4 pts) |
+| Flash: turned away by visible time before the pop (s) | far (12.5 pts) | far (12.8 pts) | off (9.7 pts) | off (9.8 pts) → off (10.3 pts) |
+| Flash: throwers with LOS to their own pop who turned away | off (8.7 pts) | off (11.5 pts) | far (12.2 pts) | off (11.8 pts) → far (15.3 pts) |
+| CT flash: the thrower blinded per flash | off (0.32) | off (0.32) | far (0.39) | off (0.35) → far (0.39) |
+| Molotov: out of reach at the landing by visible time (s) | far (24.4 pts) | far (24.3 pts) | off (7.9 pts) | off (10.1 pts) → off (8.8 pts) |
+| HE: players in reach moving (>= 100 u/s) at the release | off (6.1 pts) | close (3.9 pts) | close (3.3 pts) | off (7.1 pts) → close (0.2 pts) |
+| HE: out of reach at the landing by visible time (s) | off (8.9 pts) | off (8.3 pts) | far (13.6 pts) | off (7.9 pts) → off (10.9 pts) |
+| Time share still / walk / run / crouch | off (5.5 pts) | close (4.4 pts) | close (4.9 pts) | close (4.9 pts) → close (4.7 pts) |
+| Run episode (s) | off (0.25) | close (0.15) | close (0.15) | close (0.15) → close (0.15) |
+| Holding an area: still / walk / run / crouch (calibration) | off (5.1 pts) | close (4.9 pts) | off (5.3 pts) | off (5.5 pts) → off (5.4 pts) |
+| Stop duration, >= 0.6 x max to still (s) | off (0.18) | close (0.00) | close (0.00) | close (0.00) → close (0.00) |
+| Peek type mix (exposures) | far (0.28) | far (0.25) | off (0.24) | far (0.25) → far (0.26) |
+| CT: callout of the first contact (share of rounds) | close (2.8 pts) | close (3.7 pts) | off (5.7 pts) | close (3.6 pts) → close (4.2 pts) |
+
+Why they changed:
+
+- **Definitions and references (column 3):** 13 rows change status with the same bot rounds. In all of them the pro value changed, to the full-buy group or (the teammate blind duration) the full-buy group rebuilt on the 803 rounds: the movement and view targets (`movement.json` / `behaviour.json` `groups.full_buy`: the time shares off → close, run episodes off → close, stop durations off → close, the hold mix off → close, the view still on calm ticks and the unexplained big turns close → off, HE players moving at the release off → close), the shooting rows of `combat.json` `groups.full_buy` (the rifle hit table off → close, the rifle trigger pulls by distance close → off), the teammate blind duration (`utility.json` full buy, far → off), the T reactive HE grenades (`ctplans.json` `per_round_full_buy` by the common definition, far → off), the T position heatmap after the plant (`heatmaps.json` `groups.full_buy`, r 0.80 → 0.78, close → off) and the T reach by callout (`combat.json` `groups.full_buy.times`, close → off; a calibration check now). The bot-side definitions (the C4 kills apart, the pre-fire denominators) move numbers but change no status on this run.
+- **Rebuilt inputs (column 4):** 38 rows change status. Each round copies another pro round than on main from its first tick, so many of these are a 100-round row crossing a border: on 300 rounds only 11 of them move the same way. Toward the pros: the CT rotation start (off → close), the T reactive HE grenades (close), plants after 90 s (calibration check). Away from the pros: the standing-against-moving duel (300 rounds: 72.5 → 68.5%, pro 76.5%), the crosshair error after a flick (against all pro rounds), T molotovs per round (calibration check: drawn at the pros' rate, thrown less), CT flashes (enemies blinded 0.53 → 0.45 per flash, pro 0.74; the CT throws are copied from `ctplans.json`, rebuilt with the rebuilt lineups), the throwers' own and their teammates' turn away from a flash and the CT thrower blinded by his own flash (`behaviour.json` rebuilt), the Ts' distance to the bomb at the explosion (p50 1.72 → 1.64 km, pro 1.90 km). The other 27 cross a border on these 100 rounds but keep their status on 300 rounds (for example the T win close → off: 54 → 56% on 100 rounds, 57.7 → 59.7% on 300, off both times; time-outs far → off: 19 → 12% on 100 rounds, 13.3 → 11.3% on 300, off both times).
+
+**Full matches** (`node tools/simulate_match.mjs --matches 40 --seed 1 --workers 2`, the committed `web/data/sim/sim_match.json`; 946 rounds, 1,045 s with 2 workers on the shared machine). The match summary now records every round of the matches and compares it with all 803 pro rounds (main recorded only the rounds in which both teams bought fully, 576 of 947, and compared them with the full-buy pros). "Before" = main's matches (947 rounds, the same as its committed run) with the new recorder, "after" = this branch; pro = all rounds of the 40 matches:
+
+| | Main (full-buy rounds, old definitions) | Main, all rounds, new definitions | After (rebuilt inputs) | Pro (all rounds) |
+|---|---|---|---|---|
+| Rounds recorded | 576 of 947 | 947 | 946 | 803 |
+| T win | 58.7% | 62.3% | 61.6% | 50.2% |
+| Plants | 47.4% | 47.6% | 45.2% | 54.2% |
+| Round ends: CT eliminated / T eliminated / exploded / defused / time | 32.6 / 22.9 / 26.0 / 5.2 / 13.2% | 36.5 / 22.9 / 25.8 / 4.1 / 10.7% | 37.5 / 23.5 / 24.1 / 4.9 / 10.0% | 33.9 / 34.5 / 16.3 / 12.2 / 3.1% |
+| Deaths per round after the plant, T / CT | 0.39 / 0.48 | 0.35 / 0.44 | 0.36 / 0.43 | 0.61 / 0.70 |
+| Deaths by the C4 blast per 100 rounds, T / CT | (counted above) | 5.9 / 6.3 | 6.2 / 5.5 | 1.37 / 0.37 |
+| Deaths traded within 5 s, T / CT | 23.3 / 9.7% | 23.6 / 9.0% | 21.9 / 9.8% | 24.1 / 20.5% |
+| Headshot rate, rifle / SMG / pistol | 47.3 / 48.9 / 51.6% | 48.4 / 47.7 / 55.2% | 50.0 / 52.4 / 51.5% | 54.0 / 53.6 / 78.2% |
+| Pistol conversion (the pistol winner wins round 2) | 82.5% | 82.5% | 73.8% | 76.7% |
+| T win, first / second half | 62.3 / 62.8% | 62.3 / 62.8% | 58.1 / 67.0% | 49.6 / 51.2% |
+| Survivors per lost round, T / CT | 0.54 / 0.50 | 0.54 / 0.50 | 0.47 / 0.49 | 0.10 / 0.60 |
+| Rounds per match | 23.7 | 23.7 | 23.65 | 20.4 |
+
+Scorecard of the match run: main 48 close / 62 off / 25 far of 135 rows (all counted); main's matches with all rounds and the new definitions 38 / 56 / 22 of 116 independent rows (+ 10 / 4 / 8 of 22 calibration checks); this branch 45 / 52 / 19 of 116 (+ 9 / 6 / 7 of 22). Every row whose status changed (the economy rows are over all rounds in both; there is no 300-round check for matches, and 40 matches of about 950 rounds have the noise of their kind: pistol conversion is a share of 80 rounds):
+
+| Row | main (full-buy rounds of the matches) | all rounds, new definitions | rebuilt inputs |
+|---|---|---|---|
+| T win rate | off (7.9 pts) | far (12.1 pts) | off (11.4 pts) |
+| Deaths per round, T, after plant | off (0.29) | far (0.42) | far (0.41) |
+| Deaths per round, CT, after plant | off (0.32) | far (0.37) | far (0.39) |
+| T: share of rounds reaching each callout (calibration) | close (5.0 pts) | close (4.9 pts) | off (5.9 pts) |
+| T: median first-arrival time (s) (calibration) | off (0.16) | close (0.14) | close (0.13) |
+| CT deaths | close (r 0.80) | off (r 0.80) | off (r 0.80) |
+| Time to aim (ms), when not already aimed | off (0.17) | close (0.11) | close (0.14) |
+| Rifle hit probability by distance, moving | off (5.5 pts) | close (4.9 pts) | close (4.0 pts) |
+| Headshot rate, smg | off (5.2 pts) | off (5.9 pts) | close (1.2 pts) |
+| Headshot rate, rifle | off (6.7 pts) | off (5.6 pts) | close (4.0 pts) |
+| Crosshair error to the head at the first shot (deg) | far (0.36) | off (0.33) | off (0.34) |
+| T smokes per round (calibration) | off (0.19) | close (0.11) | close (0.10) |
+| T HE damage to enemies per round | off (0.29) | far (0.49) | far (0.49) |
+| CT HE damage to enemies per round | off (0.28) | far (0.42) | far (0.47) |
+| Unexplained big turns per minute | close (0.11) | off (0.16) | close (0.14) |
+| Flash: turn back after the pop (s) (calibration) | far (0.39) | far (0.38) | off (0.35) |
+| Flash: throwers with LOS to their own pop who turned away | off (11.9 pts) | far (13.3 pts) | off (11.7 pts) |
+| CT flash: the thrower blinded per flash | far (0.38) | far (0.37) | off (0.31) |
+| Flash: blind time of players who did not turn away (s) | close (0.14) | off (0.17) | off (0.16) |
+| HE: players in reach moving (>= 100 u/s) at the release | close (4.7 pts) | off (5.8 pts) | close (3.0 pts) |
+| T buy class mix, round 2 of a half (eco / force / full) | off (0.15) | off (0.15) | close (0.06) |
+| T buy class mix, round 3 of a half (eco / force / full) | off (0.10) | off (0.10) | close (0.08) |
+| Pistol conversion: the pistol winner wins round 2 | off (5.8 pts) | off (5.8 pts) | close (2.9 pts) |
+| T win rate, first half | far (12.7 pts) | far (12.7 pts) | off (8.5 pts) |
+| T win rate, second half | off (11.6 pts) | off (11.6 pts) | far (15.8 pts) |
+
+- **All rounds and the new definitions (column 3):** the bots' T win over all rounds is 62.3% against 50.2% (far; 58.7% on the full-buy rounds, off), and the post-plant deaths of both sides go far (the blast kills after the round end are out, the pro post-plant deaths over all rounds are higher: T 0.61 against 0.55 in full buys). The HE damage of both sides goes far (bots T 3.8 → 3.0 per round, CT 15.5 → 12.1; pros over all rounds 5.9 / 20.7, in full buys 5.4 / 21.6; not broken down by buy class here). Toward the pros: the time to aim (the pro median 266 ms over all rounds with the scan stopped at a death), the rifle hit table when moving, the first-shot head error, T smokes per round (calibration check), T first arrivals (calibration check). The other changes are the pro group or the round population: the CT death heatmap (r 0.80 both, just across 0.8), the unexplained big turns, the flash turn-away of throwers and the blind time of players who did not turn away, HE players moving at the release.
+- **Rebuilt inputs (column 4):** the T buy mix in rounds 2 and 3 of a half, pistol conversion (82.5 → 73.8%, pros 76.7%), rifle and SMG headshots, the T win and the first-half T win, the HE players moving at the release, the big turns and three flash rows (one a calibration check) toward the pros; the second-half T win (62.8 → 67.0%, pros 51.2%) and the T reach by callout (calibration check) away from them. The match rounds diverge from the first changed round through the economy, so these are within the 40-match noise of their kind (the pistol conversion moves by 7 of 80 pistol rounds).
+
+**Earlier sections.** The "pro" columns of the earlier passes below compare the full-buy scenario with pro numbers over all rounds wherever they come from `combat.json` (reaction, aim, counter-strafe, the first arrivals and reach), `behaviour.json`, `movement.json` or the heatmaps (QA STATS-3, F5). The groups differ most for the CT info places: full buy against all rounds, CT reach Long doors 69 / 60%, Catwalk 54 / 58%, Middle 56 / 61%, upper tunnel 32 / 35%, medians 15.1 / 15.6 s, 22.0 / 16.0 s, 47.2 / 29.8 s, 50.8 / 36.1 s. On this branch (300 rounds) the bots' CT medians are Catwalk 14.3 s, Middle 27.0 s and upper tunnel 29.3 s (reach 43 / 39 / 28%): near the all-round medians (16.0 / 29.8 / 36.1 s), but 8, 20 and 22 s earlier than the full-buy ones. The CTs copy pro set-ups of their buy class from `ctplans.json`, whose class is the team equipment value (`classes`), not the loadout rule of the comparison group (docs/STATS.md, Caveats); whether that explains the early CT info places is not measured (Known gaps).
 
 ### Plan-aware decisions pass: before / after
 
@@ -2144,7 +2290,8 @@ There are 22 tests, all passing:
 - **Statistics and references** (integration pass, docs/STATS.md, docs/SCORECARD.md):
   - **No full-buy group for `aim.json` and the intent labels.** The crosshair rows (aim.json, `cs2bot/stats/build_aim.py`) and the intent label frequencies (docs/BRAIN.md) exist only over all rounds, so the full-buy run compares them with pistol and eco rounds too; the scorecard shows them as "pro: all rounds" and leaves them out of the headline. Sketch: the same `common.full_buy_flags` subset in `build_aim.py` (its per-shot cache has the round) and in the label pass of `cs2bot/brain`.
   - **Plant duration tail.** Outside the 6 matches with `bomb_beginplant` the plant duration is the button-hold estimate, whose tail is a method artefact (p75 / p90 3.30 / 3.48 s against 3.125 s on the matches that have both); the simulator uses the median (3.125 s), which both agree on.
-  - **Deaths by the C4 blast** are counted apart (QA F6) but not changed: the bots' T side dies to the blast far more often than pros (Results, "Integration pass"); `world.js` also halves the blast damage for any armor (QA F7, not in this pass).
+  - **Deaths by the C4 blast** are counted apart (QA F6) but not changed: both sides die to the blast far more often than pros (T 4.0 / CT 5.3 per 100 rounds against 1.65 / 0.55 over seeds 1-300; Results, "Integration pass"); `world.js` also halves the blast damage for any armor (QA F7, not in this pass).
+  - **CT info places early against full buys.** The bots' CT first arrivals at Catwalk, Middle and upper tunnel (p50 14.3 / 27.0 / 29.3 s over seeds 1-300) are near the all-round pro medians (16.0 / 29.8 / 36.1 s) but 8-22 s before the full-buy ones (22.0 / 47.2 / 50.8 s), and the places are reached less often (43 / 39 / 28% against 54 / 56 / 32%). The CT set-ups are copied by the team equipment class of `ctplans.json` (`classes`), not by the loadout rule of the comparison group, and the copy ends one station after the pro's own first contact (see "CT plan layer"). Not measured which of the two drives it. Sketch: count the first arrivals of the library rounds of each class by the comparison rule, and draw the set-up from the rounds of the class that the loadout rule would give.
   - **Calibration checks.** The scorecard lists the rows whose bot value is drawn from the compared pro number (`CALIBRATED` in `tools/scorecard.mjs`). The list is kept by hand: a new mechanism that samples a pro distribution directly needs an entry.
 - **Unverified proxies:** reload and deploy times, the defuse range (62 u), the smoke flight time and the bomb pickup radius have no game-file source.
 - **Jumps:** players walk rises up to 36 u. Bigger rises (≤ 66 u) and gaps (≤ 200 u) are taken only as planned hops without a jump arc or its time cost. Ladders do not exist on Dust2.
