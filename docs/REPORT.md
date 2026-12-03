@@ -25,7 +25,7 @@ and "do everything that way" (PR #13). In practice ([DESIGN.md](DESIGN.md), "Pri
 
 ## 2 How it was built
 
-A team of AI agents (Claude Code) built the project in 33 pull requests. They were merged between 2 December 2026, 01:18 UTC (PR #1) and 3 December 2026, 11:15 UTC (PR #33); section 5 lists them, with the later ones (this report, and the silenced-weapon data fix of PR #PRNUM that the results below use).
+A team of AI agents (Claude Code) built the project in 33 pull requests. They were merged between 2 December 2026, 01:18 UTC (PR #1) and 3 December 2026, 11:15 UTC (PR #33); section 5 lists them, with the later ones (this report, and the silenced-weapon data fix of PR #35 that the results below use).
 
 ### 2.1 The data pipeline
 
@@ -54,7 +54,7 @@ The default brain is the **Pro-stats rule brain**. Each layer below replaced a h
 | Grenade reactions (PR #18) | Sees a flash in flight, reacts after a delay, and turns away only if the blind would last longer than he tolerates | Reaction delay (median 0.553 s) and tolerance fitted on 4,810 reconstructed pro flash flights |
 | Aim (PR #20, #25, #31) | The crosshair: a delay, a flick, corrections, tracking noise, recoil compensation | 21,425 enemy appearances in the 803 rounds, at 64 Hz |
 | Trigger (PR #25) | Pulls when the crosshair error makes a pull likely, then holds and releases as pros do | Fitted on the first shots of 11,939 training appearances. Run on the pros' own held-out crosshair paths, it gives a median head error at the first shot of 1.44°. The pros' own is 1.36°; pulling at the measured time wherever the crosshair is gives 2.49° |
-| Ballistics (PR #20) | Every bullet is traced with CS2 spread and recoil against 19 hitbox capsules and the map | Replaying 63,310 recorded pro shots predicts 17.8% hits; 25.0% were recorded (18.8% before the silenced-weapon hits were counted, PR #PRNUM) |
+| Ballistics (PR #20) | Every bullet is traced with CS2 spread and recoil against 19 hitbox capsules and the map | Replaying 63,310 recorded pro shots predicts 17.8% hits; 25.0% were recorded (18.8% before the silenced-weapon hits were counted, PR #35) |
 | Movement (PR #21) | Walk or run, small steps at a hold, ducking, stopping to shoot, corner lines, peeks, the move after a kill | The pros' 64 Hz positions and key inputs (8.42 M samples, [STATS.md](STATS.md)) |
 | Team decisions and callouts (PR #22, #27) | In a fight, hold / peek / push / fall back / rotate is drawn from what pros chose in the same situation; a measured commitment decides whether a pick is kept or changed | A small neural network (29,191 parameters, 91 inputs) trained on 1,692,565 pro decisions from the training matches. When it decides, and how long a pick is kept, were both chosen by held-out likelihood |
 | T plans (PR #24) | The Ts copy a whole pro T round: routes, holds, timing, who plants where | A library of 464 training rounds ([STATS.md](STATS.md), `web/data/stats/tplans.json`), re-timed by a measured commit hazard |
@@ -91,7 +91,7 @@ The demo is a static site in `web/`, with no build step and no outside dependenc
 
 ## 3 Results
 
-All numbers in this section are for the rule brains on the code of the silenced-weapon pass (PR #PRNUM, on main `3de4d1d`) and come from [RESULTS.md](RESULTS.md) unless another file is named. Since that pass the pros' hit rates count the hits of the M4A1-S, USP-S, MP5-SD and R8, which the data file under another weapon's id ([DATA.md](DATA.md), quirk 11).
+All numbers in this section are for the rule brains on the code of the silenced-weapon pass (PR #35, on main `3de4d1d`) and come from [RESULTS.md](RESULTS.md) unless another file is named. Since that pass the pros' hit rates count the hits of the M4A1-S, USP-S, MP5-SD and R8, which the data file under another weapon's id ([DATA.md](DATA.md), quirk 11).
 
 - **Single rounds:** 300 rounds of 5 v 5 with rifles from the spawns (seeds 1-300), compared with the 364 pro rounds in which both teams had a full buy ("full buy").
 - **Pro group:** some aim numbers exist for the pros only over all 803 rounds ("all").
@@ -237,7 +237,7 @@ This section summarises both. Nothing was tuned to close any gap, and each gap c
 ### 4.1 Known gaps, by impact
 
 1. **The fights before the plant go to the Ts.** The numbers are in 3.7. The CTs stand where pros stood, so the difference lies in who wins the fights from those spots. Located so far: the copied set-ups raised CT deaths at mid doors from 0.54 to 0.74 per round (PR #26). *Measured fix:* compare, place by place, the pros' fight outcome from the first sight (who damages first, kills per death, what each side knew) with the bots'. Then fix the mechanism that differs (peek timing, pre-aim, trade distance).
-2. **Hit rate, headshots and time to kill.** The numbers are in 3.7. The silenced-weapon hits are counted since PR #PRNUM: the data file the hurts of the M4A1-S, USP-S, MP5-SD and R8 under the M4A4, P2000, MP7 and Deagle ids, so every hit of those guns had been a miss, and the pros' rifle hit rate had looked like 28.4% instead of 41.2%. The hitbox pose and the replay settings were refitted on the corrected training shots ([SIM.md](SIM.md#ballistics-validation-recorded-pro-shots-replayed)). Located causes of the rest:
+2. **Hit rate, headshots and time to kill.** The numbers are in 3.7. The silenced-weapon hits are counted since PR #35: the data file the hurts of the M4A1-S, USP-S, MP5-SD and R8 under the M4A4, P2000, MP7 and Deagle ids, so every hit of those guns had been a miss, and the pros' rifle hit rate had looked like 28.4% instead of 41.2%. The hitbox pose and the replay settings were refitted on the corrected training shots ([SIM.md](SIM.md#ballistics-validation-recorded-pro-shots-replayed)). Located causes of the rest:
    - The hitbox pose is a proxy, and the 64 Hz record cannot show everything. Replaying the pros' own shots through the same bullet model predicts 17.8% hits where they got 25.0%: 3.1% of the shots on the head against 5.8%, 14.7% on the body against 19.3%.
    - During sprays, the bots' sideways crosshair error is 1.3 times the pros' at bullets 3-7.
    - The pros' "visible" is the dataset's camera annotation, the bots' is a line of sight to any part of the body, so the two shot populations differ.
@@ -338,7 +338,7 @@ Every merged pull request, in order ([github.com/cleb0x/cs2-bot](https://github.
 | #32 | Final pass: Pros vs bots through the validated ballistics, re-run on the final code; stills redrawn | The recorded pros' shots go through the validated bullet model; Pros vs bots re-run on the final code. |
 | #33 | Final pass: every output regenerated, docs consolidated (one hand-set table, one gaps list), RESULTS.md, full-training guide for the owner's PC | Every output regenerated, the docs made consistent, [RESULTS.md](RESULTS.md), and the full-training guide for the owner's PC. |
 | #34 | README and project report | The README and this report. |
-| #PRNUM | Aim data: M4A1-S, USP-S, MP5-SD and R8 hits counted (were misses); ballistics refit on train | The hurts of the silenced and variant guns carry another gun's id in the data; joined to their shots, the pros' rifle hit rate is 41.2% instead of 28.4%. Hitboxes and replay settings refitted on the training shots; every output regenerated. |
+| #35 | Aim data: M4A1-S, USP-S, MP5-SD and R8 hits counted (were misses); ballistics refit on train | The hurts of the silenced and variant guns carry another gun's id in the data; joined to their shots, the pros' rifle hit rate is 41.2% instead of 28.4%. Hitboxes and replay settings refitted on the training shots; every output regenerated. |
 
 The before and after numbers of each simulator pass are in [SIM.md, "Pass history"](SIM.md#pass-history).
 
@@ -360,7 +360,7 @@ The times in BRAIN.md are estimates (well under 30 minutes for 40 epochs on the 
 
 Work through section 4.1 in order:
 - the fights before the plant (a place-by-place comparison from the first sight);
-- the hit rate and the headshots (the silenced-weapon hits are counted since PR #PRNUM; next, the bots' hit rate on the camera annotation's rule and the pose refitted on the standing targets' hits);
+- the hit rate and the headshots (the silenced-weapon hits are counted since PR #35; next, the bots' hit rate on the camera annotation's rule and the pose refitted on the standing targets' hits);
 - the reaction split;
 - ducking and jumps;
 - per-teammate callouts and trades;

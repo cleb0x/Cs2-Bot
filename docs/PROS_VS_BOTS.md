@@ -97,7 +97,7 @@ The bots perceive the pros only through the normal knowledge model:
 
 ## Results
 
-`node tools/pros_vs_bots.mjs --cache <dir> --budget 540` (seed 1, 2 worker processes, nice) ran on the code of the silenced-weapon pass (PR #PRNUM, on main `3de4d1d`: the hitboxes and replay settings refitted on the corrected shot records) in two invocations of 542 s and 112 s (1,114 s of worker time) on the shared 4-CPU machine. Runs are deterministic: a second run on byte-identical code, split differently between the invocations, gave the same summary in every field but the timing. All numbers below are from `web/data/pvb/summary.json`.
+`node tools/pros_vs_bots.mjs --cache <dir> --budget 540` (seed 1, 2 worker processes, nice) ran on the code of the silenced-weapon pass (PR #35, on main `3de4d1d`: the hitboxes and replay settings refitted on the corrected shot records) in two invocations of 542 s and 112 s (1,114 s of worker time) on the shared 4-CPU machine. Runs are deterministic: a second run on byte-identical code, split differently between the invocations, gave the same summary in every field but the timing. All numbers below are from `web/data/pvb/summary.json`.
 
 ![Pros vs bots comparison](img/pvb_compare.png)
 
