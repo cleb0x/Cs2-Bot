@@ -335,7 +335,7 @@ export class RuleBrain {
     m.mode = dec.mode; m.contact = dec.contact; m.model = dec.model;
     m.intent = pick; m.probs = probs; m.scores = null;
     // a CT who picks fall_back while the retake is lost (impossible in time, or the team chose to save) saves for the
-    // rest of the round: run to a spot >= 1800 u from the bomb (C4 blast) away from the known Ts
+    // rest of the round: run to the end spot of the pro saver nearest to his position at the plant (_saveSpot)
     if (this.team === 'CT' && pick === 'fall_back' && !m.save && this.plan.retake && info.nEnemies > 0 &&
         (info.left < this.plan.retake.needTime + 0.5 || this.plan.retake.save)) {
       m.save = this._saveSpot(p, info);
