@@ -58,7 +58,7 @@ from cs2bot.brain import knowledge as K
 from cs2bot.brain import constants as BC
 from cs2bot.brain.rounddata import _flash_remaining
 
-VERSION = 9
+VERSION = 10   # v10: per-round motion sums with the full-buy group, records flagged by full buy, round ids
 TPS = 64
 EYE, EYE_DUCK = 64.0, 46.0
 G_NADE = 320.0                 # u/s^2: grenade gravity 0.4 x sv_gravity 800
@@ -433,7 +433,7 @@ def nade_records(c: Ctx, flights):
                 if (rv[i:i + 8] >= 100).all():
                     on = tr + i
                     break
-            recs.append({"kind": g["kind"], "rel": rel, "d0": round(d0, 1), "d_det": round(float(dd[-1]), 1), "reach": reach,
+            recs.append({"kind": g["kind"], "rel": rel, "td": int(td), "d0": round(d0, 1), "d_det": round(float(dd[-1]), 1), "reach": reach,
                          "vis_s": None if first is None else (td - first) / TPS, "flight": (td - tr) / TPS,
                          "out": bool(dd[-1] > reach), "away": float(dd[-1] - d0),
                          "onset_s": None if on is None else (td - on) / TPS, "react_s": None if (on is None or first is None) else (on - first) / TPS,
@@ -451,10 +451,14 @@ def motion_metrics(c: Ctx, seen, heard, flights):
             hurt[int(r.tick), int(r.player_id)] = True
     engaged = dilate(seen, TPS, TPS) | dilate(c.fire, TPS, TPS) | dilate(hurt, TPS, 0)
     calm = c.alive & ~c.blind & ~engaged
-    res = {"yaw_hist": np.zeros(len(YAW_BINS), dtype=np.int64), "calm_s": 0.0, "yaw_rev": 0, "alive_s": 0.0,
-           "still_view": 0, "calm_ticks": 0, "ratios": [], "move_rev": 0, "move_s": 0.0, "still_s": 0.0,
-           "turns": {k: 0 for k in CAUSES}, "wall": [0, 0], "wall_still": [0, 0],
-           "eng_s": 0.0, "eng_yaw_rev": 0, "eng_move_s": 0.0, "eng_move_rev": 0}
+    # per round, then summed into the reference groups ('all' and the full-buy rounds, common.full_buy_flags)
+    fbr = C.full_buy_flags(M.match_id, M.rounds)
+    groups = {"all": new_motion(), "full_buy": new_motion()}
+
+    def done(r, res):
+        add_motion(groups["all"], res)
+        if fbr[int(r.round_idx)]:
+            add_motion(groups["full_buy"], res)
     # grenade events (detonations) by tick with positions, own throws, deaths
     gre = c.ev[c.ev.event.isin(["flashbang_detonate", "hegrenade_detonate", "inferno_startburn", "smokegrenade_detonate"])]
     gre = gre[gre.tick < T]
@@ -475,6 +479,7 @@ def motion_metrics(c: Ctx, seen, heard, flights):
             ts, vis = projectile_seen(c, g, p)
             nade_seen[ts[vis], p] = True
     for r in M.rounds.itertuples():
+        res = new_motion()
         a, b = int(r.start_tick), int(min(r.end_tick, T - 2))
         for p in range(10):
             al = c.alive[a:b + 1, p]
@@ -553,6 +558,7 @@ def motion_metrics(c: Ctx, seen, heard, flights):
                 for i0, i1 in zip(starts, ends):
                     t0, t1 = a + i0, a + i1 - 1 + BIG_TURN_TICKS
                     res["turns"][turn_cause(c, p, t0, t1, a, seen, heard, hurt, nade_seen, own, g_t, g_x, g_y, deaths, M)] += 1
+        done(r, res)
         # wall facing at 8 Hz (alive, not blind)
     for r in M.rounds.itertuples():
         ts = np.arange(int(r.start_tick), int(min(r.end_tick, T - 1)) + 1, 8)
@@ -562,6 +568,7 @@ def motion_metrics(c: Ctx, seen, heard, flights):
         tt, pp = tt[ok], pp[ok]
         if not len(tt):
             continue
+        res = new_motion()
         eye = np.stack([c.x[tt, pp], c.y[tt, pp], c.eyez[tt, pp]], -1).astype(np.float64)
         yr = np.radians(c.yaw[tt, pp].astype(np.float64))
         end = eye + np.stack([np.cos(yr) * 150, np.sin(yr) * 150, np.zeros_like(yr)], -1)
@@ -569,7 +576,28 @@ def motion_metrics(c: Ctx, seen, heard, flights):
         still = c.speed[tt, pp] < 10
         res["wall"][0] += int(wall.sum()); res["wall"][1] += len(wall)
         res["wall_still"][0] += int((wall & still).sum()); res["wall_still"][1] += int(still.sum())
-    return res
+        done(r, res)
+    return groups
+
+
+def new_motion():
+    return {"yaw_hist": np.zeros(len(YAW_BINS), dtype=np.int64), "calm_s": 0.0, "yaw_rev": 0, "alive_s": 0.0,
+            "still_view": 0, "calm_ticks": 0, "ratios": [], "move_rev": 0, "move_s": 0.0, "still_s": 0.0,
+            "turns": {k: 0 for k in CAUSES}, "wall": [0, 0], "wall_still": [0, 0],
+            "eng_s": 0.0, "eng_yaw_rev": 0, "eng_move_s": 0.0, "eng_move_rev": 0}
+
+
+def add_motion(tot, res):
+    for k, v in res.items():
+        if k == "turns":
+            for c_, n in v.items():
+                tot[k][c_] += n
+        elif k == "ratios":
+            tot[k] += v
+        elif k in ("wall", "wall_still"):
+            tot[k][0] += v[0]; tot[k][1] += v[1]
+        else:
+            tot[k] = tot[k] + v
 
 
 def turn_cause(c, p, t0, t1, a, seen, heard, hurt, nade_seen, own, g_t, g_x, g_y, deaths, M):
@@ -608,10 +636,19 @@ def extract(mid, split):
     seen = seen_16(c)
     heard = heard_mask(c)
     flights = throws_and_flights(c)
-    out = {"match": mid, "split": split, "rounds": len(c.M.rounds),
-           "flash": flash_records(c, flights, seen), "nades": nade_records(c, flights),
+    fbr = C.full_buy_flags(mid, c.M.rounds)
+    rid = c.M.rounds.round_idx.to_numpy()
+    fb_at = lambda tick: bool(fbr[int(rid[c.M.rnd[int(tick)]])]) if c.M.rnd[int(tick)] >= 0 else False
+    fl, nd = flash_records(c, flights, seen), nade_records(c, flights)
+    for r in fl:
+        r["fb"] = fb_at(int(r["fid"].split(":")[1]))
+    for r in nd:
+        r["fb"] = fb_at(r["td"])
+    out = {"match": mid, "split": split, "rounds": len(c.M.rounds), "round_ids": [int(x) for x in rid],
+           "rounds_full_buy": int(sum(fbr.values())),
+           "flash": fl, "nades": nd,
            "motion": motion_metrics(c, seen, heard, flights),
-           "flights": [{"kind": g["kind"], "flight": (g["t_det"] - g["t_rel"]) / TPS, "dist": float(np.hypot(*(g["det"][:2] - g["p0"][:2]))),
+           "flights": [{"kind": g["kind"], "fb": fb_at(g["t_det"]), "flight": (g["t_det"] - g["t_rel"]) / TPS, "dist": float(np.hypot(*(g["det"][:2] - g["p0"][:2]))),
                         "vz0": float(g["v0"][2]), "vh0": float(np.hypot(*g["v0"][:2]))} for g in flights],
            "sec": time.time() - t}
     return out
@@ -622,7 +659,8 @@ def _job(args):
     cf = cache / f"{mid}.pkl"
     if cf.exists() and not no_cache:
         d = pickle.loads(cf.read_bytes())
-        if d.get("_v") == VERSION:
+        # another extraction version or another round population (loader change): rebuild
+        if d.get("_v") == VERSION and d.get("round_ids") == [int(r) for r in C.valid_rounds(mid).round_idx]:
             return d
     d = extract(mid, split)
     d["_v"] = VERSION
@@ -778,6 +816,15 @@ def dodge_mechanism(nr):
     return fit
 
 
+def group_data(data, group):
+    """The per-match samples of one reference group: the motion sums of that group and the flash / grenade records of
+    its rounds."""
+    if group == "all":
+        return [dict(d, motion=d["motion"]["all"]) for d in data]
+    return [dict(d, motion=d["motion"][group], flash=[r for r in d["flash"] if r["fb"]], nades=[r for r in d["nades"] if r["fb"]],
+                 flights=[g for g in d["flights"] if g["fb"]]) for d in data]
+
+
 def summarize(data):
     out = {"version": 1, "source": "cs2bot/stats/build_behaviour.py (40 annotated 1k matches, train/val/test, 64 Hz)"}
     # ---- movement and view
@@ -884,8 +931,14 @@ def main():
         for k, d in enumerate(pool.imap(_job, jobs)):
             data.append(d)
             print(f"[{k + 1}/{len(jobs)}] {d['match']} {d['split']} rounds={d['rounds']} flashes={len(d['flash'])} {d['sec']:.0f}s ({time.time() - t0:.0f}s)", flush=True)
-    out = summarize(data)
-    out["meta"] = {"matches": len(data), "rounds": sum(d["rounds"] for d in data)}
+    out = summarize(group_data(data, "all"))
+    # the comparison blocks on the full-buy rounds (common.full_buy_flags); the fitted mechanisms stay those of 'all'
+    fb = summarize(group_data(data, "full_buy"))
+    fb["flash"].pop("mechanism", None)
+    fb["dodge"].pop("mechanism", None)
+    out["groups"] = {"full_buy": {"rounds": sum(d["rounds_full_buy"] for d in data), "motion": fb["motion"], "flash": fb["flash"], "dodge": fb["dodge"]}}
+    out["meta"] = {"matches": len(data), "rounds": sum(d["rounds"] for d in data),
+                   "rounds_by_split": {sp: sum(d["rounds"] for d in data if d["split"] == sp) for sp in ("train", "val", "test")}}
     out.update(ATTRIBUTION)
     if args.records:
         with open(args.records, "w") as f:
