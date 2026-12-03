@@ -12,7 +12,7 @@ Per-match raw samples are cached in `$CS2_STATS_CACHE/{heat,combat,utility,behav
 
 **Rounds.** `common.valid_rounds` keeps every round whose 10 team players have no null rows from freeze end on and whose `round_end` comes after freeze end: 803 rounds (train 626, val 90, test 87) of the 40 matches. Before the loader fixes of PR #16 several files were built on 768 rounds (train 606, val 89, test 73; the test match `42c82cacb8` contributed nothing) or on a movement cache with 766. Every file was checked against the loader and the stale ones rebuilt from fresh caches (`--no-cache`) in the integration pass:
 
-| File | Builder | Rounds before | Rounds now | Note |
+| File | Builder | Rounds before PR #30 | Rounds now | Note |
 |---|---|---|---|---|
 | `combat.json` | `build_combat` | 768 | 803 (626 / 90 / 87) | + `groups` (full buy 364, other 439); since the aim accuracy pass the shots are selected on the tick before the shot (killing shots included) and `hit_prob_by_bullet` is added |
 | `heatmaps.json` | `build_heatmaps` | 768 | 803 | + `groups.full_buy` maps (364 rounds) |
@@ -26,7 +26,7 @@ Per-match raw samples are cached in `$CS2_STATS_CACHE/{heat,combat,utility,behav
 | `comms.json`, `retake.json` | | fixed loader | unchanged | re-measured after the fix (PR #22) |
 | `economy.json` | `build_economy` | 804 | 804 | every round of the matches (the economy needs the whole match, including the one round with a missing player) |
 
-The simulator reads several of the rebuilt files (combat: the plant / defuse times; since the aim accuracy pass no reaction quantile; behaviour: the grenade-reaction mechanism, mirrored in `body.js` `DEFAULT_REACTIONS`; movement: the gait fits; tplans: the plan library; utility: the lineups; ctplans: the CT set-ups, hazards and throw plan); docs/SIM.md "Results" has the before / after of the rebuild.
+The simulator reads several of the rebuilt files (combat: the plant / defuse times; since the aim accuracy pass no reaction quantile; behaviour: the grenade-reaction mechanism, mirrored in `body.js` `DEFAULT_REACTIONS`; movement: the gait fits; tplans: the plan library; utility: the lineups; ctplans: the CT set-ups, hazards and throw plan); docs/SIM.md "Pass history" (PR #30) has what the rebuild moved in the simulator; its full tables are in git history.
 
 **Reference groups.** One definition of a full-buy round for every builder (`common.full_buy_flags`): both teams have at least 4 players with armor and a rifle or sniper in the inventory 1 s after freeze end (364 of the 803 rounds). `combat.json`, `heatmaps.json`, `behaviour.json` and `movement.json` repeat their comparison blocks on these rounds (`groups.full_buy`), `utility.json`, `ctplans.json` (`validation`) and `pro_reference.json` keep `all` / `full_buy` (/ `other`) side by side. The top-level numbers stay those of all valid rounds, which is what the simulator reads. The scorecard compares the full-buy scenario with the full-buy group (docs/SCORECARD.md). The groups differ where the buy matters: the counter-strafe share of rifle and pistol shots is 81.1% over all rounds but 85.5% in full buys (pistols are 17% of those shots over all rounds, 1% in full buys); CTs reach Catwalk and Middle later in full buys (median 22.0 / 47.2 s against 16.0 / 29.8 s over all rounds).
 

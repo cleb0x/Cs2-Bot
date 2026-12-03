@@ -19,12 +19,12 @@ One place resolves them: `cs2bot/paths.py`. `CS2BOT_DATA` is the root (default `
 
 | Path | Contents |
 |---|---|
-| any venv | Python 3.13 with `requirements.txt` and `requirements-dev.txt` installed (torch is the CPU build). |
+| any venv | Python 3.13 with `requirements.txt` and `requirements-dev.txt` installed (torch: the CPU build on the project machine; docs/SETUP.md lists the CUDA and ROCm builds). |
 | `$CS2BOT_DATA/awpy-data/2000951/` | awpy map data: `radars/`, `navs/`, `geometry/`, `map_data.json`. Use `AWPY_DATA_DIR=$CS2BOT_DATA/awpy-data`. |
 | `$CS2BOT_DATA/hf/` | Raw Parquet downloaded from the Hugging Face dataset `ArnieRamesh/CounterStrike-Dataset`. |
 | `$CS2BOT_DATA/processed/` | Pipeline outputs too large for git. |
 
-Every generated file in git must be reproducible by a script in `cs2bot/`. Hand-authored files are exempt: `web/data/scenarios/*.json`, the stills in `docs/img/` that `tools/` or the smoke tests produce, and the web source.
+Every generated file in git must be reproducible by a script in `cs2bot/` or `tools/` (the commands are in the docs of each part; docs/RESULTS.md lists the simulator's). Hand-authored files are exempt: `web/data/scenarios/*.json`, the stills in `docs/img/` that `tools/` or the smoke tests produce, and the web source.
 
 ## `web/assets/de_dust2/map.json`
 ```json
@@ -335,7 +335,7 @@ Written by `node tools/scorecard.mjs` (method and thresholds in `docs/SCORECARD.
 - `counts` (the headline) counts the `independent` rows only; `counts_calibrated` the rows whose bot value is drawn from the compared pro number (the `CALIBRATED` list of `tools/scorecard.mjs`), `counts_other_group` the rows whose pro value comes from another group than `reference_group` (no reference of that group exists), `counts_all` every row. `pro_group` is the group of the pro value (`reference.groups_used` of the summary).
 - `share` values are 0-1 (`diff` in points); `quantiles` are `{p10..p90}`; `vector` rows add `labels[]` with `bot[]`/`pro[]` (distributions are normalised); `heatmap` rows have `key`, `pearson`, `intersection` (`diff` = r) and refer to `heatmaps.maps[key]` of the run's file and of `data/stats/heatmaps.json`. `sev` = difference / "off" threshold (1.0 = border of far).
 - Simulated replays for the blind test: `web/data/sim_replays/` (replay format v1 plus `seed` in `index.json`), written by `tools/export_sim_replays.mjs`. By default each is a round of a simulated match: `index.json` rows add `source: 'match'`, `match_round` (1-based), `buy: { T, CT }` (team classes) and `score` (before the round); `round_idx` is the 0-based round number of the match.
-- Blind-test clips: `web/data/blindtest/`, written by `tools/export_blindtest.py` from `web/data/replays/` and `web/data/sim_replays/` (rerun it after either changes). Both sources sit in one folder under opaque ids: `index.json` is `[{id, file, duration}]` (no source, seed or split), `cNNNN.json` is replay format v1 without `match_id`, `round_idx`, `start_tick`, `winner`, `reason`, `places` and the per-track `place`, whitespace-padded to a multiple of 64 KB, and `answers.json` (`{id: {src, match_id, round_idx, winner, reason, duration, seed?}}`) is fetched by the tab only after a guess. The two sources have the same number of clips, so a uniform pick is a fair coin. Tells that remain: the round length (`n`), play style, and anyone who opens `answers.json` by hand. `window.cs2Blind` (test hook that exposes the answer) exists only with `?test=1` in the page URL.
+- Blind-test clips: `web/data/blindtest/`, written by `tools/export_blindtest.py --seed 20261202` from `web/data/replays/` and `web/data/sim_replays/` (rerun it after either changes; the seed fixes the ids and the subset, so a rerun on the same inputs gives the same files). Both sources sit in one folder under opaque ids: `index.json` is `[{id, file, duration}]` (no source, seed or split), `cNNNN.json` is replay format v1 without `match_id`, `round_idx`, `start_tick`, `winner`, `reason`, `places` and the per-track `place`, whitespace-padded to a multiple of 64 KB, and `answers.json` (`{id: {src, match_id, round_idx, winner, reason, duration, seed?}}`) is fetched by the tab only after a guess. The two sources have the same number of clips, so a uniform pick is a fair coin. Tells that remain: the round length (`n`), play style, and anyone who opens `answers.json` by hand. `window.cs2Blind` (test hook that exposes the answer) exists only with `?test=1` in the page URL.
 
 ## Pros vs bots: `web/js/sim/recorded.js`, `web/data/pvb/`
 Owned by the Pros vs bots part; method and numbers in `docs/PROS_VS_BOTS.md`.
