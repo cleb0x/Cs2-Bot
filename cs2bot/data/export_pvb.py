@@ -6,9 +6,12 @@
 Each round file is replay format v1 (docs/CONTRACTS.md "Replays", built by export_replays.export_round) plus
 optional extras that a v1 reader ignores (docs/CONTRACTS.md "Pros vs bots"):
   - top level: `id`, `split`, `round_end_f` (frame of round_end), `plant_f` (frame of the first plant or null);
-  - `hurt` events: `hg` (hitgroup: head, chest, stomach, left_arm, ..., generic);
+  - `hurt` events: `hg` (hitgroup: head, chest, stomach, left_arm, ..., generic), `pen` (penetrated 0/1; 0 where the
+    match does not log it);
   - `fire` events: `yaw`, `pitch` (exact 64 Hz view angles at the fire tick, 0.01 deg), `spd` (2-D speed, u/s),
-    `duck` (duck_amount 0-1), `sc` (scoped at the fire tick or the tick before, 0/1), `air` (not grounded 0/1);
+    `duck` (duck_amount 0-1), `sc` (scoped at the fire tick or the tick before, 0/1), `air` (not grounded 0/1),
+    `dyaw`, `dpitch` (view change from the tick before, 0.01 deg: the sub-tick moment of the ballistics replay),
+    `walk` (walk key at the fire tick, 0/1);
   - each track: `kit` = change points [[frame, helmet 0/1, [inventory item ids, sorted]], ...].
 `extras.json` holds the same fire extras (aligned with the fire events of each shipped replay, in order), the kits
 and round_end_f for the 24 shipped replays, so the browser tab gets the exact shot angles too.
@@ -46,23 +49,31 @@ def _places(match_ids) -> list[str]:
 
 
 def _fire_extras(doc: dict, rt: pl.DataFrame, start: int) -> list[list]:
-    """Exact 64 Hz shooter state for every fire event of `doc` (in order): [yaw, pitch, spd, duck, sc, air]."""
+    """Exact 64 Hz shooter state for every fire event of `doc` (in order):
+    [yaw, pitch, spd, duck, sc, air, dyaw, dpitch, walk]."""
     fires = [e for e in doc["events"] if e["type"] == "fire"]
     if not fires:
         return []
     keys = pl.DataFrame({"tick": [start + int(round(e["f"] * STEP)) for e in fires], "player_id": [e["pid"] for e in fires],
                          "i": list(range(len(fires)))}).with_columns(pl.col("player_id").cast(pl.UInt16))
-    st = rt.select(["tick", "player_id", "yaw", "pitch", "vel_x", "vel_y", "duck_amount", "is_scoped", "grounded"])
-    # the scope is already reset at the fire tick of a sniper shot: take the scope state of the tick before
-    prev = rt.select(["tick", "player_id", "is_scoped"]).with_columns((pl.col("tick") + 1).alias("tick")).rename({"is_scoped": "sc_prev"})
+    st = rt.select(["tick", "player_id", "yaw", "pitch", "vel_x", "vel_y", "duck_amount", "is_scoped", "grounded", "walk"])
+    # the scope is already reset at the fire tick of a sniper shot: take the scope state of the tick before; the view
+    # of the tick before gives the sub-tick view change
+    prev = rt.select(["tick", "player_id", "is_scoped", "yaw", "pitch"]).with_columns((pl.col("tick") + 1).alias("tick")).rename(
+        {"is_scoped": "sc_prev", "yaw": "yaw_prev", "pitch": "pitch_prev"})
     j = keys.join(st, on=["tick", "player_id"], how="left").join(prev, on=["tick", "player_id"], how="left").sort("i")
     out = []
     for r in j.iter_rows(named=True):
         if r["yaw"] is None:
             out.append(None)
             continue
+        dyaw = dpitch = 0.0
+        if r["yaw_prev"] is not None:
+            dyaw = (float(r["yaw"]) - float(r["yaw_prev"]) + 540.0) % 360.0 - 180.0
+            dpitch = float(r["pitch"]) - float(r["pitch_prev"])
         out.append([round(float(r["yaw"]), 2), round(float(r["pitch"]), 2), int(round(float(np.hypot(r["vel_x"] or 0, r["vel_y"] or 0)))),
-                    round(float(r["duck_amount"] or 0), 2), int(bool(r["is_scoped"]) or bool(r["sc_prev"])), int(r["grounded"] is False)])
+                    round(float(r["duck_amount"] or 0), 2), int(bool(r["is_scoped"]) or bool(r["sc_prev"])), int(r["grounded"] is False),
+                    round(dyaw, 2), round(dpitch, 2), int(bool(r["walk"]))])
     return out
 
 
@@ -89,24 +100,26 @@ def _round_doc(mid, rrow, ticks, ev, places, split):
     start = int(rrow.start_tick)
     rt = ticks.filter(pl.col("round_idx") == ri)
     fx = _fire_extras(doc, rt, start)
-    # hurt events: the hitgroup (for the head share of the shot-model validation), in file order
+    # hurt events: the hitgroup (head share of the shot validation) and the wallbang flag (the population of the
+    # ballistics replay excludes penetrating hits), in file order
     hg = ev[(ev.round_idx == ri) & (ev.event == "player_hurt") & (ev.tick >= start)].sort_values("tick", kind="stable")
     hk = {}
     for r in hg.itertuples():
         att = -1 if L.pd.isna(r.attacker_id) else int(r.attacker_id)
-        hk.setdefault((int(r.tick), int(r.player_id), att), []).append(str(r.hitgroup))
+        pen = 0 if L.pd.isna(r.penetrated) else int(r.penetrated)
+        hk.setdefault((int(r.tick), int(r.player_id), att), []).append((str(r.hitgroup), pen))
     for e in doc["events"]:
         if e["type"] == "hurt":
             lst = hk.get((start + int(round(e["f"] * STEP)), e["pid"], e.get("attacker", -1)))
             if lst:
-                e["hg"] = lst.pop(0)
+                e["hg"], e["pen"] = lst.pop(0)
     k = 0
     for e in doc["events"]:
         if e["type"] != "fire":
             continue
         x = fx[k]; k += 1
         if x is not None:
-            e["yaw"], e["pitch"], e["spd"], e["duck"], e["sc"], e["air"] = x
+            e["yaw"], e["pitch"], e["spd"], e["duck"], e["sc"], e["air"], e["dyaw"], e["dpitch"], e["walk"] = x
     kits = _kits(rt, start, doc["n"])
     for tr in doc["tracks"]:
         tr["kit"] = kits[tr["pid"]]
@@ -163,7 +176,7 @@ def export_shipped(replay_dir: str, out_file: str) -> None:
         by_match.setdefault(e["match_id"], []).append(e)
     for mid, entries in by_match.items():
         rr = L.rounds(mid).set_index("round_idx", drop=False)
-        ticks = L.load_ticks(mid, ["yaw", "pitch", "vel_x", "vel_y", "duck_amount", "is_scoped", "grounded", "inventory_ids", "has_helmet"])
+        ticks = L.load_ticks(mid, ["yaw", "pitch", "vel_x", "vel_y", "duck_amount", "is_scoped", "grounded", "walk", "inventory_ids", "has_helmet"])
         for e in entries:
             doc = json.load(open(os.path.join(replay_dir, e["file"])))
             rrow = rr.loc[e["round_idx"]]

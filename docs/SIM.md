@@ -41,10 +41,10 @@ node tools/sametick_check.mjs --rounds 300 --seed 1 [--root <checkout>]         
 Radar stills (`tools/sim_stills.mjs`, headless Chromium; the figures below):
 
 ```
-NODE_PATH=/opt/node22/lib/node_modules node tools/sim_stills.mjs --scenario full_round_rifles --seed 4 \
-    --times 12,36.3,50.8,68.2 --trail 12 --out docs/img/sim_round.png
-NODE_PATH=/opt/node22/lib/node_modules node tools/sim_stills.mjs --scenario full_round_rifles --seed 24 \
-    --times 12,31.1,66.4,75.5 --trail 12 --out docs/img/sim_round_b.png
+NODE_PATH=/opt/node22/lib/node_modules node tools/sim_stills.mjs --scenario full_round_rifles --seed 26 \
+    --times 12,35,58.6,80.9 --trail 12 --out docs/img/sim_round.png
+NODE_PATH=/opt/node22/lib/node_modules node tools/sim_stills.mjs --scenario full_round_rifles --seed 39 \
+    --times 13,46.6,57.8,104.7 --trail 12 --out docs/img/sim_round_b.png
 NODE_PATH=/opt/node22/lib/node_modules node tools/sim_stills.mjs --scenario ten_hp_corner --seed 4 \
     --times 85.05,85.2,85.55 --belief CT --thoughts 5 --zoom 650,2330,2.6 --trail 6 --out docs/img/sim_ten_hp.png \
     --title "10 HP in a corner (ten_hp_corner, seed 4): the CT's measured intent probabilities (thoughts) before and after he sees a T, and the CT team's enemy belief"
@@ -97,16 +97,16 @@ node tools/tplans_check.mjs --rounds 300 --seed 1 --out check.json [--root <othe
 
 ![A simulated round with an A execute](img/sim_round.png)
 
-The figure shows a full round between two rule brains (`full_round_rifles`, seed 4, plan "A split (long + short)"). Lines are each player's last 12 s, dashes are the planned nav paths, x marks deaths, the labels are the current intents; fires are orange discs, smokes grey discs, a flash pop a white glow, a white ring marks a flashed player, and a dashed white line with a dot is a grenade in flight on its arc:
+The figure shows a full round between two rule brains (`full_round_rifles`, seed 26, on main `36a77f8`). The Ts copy pro round `6e05dd_r02` (A by Long, `tplan.js`), the CTs the set-up of pro round `7d1b99:9` (match:round, `ctplan.js`). Lines are each player's last 12 s, dashes are the planned nav paths, x marks deaths, the labels are the current intents; fires are orange discs, smokes grey discs, a flash pop a white glow, a white ring marks a flashed player, and a dashed white line with a dot is a grenade in flight on its arc:
 
-- 12 s: default utility from the measured lineups: T molotovs and smokes, CT incendiaries and an HE on the T approaches (10.4-11.6 s), T flashes over Long doors and in tunnels (9.4-12.1 s; the 12.1 s one blinds its thrower for 0.9 s and a teammate for 1.8 s).
-- 36.3 s: the A split: a T flash from short has just blinded the CT on ExtendedA for 3.0 s (white ring; the thrower got 1 s); he dies 1.2 s later. Ts push from short and Long.
-- 50.8 s: the plant on A (48.8 s), 3 v 3.
-- 68.2 s: the retake: the last CT's flash (68.0 s) blinds the last T for 4.3 s (white ring, top right); the CT kills him at 72.1 s and defuses at 79.4 s.
+- 12 s: the default. CTs hold B, mid doors and the pit, two more move from CT spawn toward mid doors and Long A; the Ts spread over top of mid, outside Long and upper tunnel. A T smoke in front of mid doors (4.5 s) and a CT smoke at Long doors (7.2 s) are up (grey discs) after a CT HE at mid doors (4.4 s); a CT flash at Long A (9.6 s) blinds only a teammate (0.9 s).
+- 35 s: the fight for mid and Long. T flashes over mid doors (29.3 s, and 34.9 s with its white glow) blind CT6 at mid doors for 4.9 and 5.0 s and CT8 for 3.4 and 3.3 s, and a T flash at Long (34.3 s) blinds CT5 on Long A for 5.0 s (white rings). T3 has killed CT9 at Long doors (30.8 s). Next, T1 kills the blinded CT6 from Middle (38.0 s), CT5 kills the bomb carrier T3 at Long doors (39.6 s) and T4 picks up the bomb.
+- 58.6 s: after T4 kills CT5 at Long A (49.3 s), the A execute down Long, 4 v 2: smokes toward CT spawn (55.8 s) and under A (58.4, 58.6 s) and a molotov at the end of Long A (58.4 s). The T flash at 57.8 s pops in front of its own team and blinds T0, T2 and T4 for 3.2, 4.4 and 1.9 s (white rings).
+- 80.9 s: T4 planted on A at 75.3 s. The retake comes from CT spawn: T1 kills CT8 (79.8 s), CT7 kills T1 and T4 under A (80.1, 80.8 s), and CT7's molotov is in the air toward the site (dashed white line) while the fires of a CT molotov on the site and a T molotov on ExtendedA burn. T2 kills CT7 from the site with his pistol at 86.7 s: the Ts win by eliminating the CTs.
 
 ![A simulated round with a B execute](img/sim_round_b.png)
 
-The second round (seed 24, "B rush") starts with CT HE grenades on the T approaches and a T flash over Long doors that blinds the Long CT for 3.7 s (10.0 s), then the B execute through upper tunnel: smokes and molotovs on the site (25-27 s) and a T flash that blinds the B anchor for 3.5 s and a second CT for 1.8 s (30.9 s; at 31.1 s two more T flashes are in the air). The Ts plant at 64.4 s (2 v 1); the last CT's retake flash (75.3 s) blinds both Ts for 5.0 and 2.0 s (white rings), he kills both and defuses at 85.7 s.
+The second round (seed 39) copies pro round `cbfbbc_r07` for the Ts (B; `tplans.json` labels it "B tunnels", and three of the Ts go through mid) and the set-up of pro round `c4a435:15` for the CTs. 13 s: CT utility on upper tunnel, a molotov (9.6 s, orange disc) and an HE and a flash (12.9 s); a CT flash at Long A (9.3 s) blinds its thrower and a teammate (0.8 and 0.9 s) and no T. T2 kills CT9 at mid doors from top of mid at 14.5 s. 46.6 s: after four T flashes over mid doors and B doors (22.8-40.9 s) have blinded CT6 for 0.9-2.0 s each, CT6's flash blinds T0, T1 and T2 in Middle for 3.4, 3.3 and 2.1 s (white rings; T1, labelled "(flash)", is turning away); T2 still kills CT6 at mid doors at 50.7 s. 57.8 s: the B split: a T smoke toward CT spawn (48.8 s), T smokes on B doors and the site (51.5, 51.9 s) and a CT smoke on B doors (53.8 s); T0, T1 and T2 come through mid doors to B doors, T4 through upper tunnel. CT8 on the site has just killed the bomb carrier T3 (57.7 s); he kills T2 (61.0 s) and dies to T1 (62.2 s). 104.7 s: T4 picked up the bomb and planted at 76.2 s, 3 v 2. The two Long A CTs never rotated and come only after the plant, through mid doors; T4 kills CT5 at B doors (104.6 s; CT5's molotov is still in the air toward Hole) and CT7 at 110.2 s.
 
 ## Architecture
 
@@ -1437,6 +1437,19 @@ What the history shows:
 
 - **Mechanisms moved the mechanism metrics, not always the outcomes toward the pros'.** Each pass brought its own measures to the pros' (flash turns, view and step statistics, the trigger, positions, rotations, post-plant outcomes), while the T win rate moved between 46 and 60% across passes without being tuned. Where an outcome moved away, the pass said so and listed the cause it could locate (Known gaps).
 - **Ablations are the way causes were found:** the gait's parts (Movement pass), the own-motion inputs of the decision model ("Why no own-motion inputs"), the stats files one by one (stats rebuild; Known gaps, item 1).
+
+### 10 HP in a corner (the owner's design example)
+
+![10 HP in a corner](img/sim_ten_hp.png)
+
+**"10 HP in a corner: hold, peek or fall back?"** (`ten_hp_corner`). The choice is now the measured one (`tools/decisions_report.mjs`, merged code):
+
+- At the start (bomb planted at A, 15 s left, two Ts heard around the corner, one teammate at CT spawn) the 10 HP CT's thoughts are, with the plan-aware model (150 u hold), peek 0.45, rotate 0.27, hold 0.17, fall back 0.09, push 0.04 (seed 2, `tools/decisions_report.mjs`; seed 4 in the image: peek 0.42, rotate 0.28, hold 0.19, fall back 0.07); before this pass hold 0.63, peek 0.35, fall back 0.02, push 0.01. Rotate is his move with the retake plan (a walk of more than 150 u), which the former target called hold. He keeps the plan's hold he had when he entered contact with the measured commitment (picked hold in the image). His team's measured save chance at this point is 0.14-0.18 (2 CTs against 2 Ts, depending on where the teammate stands); at the start of the scenario 0.186 with the post-plant pass's need (nav path / 161 u/s + defuse time, 9.0 s) and the refitted `retake.json`, 0.183 before it (straight distance × 1.25 / 225 u/s, 7.5 s).
+- Ask-the-bot sliders (one tick, seed 2): 100 HP gives peek 0.42 / rotate 0.28 / hold 0.16 / fall back 0.07; 50 HP 0.45 / 0.27 / 0.16 / 0.08; 10 HP with 5 s left 0.41 / 0.33 / 0.12 / 0.09; 10 HP with 35 s left 0.45 / 0.17 / 0.29 / 0.06 (before: 100 HP hold 0.50 / peek 0.47; 35 s left 0.76 / 0.22). More time still makes holding more likely and less time moving with the plan; HP moves the bars by a few points (pros in the same combinations differ by 2-3 points between HP <= 20 and > 70, "Combinations"); with 5 s left the team's measured save chance rises (0.14 → 0.41 in the Sandbox test), not the individual fall back.
+- As soon as he sees a T (T1, 0.125 s in) a peek is no longer possible: the model gives hold 0.78, rotate 0.11, push 0.10 for the first 0.1 s (the image at 0.2 s, where one draw picked rotate) and hold 0.92-0.93, rotate 0.05, push 0.02-0.03 from 0.22 s on (the image at 0.55 s; before: hold 0.98, push 0.02): he fights from where he stands. In the image's seed (on main `36a77f8`) he hits T0 twice in the chest (25 damage each, 2.4 and 2.5 s in), T1 kills him at 2.6 s and then the last CT at CT spawn (14.0 s in): the Ts win.
+- Before (the hand-set scores, main `1723130` with the movement pass) his thoughts at 10 HP were fall back 1.00 at every clock setting (hold 0.97 at 100 HP). Over 30 seeds his picks in the first 3 s were fall back 81%, hold 16% before and hold 94%, defuse 3%, push 2%, fall back 1% now; the rounds ended with an explosion 25 → 12 times, the elimination of both CTs 2 → 14 times and a defuse 3 → 4 times. He dies in 26 of 30 rounds in both cases. With the plan-aware decisions (main `214a174` before, this pass after): picks in the first 3 s hold 92 → 90%, defuse 4 → 4%, push 4 → 3%, rotate 0 → 3%; over 30 seeds the CTs are eliminated 12 → 16 times, the bomb explodes 11 → 10 times and is defused 7 → 4 times.
+
+The image also shows the CT team's enemy belief from memory, centred on where the Ts were heard. The `survive` in the header is the measured 5 s death hazard (CT plan layer pass, `display.survive`): 0.62 before he sees a T and 0.20 / 0.19 once a T is in sight at 10 HP.
 
 ## Tests (`node tests/sim_engine.mjs [--quick]`)
 

@@ -2,14 +2,16 @@
 // (docs/PROS_VS_BOTS.md). Pure ES module, no DOM; browser and Node 22.
 //
 //   const rec = prepareRecording(replayJson, { extras })        // replay format v1 (+ optional pvb extras)
-//   const pvb = new PvbRound(sim, rec, { botSide: 'CT', start: 20, brain: 'rules', seed: 1, shotModel })
+//   const pvb = new PvbRound(sim, rec, { botSide: 'CT', start: 20, brain: 'rules', seed: 1 })
 //   await pvb.init()                                            // replays both sides up to `start`, then hands one side to bots
 //   pvb.step(n); pvb.run({ until });  pvb.state(); pvb.result()
 //
 // Recorded side: positions, view, weapon, duck / walk / scope flags interpolated from the 16 Hz recording to the 64 Hz tick;
 // hp / armor are start values (only the sim's damage changes them). Their grenades are thrown as real sim grenades at the
-// recorded detonation points and times (released at the recorded throw), their shots are traced from the recorded view
-// (shotmodel.js) against the bots' hitboxes and the map. They cannot react to the bots: the recording is fixed.
+// recorded detonation points and times (released at the recorded throw). Their shots go through the simulator's
+// ballistics (ballistics.js traceShot) as the ballistics replay of docs/SIM.md replays recorded pro shots: the recorded
+// view at the fire tick, the weapon state rebuilt from the shooter's shot history, CS spread, the hitboxes of the
+// lag-compensated players and the map (recordedShot below). They cannot react to the bots: the recording is fixed.
 // Before `start` both sides follow the recording (hp, deaths and the bomb from the recording, no damage), so smokes,
 // fires, the bomb and what each team knows (seen / heard, docs/BRAIN.md) at the hand-over are those of the real round.
 // Drop-out: a pro whose recording ends while he is alive in the sim (in reality he was killed, or the round ended) leaves
@@ -22,6 +24,7 @@ import { shotSound, isShotWeapon } from '../brain/knowledge.js';
 import { NADE_ID } from './grenades.js';
 import { parseUtility } from './world.js';
 import { CT_ZONES } from './rulebrain.js';
+import { traceShot, GunState, weaponMode, eyeHeight, HEAD_Z, CHEST_Z, CROUCH_DROP } from './ballistics.js';
 
 export const PVB_STARTS = ['start', 't20', 't45', 'plant'];
 export const START_LABEL = { start: 'round start', t20: '+20 s', t45: '+45 s', plant: '2 s after the plant' };
@@ -33,14 +36,14 @@ const DEFAULT_KIT = {   // full_round_rifles scenario (used only when a recordin
   T: { primary: 7, secondary: 4, knife: 59, utility: { smoke: 1, flash: 2, molotov: 1 } },
   CT: { primary: 16, secondary: 61, knife: 42, utility: { smoke: 1, flash: 1, molotov: 1, he: 1 } },
 };
-const EYE = 64, EYE_DUCK = 46;
+const EYE = 64, EYE_DUCK = 46;   // eye heights of the sim world (world.eye): grenade release points
 
 const wrap180 = (a) => ((((a + 180) % 360) + 360) % 360) - 180;
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
 
 // ------------------------------------------------------------------ recordings
 // doc: replay format v1. opts.extras: the entry of data/pvb/extras.json for this round (shipped replays), adding the
-// exact fire angles, kits and round_end_f. opts.duration: live round duration (index.json) if round_end_f is missing.
+// exact fire angles and shooter state, kits and round_end_f. opts.duration: live round duration (index.json) if round_end_f is missing.
 export function prepareRecording(doc, opts = {}) {
   const hz = doc.hz || 16;
   const ex = opts.extras || null;
@@ -51,7 +54,10 @@ export function prepareRecording(doc, opts = {}) {
     for (let i = 0; i < raw.length; i++) {
       if (raw[i].type !== 'fire') continue;
       const x = ex.fire[k++];
-      if (x && raw[i].yaw == null) raw[i] = { ...raw[i], yaw: x[0], pitch: x[1], spd: x[2], duck: x[3], sc: x[4], air: x[5] };
+      if (x && raw[i].yaw == null) {
+        raw[i] = { ...raw[i], yaw: x[0], pitch: x[1], spd: x[2], duck: x[3], sc: x[4], air: x[5] };
+        if (x.length >= 9) Object.assign(raw[i], { dyaw: x[6], dpitch: x[7], walk: x[8] });
+      }
     }
   }
   const events = raw.map((e) => ({ ...e, t: e.f / hz })).sort((a, b) => a.t - b.t);
@@ -63,7 +69,7 @@ export function prepareRecording(doc, opts = {}) {
   const firstPlant = events.find((e) => e.type === 'plant');
   const rec = {
     id: doc.id || opts.id || `${doc.match_id}_r${String(doc.round_idx).padStart(2, '0')}`,
-    match_id: doc.match_id, round_idx: doc.round_idx, hz, n, places: doc.places || [], winner: doc.winner, reason: doc.reason,
+    match_id: doc.match_id, round_idx: doc.round_idx, start_tick: doc.start_tick ?? null, hz, n, places: doc.places || [], winner: doc.winner, reason: doc.reason,
     tracks, events, roundEndT: endF / hz,
     plantT: plantF != null ? plantF / hz : firstPlant ? firstPlant.t : null,
     deathT: new Map(), recEnd: new Map(), firesBy: new Map(), nades: [], bombEvents: [],
@@ -138,6 +144,127 @@ export function startTime(rec, key) {
   return null;
 }
 
+// ------------------------------------------------------------------ recorded shots (ballistics.js)
+// A recorded gun shot is replayed exactly as the ballistics replay of docs/SIM.md "Ballistics validation"
+// (tools/aim_ballistics.mjs) replays the pros' shots, so the recorded pros hit at the rate that replay predicts:
+// - eye: the recorded feet at the fire tick + eyeHeight(duck_amount); view: the exact 64 Hz yaw / pitch of the fire tick;
+// - weapon state (accuracy penalty, recoil index, aim punch): a rested GunState stepped tick by tick through the
+//   shooter's previous shots of the same weapon within 2 s (gunAt), with the shot's mode and stance;
+// - CS spread (inaccuracy from stance, speed, air and the fire penalty; weapons.vdata values), one trace per pellet;
+// - the replay settings fitted on the train matches (aim.json `ballistics.replay`): the shot leaves at a uniform
+//   sub-tick moment between the previous tick's view and this tick's view, with a Gaussian noise of `sigmaPos` units at
+//   the cone target's distance (what the 64 Hz record cannot show), and every other player is where he was `shift` s
+//   (4 ticks) earlier (lag compensation);
+// - the hitboxes of every living player but the shooter, and the map: a bullet stops at the first player or wall; a
+//   pellet that meets a teammate is stopped by him and does no damage.
+const GUN_CATS = new Set(['pistol', 'smg', 'rifle', 'sniper', 'shotgun', 'mg']);
+export const HIST_TICKS = 128;          // shot history of the weapon state (cs2bot/stats/build_aim.py HIST_TICKS, 2 s)
+const CONE_DEG = 10;                    // cone target: nearest enemy within 10 deg of the view (tools/aim_ballistics.mjs)
+const D2R = Math.PI / 180, R2D = 180 / Math.PI, TICK = 1 / 64;
+export const isGun = (weapons, id) => { const w = weapons[String(id)]; return !!w && GUN_CATS.has(w.category); };
+
+// The replay settings (aim.json `ballistics.replay`, chosen by log-likelihood on the train matches by
+// tools/aim_ballistics.mjs --fit); the defaults are those fitted values.
+export function replaySettings(aim) {
+  const r = (aim && aim.ballistics && aim.ballistics.replay) || {};
+  return { subtick: r.subtick ?? true, sigma: r.sigma ?? 0, sigmaPos: r.sigmaPos ?? 8, lagTicks: Math.round((r.shift ?? 4 / 64) * 64) };
+}
+
+// 64 Hz tick of a recorded event (frames at `hz` since the round start).
+export const fireTick = (e, hz = 16) => Math.round(e.f * 64 / hz);
+
+// Ticks back to the shooter's previous shots of the same weapon (consecutive gun shots within HIST_TICKS, newest first;
+// cs2bot/stats/build_aim.py `hist`). fires: his fire events in time order; i: the index of this shot.
+export function shotHistory(fires, i, weapons, hz = 16) {
+  const e = fires[i], tk = fireTick(e, hz), out = [];
+  for (let j = i - 1; j >= 0; j--) {
+    const f = fires[j];
+    if (!isGun(weapons, f.weapon)) continue;          // grenade throws and knife swings are not gun shots
+    if (f.weapon !== e.weapon || tk - fireTick(f, hz) > HIST_TICKS) break;
+    out.push(tk - fireTick(f, hz));
+  }
+  return out;
+}
+
+// The weapon state of a shooter at a shot (tools/aim_ballistics.mjs gunAt): a rested GunState stepped through the
+// history (ticks before this shot), firing at each earlier shot.
+export function gunAt(w, wid, mode, ducking, hist) {
+  const g = new GunState();
+  let H = 0;
+  for (const k of hist) if (k > H) H = k;
+  const at = new Set(hist);
+  for (let k = H; k >= 0; k--) {
+    g.step(TICK, w, wid, mode, ducking);
+    if (k > 0 && at.has(k)) g.fire(w, wid, mode, ducking);
+  }
+  return g;
+}
+
+// The cone target of a shot: the nearest enemy (head or chest reference point) within 10 deg of the view, and his
+// distance from the eye (to the feet + 64), or null.
+export function coneTarget(eye, yaw, pitch, players, isEnemy) {
+  const y = yaw * D2R, p = pitch * D2R;
+  const fx = Math.cos(p) * Math.cos(y), fy = Math.cos(p) * Math.sin(y), fz = -Math.sin(p);
+  let best = null, ba = CONE_DEG;
+  for (const q of players) {
+    if (!q || q.alive === false || !isEnemy(q)) continue;
+    const duck = q.duck != null ? q.duck : q.ducking ? 1 : 0;
+    for (const hz of [HEAD_Z - CROUCH_DROP * duck, CHEST_Z - CROUCH_DROP * duck]) {
+      const dx = q.x - eye.x, dy = q.y - eye.y, dz = q.z + hz - eye.z;
+      const L = Math.hypot(dx, dy, dz) || 1;
+      const a = Math.acos(clamp((fx * dx + fy * dy + fz * dz) / L, -1, 1)) * R2D;
+      if (a <= ba) { ba = a; best = q; }
+    }
+  }
+  return best ? { pid: best.pid, angle: ba, dist: Math.hypot(best.x - eye.x, best.y - eye.y, best.z + 64 - eye.z) } : null;
+}
+
+// The shot inputs of a recorded fire event: eye, view and its change over the tick, motion, weapon mode and state.
+// e: the fire event (the exact 64 Hz fields yaw, pitch, dyaw, dpitch, spd, duck, sc, air, walk of the export; missing
+// fields come from `pose`, the shooter's 16 Hz state); hist: shotHistory of the event.
+export function fireInputs(e, weapons, hist, pose = null) {
+  const w = weapons[String(e.weapon)];
+  const duck = e.duck != null ? e.duck : pose && pose.ducking ? 1 : 0;
+  const ducking = duck > 0.5;
+  const scoped = e.sc != null ? !!e.sc : !!(pose && pose.scoped);
+  const mode = weaponMode(w, e.weapon, scoped);
+  const x = e.x ?? pose.x, y = e.y ?? pose.y, z = e.z ?? pose.z;
+  return {
+    weapon: w, weaponId: e.weapon, mode, ducking, exact: e.yaw != null,
+    eye: { x, y, z: z + eyeHeight(duck) },
+    yaw: e.yaw ?? pose.yaw, pitch: e.pitch ?? pose.pitch, dyaw: e.dyaw || 0, dpitch: e.dpitch || 0,
+    motion: { speed: e.spd ?? (pose ? Math.hypot(pose.vx || 0, pose.vy || 0) : 0), walking: e.walk != null ? !!e.walk : !!(pose && pose.walking),
+      grounded: e.air != null ? !e.air : !(pose && pose.grounded === false), ducking, scoped },
+    gun: gunAt(w, e.weapon, mode, ducking, hist),
+  };
+}
+
+// One recorded shot (all pellets) through ballistics.traceShot. s: fireInputs(...); players: every player who can stop
+// the bullet, at his lag-compensated pose ({ pid, x, y, z, yaw, ducking | duck, alive }); isEnemy(player); rng: seeded;
+// coneDist: the cone target's distance when the caller knows it (else the cone target among `players`). Returns { hits: [{ pid, hitgroup, dist, pellet }] (pellets that hit an enemy), blocked (pellets stopped by a
+// teammate), end (distance at which the first pellet stopped), cone (the cone target or null), yaw, pitch (the view the
+// shot left with, before the spread) }.
+export function recordedShot(s, { players, isEnemy, rng, settings, shooter, los, coneDist }) {
+  const cone = coneTarget(s.eye, s.yaw, s.pitch, players, isEnemy);
+  const dRef = coneDist !== undefined ? coneDist : cone ? cone.dist : null;
+  let yaw = s.yaw, pitch = s.pitch;
+  if (settings.subtick) { const u = rng(); yaw -= s.dyaw * u; pitch -= s.dpitch * u; }
+  const sig = Math.hypot(settings.sigma || 0, (settings.sigmaPos || 0) / Math.max(50, dRef || 1000) * R2D);
+  if (sig > 0) { const cp = Math.max(0.2, Math.cos(s.pitch * D2R)); yaw += rng.normal(0, sig) / cp; pitch += rng.normal(0, sig); }
+  const nb = Math.max(1, (s.weapon && s.weapon.num_bullets) || 1);
+  const out = { hits: [], blocked: 0, end: null, cone, yaw, pitch };
+  const byPid = new Map(players.map((q) => [q.pid, q]));
+  for (let b = 0; b < nb; b++) {
+    const o = { origin: s.eye, yaw, pitch, weaponId: s.weaponId, weapon: s.weapon, motion: s.motion, gun: s.gun, rng, shooter, players, los, wantWall: b === 0 };
+    const r = traceShot(null, o);
+    if (b === 0) out.end = o.result ? o.result.dist : null;
+    if (!r) continue;
+    if (isEnemy(byPid.get(r.pid))) out.hits.push({ pid: r.pid, hitgroup: r.hitgroup, dist: r.dist, pellet: b });
+    else out.blocked++;
+  }
+  return out;
+}
+
 // ------------------------------------------------------------------ brain-like objects in world.brainList
 class RecordedTeam {
   constructor(pvb, team) { this.pvb = pvb; this.team = team; this.kind = 'recorded'; this.pids = []; }
@@ -168,7 +295,8 @@ class StillBrain {
 
 // ------------------------------------------------------------------ the round
 export class PvbRound {
-  // opts: botSide 'T' | 'CT'; start (round time, s); brain 'rules' | 'learned' | 'still'; seed; shotModel (makeShotModel)
+  // opts: botSide 'T' | 'CT'; start (round time, s); brain 'rules' | 'learned' | 'still'; seed; replay (settings of the
+  // recorded shots, default replaySettings(sim.ctx.aim))
   constructor(sim, rec, opts = {}) {
     this.sim = sim; this.rec = rec;
     this.botSide = opts.botSide || 'CT';
@@ -176,8 +304,7 @@ export class PvbRound {
     this.start = opts.start ?? 0;
     this.brain = opts.brain || 'rules';
     this.seed = opts.seed ?? 1;
-    this.sm = opts.shotModel;
-    if (!this.sm) throw new Error('pvb: opts.shotModel is required (makeShotModel)');
+    this.replay = opts.replay || replaySettings(sim.ctx && sim.ctx.aim);
     this.frameEvery = opts.frameEvery ?? 8;          // 8 Hz frames for the metrics (positions, places, LOS for labels)
     this.yieldMs = opts.yieldMs ?? 0;                 // UI: yield to the event loop during the replay phase every yieldMs
     this.stale = opts.stale || null;                  // UI: () => true aborts init() (a newer run was started)
@@ -245,7 +372,7 @@ export class PvbRound {
     this.driver = { move: (p) => this._move(p), act: (p) => this._act(p) };
     for (const p of w.players) {
       p.driver = this.driver; p.recorded = true; p.brain = 'recorded';
-      p.rec = { tr: this.rec.tracks.get(p.pid), fireIdx: 0, tracker: this.sm.tracker() };
+      p.rec = { tr: this.rec.tracks.get(p.pid), fireIdx: 0 };
       w.bodies.delete(p.pid);
     }
     const T = new RecordedTeam(this, 'T'), CT = new RecordedTeam(this, 'CT');
@@ -253,7 +380,7 @@ export class PvbRound {
     CT.control(w.players.filter((p) => p.team === 'CT').map((p) => p.pid));
     w.brainList = [T, CT];
     this.nadeIdx = 0; this.bombIdx = 0; this.pendingBomb = [];
-    this.hist = new Array(32).fill(null);     // per-tick player poses for the lag-compensated recorded shots
+    this.hist = new Array(32).fill(null);     // per-tick player poses for the lag-compensated recorded shots (32 ticks)
     // bomb events in the order they act: a plant starts plantTime before its event, a defuse its defuse time before
     this.bombQ = this.rec.bombEvents.map((e) => ({ e,
       tAt: e.type === 'plant' ? e.t - w.rules.plantTime : e.type === 'defuse' ? e.t - this._defuseTime(e, w) : e.t }))
@@ -375,38 +502,38 @@ export class PvbRound {
     while (st.fireIdx < list.length && list[st.fireIdx].t <= w.t + 1e-9) {
       const e = list[st.fireIdx++];
       if (e.t < w.t - 0.5) continue;     // events before the scenario start (never: the round is built at t = 0)
-      this._fire(p, e);
+      this._fire(p, e, st.fireIdx - 1, list);
     }
     if (p.has_bomb) { w.bomb.x = p.x; w.bomb.y = p.y; w.bomb.z = p.z; }
   }
 
-  _fire(p, e) {
+  _fire(p, e, i, list) {
     const w = this.w, W = w.ctx.weapons[String(e.weapon)];
     if (!W) return;
     if (W.category === 'grenade') { w.pendingSounds.push({ pid: p.pid, x: p.x, y: p.y, z: p.z, kind: 'throw' }); return; }
-    if (!this.sm.isGun(e.weapon)) return;        // knife swings are not modelled
+    if (!isGun(w.ctx.weapons, e.weapon)) return;        // knife swings are not modelled
     p.firing = true; p.stats.shots++;
     if (isShotWeapon(e.weapon, w.ctx.weapons)) w.pendingSounds.push(shotSound(p));
-    const duck = e.duck != null ? e.duck >= 0.5 : p.ducking;
-    const scoped = e.sc != null ? !!e.sc : p.scoped;
-    const ts = p.rec.tracker.shot(e.t, e.weapon, { duck, scoped });
     w.emit({ type: 'fire', pid: p.pid, weapon: e.weapon, x: Math.round(p.x), y: Math.round(p.y), z: Math.round(p.z) });
-    let len = 1500;
+    let len = 1500, yaw = e.yaw ?? p.yaw;
     if (this.handedOver) {
-      const ox = e.x ?? p.x, oy = e.y ?? p.y;
-      const oz = e.z != null ? e.z + (e.duck != null ? EYE - (EYE - EYE_DUCK) * e.duck : (p.ducking ? EYE_DUCK : EYE)) : w.eye(p);
-      const yaw = e.yaw ?? p.yaw, pitch = e.pitch ?? p.pitch;
-      const speed = e.spd ?? Math.hypot(p.vx, p.vy);
-      // lag compensation: each living enemy where he was sm.lagTicks ticks ago (the pose stored at the end of that tick)
-      const past = this.sm.lagTicks > 0 ? this.hist[(w.tick - this.sm.lagTicks) & 31] : null;
-      const targets = w.players.filter((q) => q.alive && q.team !== p.team).map((q) => {
-        const h = past && past.tick === w.tick - this.sm.lagTicks ? past.pl.get(q.pid) : null;
-        return h && h.alive ? { pid: q.pid, x: h.x, y: h.y, z: h.z, yaw: h.yaw, ducking: h.ducking } : q;
-      });
-      const r = this.sm.resolve({ ox, oy, oz, yaw, pitch, weaponId: e.weapon, k: ts.k, penalty: ts.penalty, speed, duck, scoped,
-        air: !!e.air, rng: this.rng, targets, los: w.ctx.los });
-      len = r.hit ? r.hit.dist : r.wall;
-      const shot = { t: w.t, shooter: p.pid, weapon: e.weapon, k: ts.k, hits: [], exact: e.yaw != null };
+      const s = fireInputs(e, w.ctx.weapons, shotHistory(list, i, w.ctx.weapons, this.rec.hz), p);
+      // lag compensation: every other living player where he was `lagTicks` ticks ago (the pose stored at the end of
+      // that tick by _hook)
+      const lag = this.replay.lagTicks;
+      const past = lag > 0 ? this.hist[(w.tick - lag) & 31] : null;
+      const ok = past && past.tick === w.tick - lag;
+      const players = [];
+      for (const q of w.players) {
+        if (!q.alive || q.pid === p.pid) continue;
+        const h = ok ? past.pl.get(q.pid) : null;
+        players.push(h && h.alive ? { pid: q.pid, team: q.team, x: h.x, y: h.y, z: h.z, yaw: h.yaw, ducking: h.ducking, alive: true }
+          : { pid: q.pid, team: q.team, x: q.x, y: q.y, z: q.z, yaw: q.yaw, ducking: q.ducking, alive: true });
+      }
+      const r = recordedShot(s, { players, isEnemy: (q) => !!q && q.team !== p.team, rng: this.rng, settings: this.replay, shooter: p.pid, los: w.ctx.los });
+      if (r.end != null) len = r.end;
+      yaw = r.yaw;
+      const shot = { t: w.t, shooter: p.pid, weapon: e.weapon, hits: [], blocked: r.blocked, exact: s.exact, cone: r.cone ? r.cone.pid : null };
       for (const h of r.hits) {
         const v = w.byPid.get(h.pid);
         if (!v || !v.alive) continue;
@@ -416,7 +543,7 @@ export class PvbRound {
       this.shots.push(shot);
       for (const hk of w.hooks) if (hk.onShot) hk.onShot(w, { shooter: p.pid, target: shot.hits.length ? shot.hits[0].pid : null, hit: shot.hits.length > 0, t: w.t, recorded: true });
     }
-    w.fx.push({ kind: 'shot', x: p.x, y: p.y, yaw: e.yaw ?? p.yaw, len: Math.min(len, 2500), t: w.t, ttl: 0.12, team: p.team });
+    w.fx.push({ kind: 'shot', x: p.x, y: p.y, yaw, len: Math.min(len, 2500), t: w.t, ttl: 0.12, team: p.team });
   }
 
   _recordedDeath(p) {
@@ -452,7 +579,7 @@ export class PvbRound {
   _hook(w) {
     const rec = this.rec;
     const pl = new Map();
-    for (const p of w.players) pl.set(p.pid, { x: p.x, y: p.y, z: p.z, yaw: p.yaw, ducking: p.ducking, alive: p.alive });
+    for (const p of w.players) pl.set(p.pid, { x: p.x, y: p.y, z: p.z, yaw: p.yaw, ducking: !!p.ducking, alive: p.alive });
     this.hist[w.tick & 31] = { tick: w.tick, pl };
     while (this.nadeIdx < rec.nades.length && rec.nades[this.nadeIdx].tRel <= w.t + 1e-9) this._throw(rec.nades[this.nadeIdx++]);
     while (this.bombIdx < this.bombQ.length && this.bombQ[this.bombIdx].tAt <= w.t + 1e-9) {
