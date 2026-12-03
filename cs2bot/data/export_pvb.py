@@ -1,6 +1,6 @@
 """Pros vs bots: export the real rounds the comparison runs on (docs/PROS_VS_BOTS.md).
 
-    python -m cs2bot.data.export_pvb --rounds    # val+test rounds -> /home/user/cs2-data/processed/pvb/ (not in git)
+    python -m cs2bot.data.export_pvb --rounds    # val+test rounds -> $CS2_PROCESSED/pvb/ (cs2bot/paths.py; not in git)
     python -m cs2bot.data.export_pvb --shipped   # extras of the 24 shipped replays -> web/data/pvb/extras.json
 
 Each round file is replay format v1 (docs/CONTRACTS.md "Replays", built by export_replays.export_round) plus
@@ -23,10 +23,12 @@ import os
 import numpy as np
 import polars as pl
 
+from cs2bot import paths
+
 from . import load as L
 from .export_replays import export_round, HZ_SRC, STEP
 
-OUT_DIR = "/home/user/cs2-data/processed/pvb"
+OUT_DIR = str(paths.PROCESSED / "pvb")      # $CS2_PROCESSED/pvb (default $CS2BOT_DATA/processed/pvb, cs2bot/paths.py)
 ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), "../.."))
 BASE_COLS = ["pos_x", "pos_y", "pos_z", "yaw", "pitch", "health", "armor_value", "active_weapon_id", "last_place_name",
              "player_alive", "is_scoped", "duck_amount", "has_bomb", "has_defuser", "flash_duration", "is_reloading",

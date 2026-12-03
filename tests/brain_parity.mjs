@@ -9,6 +9,7 @@ import assert from 'node:assert/strict';
 import { fileURLToPath } from 'node:url';
 import { loadLOS } from '../web/js/los.js';
 import { loadBrain, TeamMemory, footstepSounds, seen, K, FC, computeFeatures } from '../web/js/brain/index.js';
+import { BLIND } from '../web/js/brain/knowledge.js';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const root = path.join(here, '..');
@@ -42,6 +43,8 @@ for (const [k, v] of [...Object.entries(K), ...Object.entries(FC)]) {
   nConst++;
 }
 assert.ok(deepEq(brain.doc.constants, fx.constants), 'model.json constants differ from the fixture constants');
+// the blind rule of the knowledge model (not in model.json: the shipped model predates it)
+assert.ok(fx.blind && deepEq({ ...BLIND }, fx.blind), `blind rule: JS ${JSON.stringify(BLIND)} != Python ${JSON.stringify(fx.blind)}`);
 console.log(`constants: ${nConst} JS constants equal to Python`);
 
 // ---- 2/3. features and model outputs
@@ -120,6 +123,7 @@ for (const c of fx.seen_cases) {
   const v = seen(c.obs, c.tgt, los, c.smokes);
   if (v === c.expected) agree++; else bad.push(c.kind);
 }
-console.log(`seen(): ${agree}/${fx.seen_cases.length} agree with Python/awpy (positives ${fx.seen_cases.filter((c) => c.expected).length})`);
+console.log(`seen(): ${agree}/${fx.seen_cases.length} agree with Python/awpy (positives ${fx.seen_cases.filter((c) => c.expected).length}, flash-blinded observers ${fx.seen_cases.filter((c) => c.kind === 'blind').length})`);
+assert.ok(fx.seen_cases.some((c) => c.kind === 'blind') && fx.seen_cases.some((c) => c.kind === 'flashed_sees'), 'the fixture has blinded and flashed-but-seeing observers');
 assert.equal(bad.length, 0, `seen() disagreements: ${bad}`);
 console.log('brain parity OK');

@@ -7,7 +7,7 @@
 // 5. phone width: no horizontal overflow; storage-less browser works
 // 7. Full match mode: scoreboard, buy phase, money breakdown, next round (click and automatic), phone width
 // With --shots it also writes docs/img/sandbox_round.png, sandbox_ten_hp.png, sandbox_mobile.png, sandbox_match.png,
-// sandbox_match_mobile.png (deviceScaleFactor 2).
+// sandbox_match_mobile.png, sandbox_grenade.png, sandbox_grenade_mobile.png (deviceScaleFactor 2).
 import { createRequire } from 'node:module';
 import { spawn } from 'node:child_process';
 import { createServer } from 'node:net';
@@ -32,6 +32,16 @@ const browser = await chromium.launch();
 const errors = [], results = [];
 const check = (name, ok, info = '') => { results.push({ name, ok: !!ok, info }); console.log(`${ok ? 'PASS' : 'FAIL'}  ${name}${info ? '  ' + info : ''}`); };
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+// the Thoughts card's team plan (no browser needed): an entry predicted beyond the round's end (tplan.js searches up to
+// 200 s) reads 'no entry predicted'
+{
+  const { teamPlan } = await import('../web/js/sandbox/thoughts.js');
+  const P = (o) => teamPlan('T', { plan: { name: 'pro round', site: 'B', phase: 'default', ...o } }, 115);
+  check('thoughts: no entry predicted beyond the round; a predicted or done entry is shown',
+    / no entry predicted$/.test(P({ arrive: 200.9 })) && /entry predicted at 75\.9 s$/.test(P({ arrive: 75.9 })) && /on the site at 80\.2 s$/.test(P({ entered: 80.2 })),
+    P({ arrive: 200.9 }));
+}
 
 async function open(ctxOpts = {}, init) {
   const ctx = await browser.newContext({ viewport: { width: 1500, height: 1000 }, ...ctxOpts });
@@ -300,6 +310,90 @@ try {
       await page.evaluate((f) => { const A = cs2Sandbox; A.setPlaying(false); A.select(f.pid); document.querySelector('#sandbox .o-los').checked = true; A.S.seed = f.seed; A.S.dirty = true; }, found);
       await waitFrames(page, 6); await page.evaluate(() => window.scrollTo(0, 0)); await sleep(300);
       await page.screenshot({ path: resolve(shotsDir, 'sandbox_round.png') });
+    }
+    await ctx.close();
+  }
+  // ---------------------------------------------------------------- 6. grenades in flight, Space and the animation loop
+  // (desktop and phone): a flash / HE / molotov on its arc is in sim.state().projectiles with the arc flown so far and
+  // is drawn; Space on a focused checkbox toggles the checkbox, not play; a held Space toggles once; typing in the seed
+  // field never toggles; hiding the tab stops the loop, showing it starts exactly one
+  for (const [tag, ctxOpts] of [['desktop', { deviceScaleFactor: shotsDir ? 2 : 1 }], ['phone', { viewport: { width: 390, height: 844 }, deviceScaleFactor: shotsDir ? 2 : 1, isMobile: true, hasTouch: true }]]) {
+    const { ctx, page } = await open(ctxOpts);
+    const fl = await page.evaluate(() => {
+      const A = cs2Sandbox, sim = A.sim;
+      A.setPlaying(false);
+      for (const seed of [4, 6, 3]) {
+        A.S.seed = seed; A.rebuild({ probe: true });
+        for (let i = 0; i < 64 * 40; i++) {
+          if (!sim.step(1)) break;
+          const st = sim.state({ paths: false });
+          const g = (st.projectiles || []).find((q) => q.kind === 'flash' && q.t_left > 0.6 && q.t_left < 1.0);
+          if (g) {
+            // the figure's subject is the flash and its arc: select the thrower (or the nearest living player), centre the
+            // view on the arc flown so far and zoom so that it spans about half the map's width; the seed field shows
+            // the seed of the round on screen
+            const near = st.players.filter((p) => p.alive).sort((a, b) => Math.hypot(a.x - g.x, a.y - g.y) - Math.hypot(b.x - g.x, b.y - g.y))[0];
+            const thrower = st.players.find((p) => p.pid === g.by && p.alive) || near;
+            const [x0, y0] = g.arc[0], cx = (x0 + g.x) / 2, cy = (y0 + g.y) / 2;
+            A.view.centerOn(cx, cy, 1);
+            const r = document.querySelector('#sandbox .sb-map').getBoundingClientRect(), [ax, ay] = A.view.worldToScreen(x0, y0), [bx, by] = A.view.worldToScreen(g.x, g.y);
+            const zoom = Math.min(6, Math.max(2.5, 0.45 * Math.min(r.width, r.height) / Math.max(20, Math.hypot(bx - ax, by - ay))));
+            A.select(thrower.pid); A.view.centerOn(cx, cy, zoom); A.S.dirty = true;
+            document.querySelector('#sandbox .sb-seed').value = String(seed);
+            return { seed, t: Math.round(sim.world.t * 100) / 100, kind: g.kind, team: g.team, by: g.by, sel: thrower.pid, zoom: Math.round(zoom * 100) / 100, arc: g.arc.length, t_left: Math.round(g.t_left * 100) / 100, pending: sim.world.nades.pending.length, n: st.projectiles.length };
+          }
+        }
+      }
+      return null;
+    });
+    check(`${tag}: a grenade in flight is in sim.state().projectiles with its arc`, fl && fl.arc === 9 && fl.n === fl.pending, JSON.stringify(fl));
+    await waitFrames(page, 4);
+    if (fl) {
+      // the projectile is drawn: the pixel at its screen position is the flash's white fill
+      const px = await page.evaluate(() => {
+        const A = cs2Sandbox, cv = document.querySelector('#sandbox .sb-map'), r = cv.getBoundingClientRect(), k = cv.width / r.width;
+        const g = A.S.st.projectiles.find((q) => q.kind === 'flash' && q.t_left > 0.5), [sx, sy] = A.view.worldToScreen(g.x, g.y);
+        const d = cv.getContext('2d').getImageData(Math.round(sx * k), Math.round(sy * k), 1, 1).data;
+        return [d[0], d[1], d[2]];
+      });
+      check(`${tag}: the grenade is drawn on the map`, px[0] > 220 && px[1] > 220 && px[2] > 220, JSON.stringify(px));
+      if (shotsDir) {
+        // the whole page on the desktop (the T / CT panels and the footer are not clipped); on the phone the header and the
+        // map column down to the keyboard hint (the side cards follow below it)
+        await page.evaluate(() => window.scrollTo(0, 0)); await sleep(300);
+        const out = resolve(shotsDir, tag === 'desktop' ? 'sandbox_grenade.png' : 'sandbox_grenade_mobile.png');
+        if (tag === 'desktop') await page.screenshot({ path: out, fullPage: true });
+        else {
+          const bottom = await page.evaluate(() => Math.ceil(document.querySelector('#sandbox .stage-col').getBoundingClientRect().bottom + window.scrollY + 12));
+          await page.screenshot({ path: out, fullPage: true, clip: { x: 0, y: 0, width: 390, height: bottom } });
+        }
+      }
+    }
+    if (tag === 'desktop') {
+      const st0 = await page.evaluate(() => { cs2Sandbox.setPlaying(false); const c = document.querySelector('#sandbox .o-cones'); c.focus(); return c.checked; });
+      await page.keyboard.press(' ');
+      const st1 = await page.evaluate(() => ({ playing: cs2Sandbox.S.playing, cones: document.querySelector('#sandbox .o-cones').checked }));
+      check('Space on a focused checkbox toggles the checkbox, not play', !st1.playing && st1.cones !== st0, JSON.stringify(st1));
+      await page.evaluate(() => { const c = document.querySelector('#sandbox .o-cones'); c.checked = true; c.blur(); document.body.focus(); });
+      await page.keyboard.down(' ');
+      for (let i = 0; i < 4; i++) await page.evaluate(() => document.dispatchEvent(new KeyboardEvent('keydown', { key: ' ', repeat: true, bubbles: true })));
+      await page.keyboard.up(' ');
+      check('a held Space (auto-repeat) toggles play once', await page.evaluate(() => cs2Sandbox.S.playing));
+      await page.evaluate(() => cs2Sandbox.setPlaying(false));
+      await page.focus('#sandbox .sb-seed'); await page.keyboard.type(' 12 ');
+      check('typing in the seed field does not toggle play', !(await page.evaluate(() => cs2Sandbox.S.playing)));
+      await page.evaluate(() => document.activeElement.blur());
+      await page.evaluate(() => { location.hash = '#replay'; });
+      await sleep(300);
+      const hidden = await page.evaluate(() => ({ raf: cs2Sandbox.S.raf, playing: cs2Sandbox.S.playing }));
+      const f0 = await page.evaluate(() => cs2Sandbox.perf.frames); await sleep(400);
+      const f1 = await page.evaluate(() => cs2Sandbox.perf.frames);
+      check('hiding the Sandbox stops its animation loop', hidden.raf === 0 && f1 === f0, `raf ${hidden.raf}, frames ${f0} -> ${f1}`);
+      await page.evaluate(() => { location.hash = '#sandbox'; }); await sleep(200);
+      const g0 = await page.evaluate(() => cs2Sandbox.perf.frames); await sleep(1000);
+      const g1 = await page.evaluate(() => cs2Sandbox.perf.frames);
+      const rate = await page.evaluate(() => new Promise((res) => { let n = 0; const t0 = performance.now(); const f = () => { n++; if (performance.now() - t0 < 1000) requestAnimationFrame(f); else res(n); }; requestAnimationFrame(f); }));
+      check('showing it again starts exactly one loop (frames per second <= the display rate)', g1 - g0 > 5 && g1 - g0 <= rate + 3, `${g1 - g0} sandbox frames, ${rate} display frames in 1 s`);
     }
     await ctx.close();
   }

@@ -150,6 +150,19 @@ export function createMapView(canvas, mapMeta, radarImage, handlers = {}) {
     ctx.fillStyle = g; ctx.beginPath(); ctx.arc(sx, sy, r, 0, 7); ctx.fill();
   }
 
+  // a grenade in flight: the arc flown so far (dashed) and the grenade, filled by kind, ringed in the thrower's team colour
+  const NADE_FILL = { flash: '#ffffff', he: '#ff5a4a', molotov: '#ff9a2e', smoke: '#c3c8d0' };
+  function drawProjectile(g) {
+    const [sx, sy] = worldToScreen(g.x, g.y);
+    if (g.arc && g.arc.length > 1) {
+      ctx.strokeStyle = 'rgba(255,255,255,.75)'; ctx.lineWidth = 1.4; ctx.setLineDash([3, 3]); ctx.beginPath();
+      g.arc.forEach(([x, y], i) => { const [ax, ay] = worldToScreen(x, y); if (i) ctx.lineTo(ax, ay); else ctx.moveTo(ax, ay); });
+      ctx.lineTo(sx, sy); ctx.stroke(); ctx.setLineDash([]);
+    }
+    ctx.fillStyle = NADE_FILL[g.kind] || '#ffffff'; ctx.beginPath(); ctx.arc(sx, sy, 4.5, 0, 7); ctx.fill();
+    ctx.strokeStyle = TEAM_COLORS[g.team] || 'rgba(0,0,0,.6)'; ctx.lineWidth = 1.5; ctx.stroke();
+  }
+
   function drawBomb(b, time) {
     if (!b || b.x == null || !(b.state === 'planted' || b.state === 'dropped' || b.state === 'defused' || b.state === 'exploded')) return;
     const [sx, sy] = worldToScreen(b.x, b.y);
@@ -291,6 +304,7 @@ export function createMapView(canvas, mapMeta, radarImage, handlers = {}) {
     for (const m of state.molotovs || []) drawMolotov(m, time);
     for (const sm of state.smokes || []) drawSmoke(sm);
     for (const f of state.flashes || []) drawFlash(f);
+    for (const g of state.projectiles || []) drawProjectile(g);
     drawBomb(state.bomb, time);
     if (ov.losLines) drawLos(ov.losLines);
     drawEvents(state.events || []);

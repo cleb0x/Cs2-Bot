@@ -12,10 +12,14 @@ export function intentBars(probs, pick) {
   }).join('')}</div>`;
 }
 
-export function teamPlan(team, dbg) {
+// roundTime: the round's length (s); a predicted entry beyond it (tplan.js stops its search at 200 s) means none
+export function teamPlan(team, dbg, roundTime = 115) {
   if (!dbg || !dbg.plan) return '';
   const p = dbg.plan;
-  if (team === 'T') return `${esc(p.name)} (${p.site || '?'}), phase ${esc(p.phase)}${p.save ? ' (save)' : ''}${p.p_save != null ? `, pros save ${(p.p_save * 100).toFixed(0)}%` : ''}`;
+  if (team === 'T') {
+    const entry = p.entered != null ? `on the site at ${p.entered.toFixed(1)} s` : p.phase === 'planted' ? '' : p.arrive != null && p.arrive <= roundTime ? `entry predicted at ${p.arrive.toFixed(1)} s` : 'no entry predicted';
+    return `${esc(p.name)} (${p.site || '?'}), phase ${esc(p.phase)}${entry ? `, ${entry}` : ''}${p.save ? ' (save)' : ''}${p.p_save != null ? `, pros save ${(p.p_save * 100).toFixed(0)}%` : ''}`;
+  }
   const r = p.retake;
   return `phase ${esc(p.phase)}${p.rotated ? ', rotated' : ''}${r ? `, retake ${r.site}${r.save ? ' (save)' : ''}${r.p_save != null ? `, pros save ${(r.p_save * 100).toFixed(0)}%` : ''}` : ''}`;
 }

@@ -3,6 +3,7 @@
 // URL and the index say nothing about the source; the answer is fetched from answers.json only after a guess.
 // Test hook: window.cs2Blind exists only with ?test=1 in the page URL.
 import { createMapView, SMOKE_RADIUS } from './render.js';
+import { replayFlights, projectilesAt } from './nadearcs.js';
 
 const SMOKE_LIFE = 18, MOLO_LIFE = 7, KILL_TTL = 1.6, SHOT_TTL = 0.22, FLASH_TTL = 0.5, HE_TTL = 0.5;
 const DIR = 'data/blindtest/';
@@ -124,7 +125,9 @@ export function init(app, root) {
       else if (e.type === 'defuse') bomb = { state: 'defused', x: bomb.x ?? e.x, y: bomb.y ?? e.y };
       else if (e.type === 'explode') bomb = { state: 'exploded', x: bomb.x ?? e.x, y: bomb.y ?? e.y };
     }
-    return { players, smokes, molotovs, flashes, events, bomb, overlays: { cones: true } };
+    // grenades in flight: the same reconstruction for both sources (nadearcs.js)
+    const projectiles = rep.flights ? projectilesAt(rep.flights, f, hz) : [];
+    return { players, smokes, molotovs, flashes, projectiles, events, bomb, overlays: { cones: true } };
   }
 
   function updateFeed(tt) {
@@ -198,7 +201,7 @@ export function init(app, root) {
     for (let attempt = 0; attempt < 20; attempt++) {
       const meta = list[Math.floor(Math.random() * list.length)];
       let r;
-      try { r = await getJSON(DIR + meta.file); prepare(r); } catch (e) {
+      try { r = await getJSON(DIR + meta.file); prepare(r); r.flights = await replayFlights(r, sample); } catch (e) {
         console.error(e); failed++;
         if (my !== reqId) return;
         if (failed >= 3) { showError('Could not load a clip. Check the connection and try again.', () => next(source)); if (!cur) { empty.hidden = false; empty.textContent = 'No clip loaded'; } return; }

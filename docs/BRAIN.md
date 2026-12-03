@@ -40,7 +40,9 @@ The model has 1,001,306 parameters (about 4 MB as float32). A `decide()` call fo
 
 All constants are in `cs2bot/brain/constants.py`. `web/js/brain/knowledge.js` and `features.js` keep copies, and the parity test checks that every JS copy is equal to the Python value.
 
-**seen(observer, target).** Both players are alive, and:
+**seen(observer, target).** Both players are alive, the observer is not flash-blinded, and:
+
+- **Blind** (since knowledge version 2): an observer sees nobody while his remaining blind time is more than 30% of that flash's total (flash amount >= 0.7, `sv_flashed_amount_for_blind_kill`) and the flash lasted at least 1.2 s (`constants.py` `BLIND_SEE_FRAC`, `BLIND_MIN_S`; `knowledge.js` `BLIND`, `isBlind`). The remaining time and the total come from the dataset's `flash_duration` (`rounddata._flash_remaining`); in the simulator from the flash that blinded him. This is the simulator's rule (docs/SIM.md "Grenades"), which dropped these sightings at inference while the training knowledge kept them: 14,243 of the 159,768 seen pairs of 39 of the 40 matches (8.9%) have an observer blind by it (1.8% of the alive player-steps are blind). The shipped smoke model and `decisions.json` were trained before the rule (knowledge version 1); `KNOWLEDGE_VERSION` in `constants.py` makes `cs2bot.brain.dataset`, `samples.py` and `kcache.py` rebuild their features and caches at the next run, and `export.py` writes the version into new models. The 0.3 and 1.2 s are proxies (no file source), listed in docs/SIM.md.
 
 - some body point of the target is inside the observer's camera frustum with a clear static line of sight from the observer's eye. Body points are z + 64 / 40 / 12 standing and z + 46 / 30 / 12 ducking. The eye is at z + 64, or z + 46 when ducking.
 - The frustum is a pinhole camera with the CS2 field of view at 16:9: horizontal half-angle 53.13 deg (tan = 4/3), vertical half-angle 36.87 deg (tan = 3/4), with pitch > 0 looking down.
@@ -334,16 +336,16 @@ Notes for the simulator:
 
 ## Parity and tests
 
-- `node tests/brain_parity.mjs`. The fixture `tests/fixtures/brain_parity.json` (about 1.7 MB) is made by `python -m cs2bot.brain.fixtures` from val match 2762714ec0 and must be regenerated after every export (it stores the model's sha256). It checks:
-  - all 32 JS constants are equal to the Python ones;
+- `node tests/brain_parity.mjs`. The fixture `tests/fixtures/brain_parity.json` (about 1.9 MB) is made by `python -m cs2bot.brain.fixtures` from val match 2762714ec0 and must be regenerated after every export (it stores the model's sha256). It checks:
+  - all 33 JS constants are equal to the Python ones;
   - features of 50 recorded decisions (stratified: planted bomb, enemies seen, own players dead, enemies heard): max difference 5e-8 (tolerance 1e-5);
   - the model forward on those decisions: max logit difference about 8e-6 (tolerance 1e-4);
   - a 128-step TeamMemory replay for both teams: 32 snapshots identical, footsteps identical;
-  - 228 seen() cases (68 visible, 120 not, 40 blocked only by a smoke): 228 / 228 equal to Python with awpy.
+  - 315 seen() cases (125 visible, 120 not, 40 blocked only by a smoke, and 30 visible pairs repeated with the observer at 75% / 25% of a 4 s flash and 90% of a 1.1 s one: 30 blind): 315 / 315 equal to Python with awpy; the blind rule's constants are equal too.
 - `node tests/brain_api.mjs`: the per-tick loop above on a recorded world, with timings.
 - Browser check (manual, not a committed test): the same modules were loaded in headless Chrome from a static server. They gave the same features (max difference 5e-8), the same logits (8e-6) and 228/228 seen() answers.
-- `python -m pytest tests/test_brain.py` (18 tests):
-  - frustum angles, smoke geometry, seen rules, footstep rule, memory rules (radii, suppressed shots, precedence, dead, spawn prior);
+- `python -m pytest tests/test_brain.py` (25 tests):
+  - frustum angles, smoke geometry, seen rules (and the blind observer), footstep rule, memory rules (radii, suppressed shots, precedence, dead, spawn prior);
   - label encoding and bins, labels on a real round;
   - vectorised vs sequential memory and seen();
   - feature sizes, values and "team knowledge only";

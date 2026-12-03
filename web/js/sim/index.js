@@ -317,7 +317,7 @@ export class Sim {
       };
     });
     const smokes = w.smokes.map((s) => ({ x: s.x, y: s.y, z: s.z, r: 144, t_left: Math.max(0, s.t_end - w.t) }));
-    const { molotovs, flashes } = w.nades.renderState();
+    const { molotovs, flashes, projectiles } = w.nades.renderState();
     const b = w.bomb;
     const def = b.defuser != null ? w.byPid.get(b.defuser) : null;
     const carrier = w.players.find((p) => p.planting);
@@ -364,7 +364,7 @@ export class Sim {
     }) : undefined;
     return {
       t: w.t, tick: w.tick, time_left: w.timeLeft(), round_time: w.rules.roundTime, over: w.over, winner: w.winner, reason: w.reason,
-      players, smokes, molotovs, flashes, bomb, events,
+      players, smokes, molotovs, flashes, projectiles, bomb, events,
       overlays: { paths, ...(losLines ? { losLines } : {}) },
       debug: { players: dbgPlayers, teams },
     };

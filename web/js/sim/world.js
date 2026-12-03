@@ -5,8 +5,9 @@
 //   w.players, w.bomb, w.smokes, w.t, w.over, w.winner, w.reason, w.events (replay vocabulary)
 //
 // Tick order: smokes -> grenades (throws, flashes, HE, fires) -> perception (seen pairs every `perceptionEvery` ticks, sounds, team memories) ->
-// brains -> bodies (aim, steering, trigger) -> movement -> actions (fire, reload, plant, defuse) -> bomb clock
-// -> round end. Everything random draws from seeded streams, players are processed in pid order.
+// brains -> bodies (aim, steering, trigger) -> movement -> actions (reload, switch, plant / defuse state) -> the tick's
+// shots in the order of their sub-tick moment -> plant / defuse completion, bomb pickup -> bomb clock -> round end.
+// Everything random draws from seeded streams; apart from the shots, players are processed in pid order.
 //
 // Hooks for other drivers (used by recorded.js, Pros vs bots; all optional, unset = normal play):
 //   p.driver = { move(p), act(p) }   replaces the movement and action steps of that player (e.g. a recorded pro)
@@ -21,13 +22,20 @@ import { GunState, traceShot, weaponMode, HEAD_Z, CROUCH_DROP } from './ballisti
 
 export const TICK_HZ = 64;
 export const DT = 1 / TICK_HZ;
-export const DEFUSE_RANGE = 62;       // units (2-D) from the bomb; z within 64 (assumption, see docs/SIM.md)
+export const DEFUSE_RANGE = 62;       // units (2-D) from the bomb: the sharp upper edge of 98 pro defuses (max 62.0 u, p50 59.7; stats/bomb_checks.json)
+export const DEFUSE_DZ = 64;          // |z| to the bomb (pro defuses: |dz| <= 55.7 u, bomb_checks.json); unverified proxy for the vertical limit
 export const PICKUP_RANGE = 48;       // units (2-D) to pick up a dropped bomb
 export const SMOKE_DURATION = 22.06;  // s, smokegrenade_detonate -> expired in the dataset (docs/BRAIN.md)
 export const DEPLOY_S = 0.5;          // s from a weapon switch to the first shot (no game-file source; proxy)
 export const APPEAR_GAP_TICKS = 32;   // an enemy 'appears' after >= 0.5 s unseen (same as the pro reaction stat)
 export const FF_BULLETS = 0.33;       // ff_damage_reduction_bullets (gamemode_competitive.cfg; mp_friendlyfire 1)
 const EYE = 64, EYE_DUCK = 46;
+
+// Can player p start (or keep) a defuse of the planted bomb b from where he stands? The one range rule shared by the
+// world, the body (body.js _atActionSpot) and the learned-brain adapter (docs/SIM.md "World and round").
+export function inDefuseRange(p, b) {
+  return (p.x - b.x) ** 2 + (p.y - b.y) ** 2 <= DEFUSE_RANGE ** 2 && Math.abs(p.z - b.z) < DEFUSE_DZ;
+}
 
 export function roundRules(constants, combat) {
   const r = constants.round || {}, b = combat.bomb || {};
@@ -55,6 +63,7 @@ export class World {
       setup: root.fork('setup'), combat: root.fork('combat'), body: root.fork('body'),
       T: root.fork('brainT'), CT: root.fork('brainCT'), misc: root.fork('misc'),
     };
+    this.rng.order = root.fork('order');   // tie-break of shots at the same moment within a tick (and recorded drivers)
     this.perceptionEvery = opts.perceptionEvery ?? 2;
     this.tick = 0;
     this.t0 = scenario.t ?? 0;
@@ -224,7 +233,21 @@ export class World {
     for (const p of living) { const b = this.bodies.get(p.pid); if (b) b.update(DT); }
     for (const p of living) { if (p.driver) p.driver.move(p); else this._move(p); }
     for (const p of living) this._gunStep(p);
-    for (const p of living) if (p.alive) { if (p.driver) p.driver.act(p); else this._act(p); }
+    // actions: reloads, switches and the plant / defuse state in pid order; then the shots of this tick in the order of
+    // their moment within the tick (CS2 sub-tick: the body gives each shot its moment, body.js _subtickView), so a
+    // player hit by an earlier shot that kills him does not fire; then plant / defuse completions and bomb pickups
+    const shots = [];
+    for (const p of living) {
+      if (!p.alive) continue;
+      if (p.driver) shots.push({ p, s: this.rng.order(), k: 0, drv: true });     // a recorded player's tick: moment unknown
+      else { const sh = this._act(p); if (sh) shots.push(sh); }
+    }
+    if (shots.length > 1) { for (const sh of shots) sh.k = this.rng.order(); shots.sort((a, b) => a.s - b.s || a.k - b.k); }
+    for (const sh of shots) {
+      if (!sh.p.alive) continue;
+      if (sh.drv) sh.p.driver.act(sh.p); else this.fire(sh.p, sh.target);
+    }
+    for (const p of living) if (p.alive && !p.driver) this._actEnd(p);
     this._bombClock();
     if (this.endRule) this.endRule(this); else this._checkEnd();
     for (const h of this.hooks) h(this);
@@ -268,9 +291,9 @@ export class World {
   _perception() {
     const K = this.ctx.knowledge;
     if (this.tick % this.perceptionEvery === 0 || this.tick === 1) {
+      // the knowledge model's rule, also for a flash-blinded observer, who sees nobody (knowledge.js seen / isBlind, the
+      // same rule as the training knowledge, cs2bot/brain/knowledge.py)
       this.seenPairs = computeSeenPairs(this, this.ctx.los, this.smokes.length ? this.smokes : null);
-      // a flashed player sees nothing while the flash amount is >= 0.7 (grenades.js)
-      if (this.players.some((p) => p.flash > 0)) this.seenPairs = this.seenPairs.filter(([o]) => !this.nades.isBlind(this.byPid.get(o)));
       const sees = new Map();
       for (const p of this.players) sees.set(p.pid, new Set());
       for (const [o, e] of this.seenPairs) {
@@ -371,11 +394,16 @@ export class World {
       const w = this.weapon(p);
       p.scoped = !!(o.scope && w && w.max_speed_alt && w.max_speed_alt < w.max_speed);
     }
-    // plant / defuse
+    // plant / defuse (started, kept or stopped; completed in _actEnd after the shots)
     this._plantDefuse(p, o);
-    // fire
-    if (o && o.fire != null && !p.planting && !p.defusing) this.fire(p, o.fire);
-    // bomb pickup
+    // the shot of this tick, if any, at its moment within the tick (resolved in World.step)
+    if (o && o.fire != null && !p.planting && !p.defusing) return { p, target: o.fire, s: o.fireView && o.fireView.s != null ? o.fireView.s : 1, k: 0 };
+    return null;
+  }
+
+  // after the shots of the tick: plant / defuse completion, bomb pickup, the carried bomb follows its carrier
+  _actEnd(p) {
+    this._plantDefuseDone(p);
     if (this.bomb.state === 'dropped' && p.team === 'T' &&
         (p.x - this.bomb.x) ** 2 + (p.y - this.bomb.y) ** 2 <= PICKUP_RANGE ** 2 && Math.abs(p.z - this.bomb.z) < 64) {
       p.has_bomb = true; this.bomb.state = 'carried'; this.bomb.carrier = p.pid;
@@ -399,18 +427,13 @@ export class World {
       const site = this.ctx.spots.plantSite(p.x, p.y, p.z);
       if (site) {
         if (!p.planting) { p.planting = 1; p.plant_start = this.t; this.pendingSounds.push({ pid: p.pid, x: p.x, y: p.y, z: p.z, kind: 'plant' }); }
-        if (this.t - p.plant_start >= rules.plantTime - 1e-9) {
-          p.planting = 0; p.has_bomb = false;
-          Object.assign(this.bomb, { state: 'planted', x: p.x, y: p.y, z: p.z, site, planted_t: this.t, carrier: null });
-          this.emit({ type: 'plant', pid: p.pid, x: Math.round(p.x), y: Math.round(p.y), z: Math.round(p.z), site });
-        }
+        p.plant_site = site;
         return;
       }
     }
     if (p.planting) { p.planting = 0; p.plant_start = null; }
     // defuse
-    if (o && o.use === 'defuse' && p.team === 'CT' && this.bomb.state === 'planted' && still &&
-        (p.x - this.bomb.x) ** 2 + (p.y - this.bomb.y) ** 2 <= DEFUSE_RANGE ** 2 && Math.abs(p.z - this.bomb.z) < 64 &&
+    if (o && o.use === 'defuse' && p.team === 'CT' && this.bomb.state === 'planted' && still && inDefuseRange(p, this.bomb) &&
         (this.bomb.defuser == null || this.bomb.defuser === p.pid)) {
       if (!p.defusing) {
         p.defusing = 1; p.defuse_start = this.t; this.bomb.defuser = p.pid;
@@ -418,15 +441,26 @@ export class World {
       }
       // the defuse is audible (step radius, docs/SIM.md): one sound per second
       if (((this.tick - Math.round(p.defuse_start * 64)) % 64) === 0) this.pendingSounds.push({ pid: p.pid, x: p.x, y: p.y, z: p.z, kind: 'defuse' });
-      if (this.t - p.defuse_start >= p.defuse_needed - 1e-9) {
-        p.defusing = 0;
-        this.bomb.state = 'defused'; this.bomb.defuser = null;
-        this.emit({ type: 'defuse', pid: p.pid, x: Math.round(this.bomb.x), y: Math.round(this.bomb.y), z: Math.round(this.bomb.z), site: this.bomb.site });
-        this._end('CT', 'bomb_defused');
-      }
       return;
     }
     if (p.defusing) { p.defusing = 0; p.defuse_start = null; if (this.bomb.defuser === p.pid) this.bomb.defuser = null; }
+  }
+
+  // a plant or defuse held long enough completes at the end of the tick, after the tick's shots (a planter or defuser
+  // killed by one of them never completes)
+  _plantDefuseDone(p) {
+    if (p.planting && this.t - p.plant_start >= this.rules.plantTime - 1e-9) {
+      const site = p.plant_site;
+      p.planting = 0; p.has_bomb = false;
+      Object.assign(this.bomb, { state: 'planted', x: p.x, y: p.y, z: p.z, site, planted_t: this.t, carrier: null });
+      this.emit({ type: 'plant', pid: p.pid, x: Math.round(p.x), y: Math.round(p.y), z: Math.round(p.z), site });
+    }
+    if (p.defusing && this.bomb.state === 'planted' && this.t - p.defuse_start >= p.defuse_needed - 1e-9) {
+      p.defusing = 0;
+      this.bomb.state = 'defused'; this.bomb.defuser = null;
+      this.emit({ type: 'defuse', pid: p.pid, x: Math.round(this.bomb.x), y: Math.round(this.bomb.y), z: Math.round(this.bomb.z), site: this.bomb.site });
+      this._end('CT', 'bomb_defused');
+    }
   }
 
   // Fire the active weapon at target pid (or null = no target). Returns true when a shot was fired.
@@ -533,14 +567,11 @@ export class World {
       this.emit({ type: 'explode', x: Math.round(b.x), y: Math.round(b.y), z: Math.round(b.z), site: b.site });
       this.fx.push({ kind: 'burst', x: b.x, y: b.y, r: 1200, t: this.t, ttl: 1.5 });
       this._end('T', 'bomb_exploded');
-      // C4 blast (CS: 500 damage, radius 1750 = 3.5 x 500, Gaussian falloff sigma = radius / 3), armor applies
       for (const p of this.players) {
         if (!p.alive) continue;
         const d = Math.hypot(p.x - b.x, p.y - b.y, p.z - b.z);
-        let dmg = 500 * Math.exp(-(d * d) / (2 * (1750 / 3) ** 2));
-        if (p.armor > 0) dmg *= 0.5;
-        dmg = Math.floor(dmg);
-        if (dmg >= 1) this.applyDamage(p, null, 49, d, 'chest', dmg);
+        const c4 = c4Blast(d, p.armor);
+        if (c4.health >= 1) this.applyDamage(p, null, 49, d, 'generic', c4.health, c4.armor);
       }
     }
   }
@@ -559,6 +590,18 @@ export class World {
     this.over = true; this.winner = winner; this.reason = reason; this.endT = this.t;
     this.emit({ type: 'round_end', winner, reason });
   }
+}
+
+// C4 blast damage at distance d (u) to a player with `armor` points (docs/SIM.md "World and round").
+//  - raw = 500 x exp(-d^2 / (2 sigma^2)), sigma = 1750 / 3 (the CS:GO formula: damage 500, radius 3.5 x 500);
+//  - armor: health takes 0.5 x raw when the player has any armor, and the armor itself is never reduced. Measured on the
+//    pros (40 annotated matches, 137 explosions; cs2bot/stats/build_bomb_checks.py -> web/data/stats/bomb_checks.json):
+//    all 206 C4 hurts have dmg_armor 0 and none of the 184 armored survivors lost armor, unlike guns (combat.js,
+//    CCSPlayer::OnTakeDamage with its armor cap) and HE (armor takes 40%). So the gun rule with the cap does not apply
+//    to the C4 in CS2. The 0.5 is the CS:GO armor ratio of the blast; the data cannot check it (8 unarmored survivors).
+export function c4Blast(d, armor) {
+  const raw = 500 * Math.exp(-(d * d) / (2 * (1750 / 3) ** 2));
+  return { health: Math.floor(armor > 0 ? raw * 0.5 : raw), armor: 0 };
 }
 
 // Scenario utility { smoke, flash, he, molotov } (or a list of names; 'incendiary' = molotov), clamped to the

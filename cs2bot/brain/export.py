@@ -49,6 +49,7 @@ def export(model: BrainNet, meta: dict, out: Path, fp16: bool = False) -> dict:
         format="cs2bot-brain", version=1, smoke=bool(meta.get("smoke")),
         created=dt.datetime.now(dt.timezone.utc).isoformat(timespec="seconds"),
         feature_version=C.FEATURE_VERSION,
+        knowledge_version=C.KNOWLEDGE_VERSION,   # samples.py trains only on features built with this perception rule
         config=dict(model.cfg, tokens=["own"] * 5 + ["enemy"] * 5 + ["global"], gelu="tanh", ln_eps=1e-5,
                     mask_bias=-1e9, n_params=n_params(model)),
         constants=C.as_dict(),

@@ -1,6 +1,6 @@
 """docs/img/sim_economy.png: pro vs bot buy class mix by round of the half, and win rate by buy matchup.
 
-    /home/user/cs2-venv/bin/python tools/sim_economy_figure.py [--in web/data/sim/sim_match.json] [--out docs/img/sim_economy.png]
+    python tools/sim_economy_figure.py [--in web/data/sim/sim_match.json] [--out docs/img/sim_economy.png]
 
 Bot: the `economy` block of the match summary (tools/simulate_match.mjs). Pro: its `reference.economy` block (all rounds of
 the 40 annotated matches, cs2bot/stats/build_economy.py pro_reference_from). Same class definition on both sides: team

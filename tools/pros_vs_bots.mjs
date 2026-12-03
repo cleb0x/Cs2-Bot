@@ -1,7 +1,7 @@
 // Pros vs bots: put the bots in for one side of real pro rounds and compare with the real players they replace
 // (docs/PROS_VS_BOTS.md). Writes web/data/pvb/summary.json.
 //
-//   node tools/pros_vs_bots.mjs                     # all val+test rounds (/home/user/cs2-data/processed/pvb) + the 24 shipped
+//   node tools/pros_vs_bots.mjs                     # all val+test rounds ($CS2_PROCESSED/pvb, cs2bot/paths.py) + the 24 shipped
 //   node tools/pros_vs_bots.mjs --rounds 8          # quick: first 8 rounds of each set
 //   options: --data <dir> --workers 4 --modes rules,still --out web/data/pvb/summary.json --no-shipped --seed 1
 //
@@ -23,7 +23,8 @@ const root = path.join(path.dirname(fileURLToPath(import.meta.url)), '..');
 const args = process.argv.slice(2);
 const opt = (k, d) => { const i = args.indexOf('--' + k); return i >= 0 ? args[i + 1] : d; };
 const flag = (k) => args.includes('--' + k);
-const DATA = opt('data', '/home/user/cs2-data/processed/pvb');
+// default: $CS2_PROCESSED/pvb ($CS2BOT_DATA/processed, ~/cs2-data/processed; cs2bot/paths.py)
+const DATA = opt('data', path.join(process.env.CS2_PROCESSED || path.join(process.env.CS2BOT_DATA || path.join(os.homedir(), 'cs2-data'), 'processed'), 'pvb'));
 const OUT = path.resolve(root, opt('out', 'web/data/pvb/summary.json'));
 const WORKERS = +opt('workers', Math.min(4, os.cpus().length));
 const MODES = opt('modes', 'rules,still').split(',');

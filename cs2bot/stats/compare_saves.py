@@ -1,6 +1,6 @@
 """Which save model decides where: the team-level retake.json models against the per-player save hazard of economy.json.
 
-    /home/user/cs2-venv/bin/python -m cs2bot.stats.compare_saves [--jobs 2] [--out PATH]
+    python -m cs2bot.stats.compare_saves [--jobs 2] [--out PATH]
 
 Two measured save models were built on separate branches and both decide, in the simulator, whether a player gives up
 the objective and keeps his weapon:
