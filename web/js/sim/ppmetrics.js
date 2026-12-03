@@ -37,10 +37,14 @@ export function attachPostplantMetrics(w) {
       for (const [, o] of open) R.att.push({ ...o, kind: w.bomb.state === 'defused' ? 'done' : 'end', dur: w.t - o.t0 });
       open.clear();
       if (R.plant) {
-        if (w.bomb.state === 'exploded') R.tdist = w.players.filter((p) => p.team === 'T' && p.alive).map((p) => Math.hypot(p.x - R.plant.x, p.y - R.plant.y));
+        // the C4 blast is applied after the round end (world.js), as in the game, where its damage lands 2-61 ticks after
+        // round_end: its kills are not deaths of the round (the pros' deaths count to the round's end + 0.1 s), and the Ts
+        // it kills were alive at the explosion (QA F6)
+        const blast = new Set((w.events || []).filter((e) => e.type === 'kill' && e.weapon === 49 && e.attacker == null).map((e) => e.pid));
+        if (w.bomb.state === 'exploded') R.tdist = w.players.filter((p) => p.team === 'T' && (p.alive || blast.has(p.pid))).map((p) => Math.hypot(p.x - R.plant.x, p.y - R.plant.y));
         for (const e of w.events || []) {
           if (e.t < R.plant.t) continue;
-          if (e.type === 'kill') { const v = w.byPid.get(e.pid); if (v) R.post[v.team]++; }
+          if (e.type === 'kill' && !(e.weapon === 49 && e.attacker == null)) { const v = w.byPid.get(e.pid); if (v) R.post[v.team]++; }
           if (['smoke', 'flash', 'he', 'molotov'].includes(e.type)) { const k = `${w.byPid.get(e.pid)?.team} ${e.type}`; R.throws[k] = (R.throws[k] || 0) + 1; }
         }
       }

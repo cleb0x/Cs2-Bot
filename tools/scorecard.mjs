@@ -318,6 +318,7 @@ function buildRun(file, S, proHeat, combat) {
   }
   // [postplant] after the plant (docs/SIM.md "Post-plant, retake and defuse"; pro: data/stats/postplant.json, same definitions)
   const PP = S.postplant, RPP = R.postplant;
+  rows.pg = pg('postplant');
   if (PP && RPP && PP.planted_rounds) {
     const GP = 'After the plant';
     const n = `per planted round (bot n ${PP.planted_rounds}, pro n ${RPP.rounds})`;

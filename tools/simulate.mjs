@@ -92,6 +92,7 @@ if (ppRecs.length && sim.ctx.postplant) {
   const full = summary.reference.group === 'full_buy';
   const { samples, ...pro } = sim.ctx.postplant.doc.pro[full ? 'full_buy' : 'all'];
   summary.reference.postplant = { ...pro, source: `web/data/stats/postplant.json (40 matches, planted rounds${full ? ' where both teams bought fully' : ''})` };
+  summary.reference.groups_used.postplant = full ? 'full_buy' : 'all';
 }
 if (out) {
   const p = resolve(root, out);
