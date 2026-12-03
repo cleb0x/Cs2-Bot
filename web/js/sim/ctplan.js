@@ -269,11 +269,25 @@ export class CTPlan {
     for (let k = 0; k < 4 && !spot && D && D.length; k++) spot = this._snap(D[Math.floor(this.rng() * D.length)]);
     if (!spot) return;
     m.rotate = { site, at: w.t, spot };
+    m.rot = { site, at: w.t };   // [plan-decisions] the rotation event the decision model reads (rotationFacts)
     m.ct = { st: [spot], k: 0, arrived: null, next: null, contact: m.ct.contact, lastSight: m.ct.lastSight, lastHurt: m.ct.lastHurt, prevK: null };
     m.dirty = true;
     this.stats.rotations.push({ t: Math.round(w.t * 100) / 100, pid: p.pid, site, h: Math.round(h * 1e4) / 1e4 });
     const P = this.b.plan;
     if (P && P.rotated && !P.rotated[site]) { P.rotated[site] = true; this.b._delaySmoke(site); }
+  }
+
+  // [plan-decisions] the rotation facts of player p that the measured decision model reads (cs2bot/brain/planfacts.py:
+  // the ctplans.json rotation event): from the start of his rotation until he reaches the target site (path distance
+  // < r_at) or win_s have passed, before the plant; the seconds since the start and his path distance to the site.
+  // Only his own plan and position. null = not rotating
+  rotationFacts(p, m) {
+    const R = m && m.rot, w = this.w;
+    if (!R || !p.alive || w.bombView(this.b.team).state === 'planted') return null;
+    const D = this.M.doc.rotation.definition;
+    const d = this.M.fields[R.site][p.ai];
+    if (w.t - R.at > D.win_s || !(d >= D.r_at)) { m.rot = null; return null; }
+    return { CT_rot: 1, CT_rot_since: w.t - R.at, CT_rot_dist: d };
   }
 
   // ctplans.json rotation.features
