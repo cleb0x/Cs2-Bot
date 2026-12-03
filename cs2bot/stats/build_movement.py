@@ -42,7 +42,7 @@ from cs2bot.data import load as L
 from .common import OUT_DIR, PROC, ROOT, WEAPONS, CATS, quantiles
 
 CACHE = PROC / "movement"
-VERSION = 1
+VERSION = 2   # v2: the per-tick keys of the team players only (v1 lost 0312516b8d rounds 3-18 to a phantom player)
 STEP = BC.TICK_RATE // BC.KNOWLEDGE_HZ          # 4 ticks = 16 Hz
 HZ = BC.KNOWLEDGE_HZ
 KEY_COLS = ["forward", "back", "left", "right", "jump"]
@@ -57,7 +57,10 @@ def _round_keys(mid: str, rounds: list) -> dict:
     df = L.load_ticks(mid, columns=KEY_COLS, drop_missing=True)
     out = {}
     for rd in rounds:
-        sub = df.filter((pl.col("round_idx") == rd.round_idx) & (pl.col("tick") >= rd.start_tick)).sort(["tick", "player_id"])
+        # only the round's 10 team players (a phantom entity such as player_id 10 of 0312516b8d, rounds 3-18, has
+        # non-null rows and made every one of those rounds fail the shape check)
+        sub = df.filter((pl.col("round_idx") == rd.round_idx) & (pl.col("tick") >= rd.start_tick)
+                        & pl.col("player_id").is_in([int(p) for p in rd.pids])).sort(["tick", "player_id"])
         n = rd.n
         if sub.height != n * 10:
             continue
