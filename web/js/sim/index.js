@@ -27,6 +27,7 @@ import { makeBelief } from './belief.js';
 import { K as KNOWLEDGE } from '../brain/knowledge.js';
 import { attachRoundEconomy } from './economy.js';   // [economy hook]
 import { makeGait } from './gait.js';
+import { makeCtPlans } from './ctplan.js';   // [ct-plans]
 import { prepareTPlans } from './tplan.js';   // [t-plans]
 
 export { DT, TICK_HZ };
@@ -41,6 +42,7 @@ const FILES = {
   economy: 'data/stats/economy.json',   // [economy hook]
   decisions: 'data/brain/decisions.json', retake: 'data/stats/retake.json',
   movement: 'data/stats/movement.json',
+  ctplans: 'data/stats/ctplans.json',   // [ct-plans]
   tplans: 'data/stats/tplans.json',   // [t-plans]
 };
 
@@ -71,8 +73,8 @@ export async function loadContext(opts = {}) {
     if (!r.ok) throw new Error(`sim: cannot load ${base + FILES[k]} (${r.status})`);
     return r.json();
   };
-  const [map, navJson, weapons, constants, combat, heatmaps, aim] = await Promise.all(
-    ['map', 'nav', 'weapons', 'constants', 'combat', 'heatmaps', 'aim'].map(getJSON));
+  const [map, navJson, weapons, constants, combat, heatmaps, aim, ctplans] = await Promise.all(
+    ['map', 'nav', 'weapons', 'constants', 'combat', 'heatmaps', 'aim', 'ctplans'].map(getJSON));
   // optional: pro round outcomes (tools/sim_pro_reference.py); the T plan times its execute with the plant times
   let proRef = opts.proRef ?? null;
   if (!proRef) { try { const r = await f(base + FILES.proRef); if (r.ok) proRef = await r.json(); } catch { proRef = null; } }
@@ -111,6 +113,8 @@ export async function loadContext(opts = {}) {
     movement: movement || null, gait: makeGait(movement),
   };
   ctx.spots = buildSpots({ nav, map, heatmaps });
+  // [ct-plans] the CT plan layer and the throw choices measured from pro rounds (cs2bot/stats/build_ctplans.py)
+  ctx.ctplans = makeCtPlans(ctplans, nav);
   ctx.belief = makeBelief(ctx.spots, nav);
   // [t-plans] the T plan library copied from pro rounds (cs2bot/stats/build_tplans.py); the rule brain's T side needs it
   ctx.tplans = prepareTPlans(await getJSON('tplans'), ctx);

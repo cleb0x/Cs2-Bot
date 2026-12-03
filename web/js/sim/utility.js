@@ -2,31 +2,25 @@
 // and timings come from the measured pro lineups (web/data/stats/utility.json `lineups`); every decision reads only
 // what the team knows (own players, team memory, the bomb as the team sees it, fires the team knows of).
 //
-// - Default utility (round start, both sides): each lineup whose throws are mostly in the first 45 s is planned
-//   with P = its full-buy rate x its early share (e.g. CT incendiary upper tunnel, CT HE mid doors, T flash
-//   Long doors); at the drawn time the closest teammate who has the grenade and stands near the measured release
-//   point (<= 700 u), or has a direct line to the landing point (<= 1300 u), throws it; else it is dropped.
-// - T execute: lineups landing within 1400 u of the target site (molotovs on the usual CT spots, flashes, HE),
-//   planned with P = full-buy rate / 0.5 (the share of rounds that go to a site), thrown in the last 6 s before
-//   the arrival on site (molotovs and HE first, flashes last). Without a flash lineup, the first player in front
-//   pops a flash 380 u ahead on his path. Execute smokes stay in rulebrain.js.
-// - Reactive (pre-plant, both sides): an enemy the team knows about (seen or heard < 2.5 s ago) near a measured
-//   molotov / HE lineup of the side (landing within 500 u of him), or within a direct throw (300-1300 u, line of
-//   sight to him): a player in range throws it (molotov first, then HE) with a calibrated chance per check, with
-//   cooldowns per lineup (10 s), per enemy (6 s) and per team (4 s).
-// - Post-plant T: a CT known near the bomb (< 450 u, < 1.5 s) or a defuse heard: the closest T with a molotov
-//   (then an HE) within 1600 u throws it on the bomb, unless a T fire already burns there.
+// - Planned lineups [ct-plans, measured]: each lineup is drawn once per round with the share of pro rounds of the same
+//   side buy class (T: and the plan's site) in which it was thrown not reactively, at a release time drawn from the
+//   pro release times (T execute lineups: relative to the arrival on the site; throws.js drawLineups). At that time
+//   the closest teammate who has the grenade and stands near the measured release point (<= 700 u), or has a direct
+//   line to the landing point (<= 1300 u), throws it; else it is dropped. Without a flash lineup in the execute, the
+//   first player in front pops a flash 380 u ahead on his path. Execute smokes stay in rulebrain.js.
+// - Reactive [ct-plans, measured]: each free player holding a flash / HE / molotov throws at the enemy he would throw
+//   at (the freshest one he located, 200-2500 u away) with the hazard fitted on pros (throws.js), before and after
+//   the plant: a measured lineup landing near that enemy from where he stands, else a direct throw (line of sight);
+//   flashes pop 70% of the way, 140 u up.
 // - Retake CT: when the retake goes, each CT with a flash flashes within 2 s: at a T the team knows near the bomb,
 //   else a measured CT flash lineup near the bomb, else 380 u ahead on his path; a fire on the bomb is smoked out.
-// - Budget: per round at most round(pro full-buy mean + 0.3) grenades of each kind (utility.json usage.full_buy).
 
-import { quantileFn } from './rng.js';
+import { makeThrowModel, reactiveTarget, reactiveP, teamClass, drawLineups, REACT_KINDS } from './throws.js';   // [ct-plans]
+import { viewOf } from './ctplan.js';
 
 const KINDS = ['molotov', 'he', 'flash', 'smoke'];
 const FROM_R = 700, DIRECT_R = 1300;
-const REACT_P = 0.08;          // chance per 8 Hz check that a player in range throws at a known enemy (calibration)
-const REACT_TEAM_COOL = 4;     // s between two reactive throws of a team
-const REACT_SCALE = { T: { he: 0.05, molotov: 0.5 }, CT: { he: 0.5, molotov: 1 } };
+const TICK_DT = 8 / 64;        // the planner runs in the rule brain's team layer at 8 Hz
 
 export class UtilityPlanner {
   constructor(brain) {
@@ -35,34 +29,43 @@ export class UtilityPlanner {
     const U = this.w.ctx.utility;
     this.lineups = U && U.lineups ? U.lineups.filter((l) => l.side === this.team && KINDS.includes(l.kind)) : [];
     this.planned = [];          // { L, t, until, kind, why }
-    // per-round budget per kind: the measured full-buy mean rounded up from +0.3 (utility.json usage.full_buy), so
-    // a team does not throw more of a kind than pros do on average (T molotov 3, T HE 1, CT HE 3, ...)
-    const use = U && U.usage ? U.usage.full_buy[this.team] : null;
-    this.cap = {};
-    for (const k of ['smoke', 'flash', 'he', 'molotov']) this.cap[k] = use && use[k] ? Math.round(use[k].per_round + 0.3) : 99;
+    this.execLineups = [];      // T lineups timed from the arrival on the site, scheduled by planExecute
+    // [ct-plans] the measured throw choices (ctplans.json throws); no budget: the inventory limits the throws
+    this.TM = this.w.ctx.throwModel || (this.w.ctx.throwModel = makeThrowModel(this.w.ctx.ctplans && this.w.ctx.ctplans.doc));
     this.count = {};
     this.cool = new Map();      // lineup id / key -> t of the last throw
     this.lastThrow = new Map(); // pid -> t
     this.retakeFlash = false;
     this.execPlanned = false;
-    this.stats = { thrown: 0 };
+    this.stats = { thrown: 0, reactive_def: {}, why: {} };
   }
 
   // ------------------------------------------------------------------ planning
+  // [ct-plans] the round's planned lineups: drawn once with the measured share of pro rounds (side buy class, T: the plan's
+  // site), at a measured release time (throws.js drawLineups)
   initRound() {
-    const w = this.w, rng = this.rng;
-    if (!this.lineups.length) return;
-    for (const L of this.lineups) {
-      const early = (L.phase['0_20'] || 0) + (L.phase['20_45'] || 0);
-      if (early < 0.6 || !(L.t && L.t.p50 != null)) continue;
-      if (this.team === 'T' && this._nearSite(L) && (L.phase['0_20'] || 0) < 0.5) continue;   // execute utility
-      if (this.team === 'CT' && L.kind === 'flash') continue;   // CT flashes go with the info plays and retakes
-      const p = Math.min(0.95, (L.per_round_full_buy ?? L.per_round) * early);
-      if (rng() >= p) continue;
-      const q = L.t;
-      const tq = quantileFn([[0, Math.max(0, q.p10 - 2)], [0.1, q.p10], [0.25, q.p25], [0.5, q.p50], [0.75, q.p75], [0.9, q.p90]])(rng() * Math.min(0.9, early));
-      if (tq < w.t) continue;
-      this.planned.push({ L, kind: L.kind, t: tq, until: tq + 5, why: 'default' });
+    const w = this.w;
+    if (!this.lineups.length || !this.TM) return;
+    // CT: the planned throws of the copied pro round, each by the bot who copies its thrower, at his release time, from
+    // his release point (ctplans.json setups.library th; the CT set-up and its utility are one plan)
+    const C = this.team === 'CT' && this.b.ct ? this.b.ct.copy : null;
+    if (C && C.round.th) {
+      const byId = new Map(this.lineups.map((L) => [L.id, L]));
+      for (const th of C.round.th) {
+        const [pro, kind, t, x, y, z, rx, ry, rz, lid] = th;
+        if (t < w.t) continue;
+        const L0 = lid ? byId.get(lid) : null;
+        const L = { ...(L0 || { x, y, z, id: null, spread: null }), from: { x: rx, y: ry, z: rz } };
+        this.planned.push({ L, kind, t, until: t + 5, why: 'default', pid: C.byPro.get(pro) ?? null });
+      }
+      return;
+    }
+    const cls = teamClass(this.TM, w, this.team);
+    const site = this.team === 'T' && this.b.plan ? this.b.plan.site : null;
+    this.cls = cls;
+    for (const d of drawLineups(this.TM, this.lineups, this.team, cls, site, this.rng, w.t)) {
+      if (d.rel != null) this.execLineups.push(d);
+      else this.planned.push({ L: d.L, kind: d.L.kind, t: d.t, until: d.t + 5, why: 'default' });
     }
   }
 
@@ -70,15 +73,11 @@ export class UtilityPlanner {
   planExecute(site, arrive) {
     if (this.execPlanned) return;
     this.execPlanned = true;
-    const rng = this.rng, c = this.b.S.siteCenter[site];
-    if (!c) return;
-    for (const L of this.lineups) {
-      if (L.kind === 'smoke' || (L.phase.post || 0) > 0.5 || Math.hypot(L.x - c.x, L.y - c.y) > 1400) continue;
-      if ((L.phase['0_20'] || 0) >= 0.5) continue;
-      const p = Math.min(0.9, (L.per_round_full_buy ?? L.per_round) / 0.5);
-      if (rng() >= p) continue;
-      const t = L.kind === 'flash' ? arrive - 2 + rng() * 2.5 : arrive - 6 + rng() * 3;
-      this.planned.push({ L, kind: L.kind, t: Math.max(this.w.t, t), until: Math.max(this.w.t, t) + 4, why: 'execute' });
+    const rng = this.rng;
+    // [ct-plans] the execute lineups drawn at the round start, timed from the arrival on the site
+    for (const d of this.execLineups) {
+      const t = Math.max(this.w.t, arrive + d.rel);
+      this.planned.push({ L: d.L, kind: d.L.kind, t, until: t + 4, why: 'execute' });
     }
     this.popFlashAt = arrive - 1.5 + rng();
   }
@@ -99,16 +98,15 @@ export class UtilityPlanner {
       const P = this.planned[i];
       if (P.why === 'retake' || w.t < P.t) continue;          // retake flashes are handled in _retake
       if (w.t > P.until || planted) { this.planned.splice(i--, 1); continue; }
-      const p = this._thrower(P.kind, P.L);
+      const p = this._thrower(P.kind, P.L, P.pid);
       if (p && this._throw(p, P.kind, P.L, P.why)) this.planned.splice(i--, 1);
     }
     if (this.team === 'T' && !planted && b.plan.phase === 'execute' && this.popFlashAt != null && w.t >= this.popFlashAt) {
       this.popFlashAt = null;
       if (!this.planned.some((q) => q.kind === 'flash' && q.why === 'execute')) this._popFlash(b.S.siteCenter[b.plan.site]);
     }
-    if (!planted) this._reactive();
-    else if (this.team === 'T') this._postPlant(bomb);
-    else this._retake(bomb);
+    this._reactive(TICK_DT);
+    if (planted && this.team === 'CT') this._retake(bomb);
   }
 
   // ------------------------------------------------------------------ helpers
@@ -132,10 +130,13 @@ export class UtilityPlanner {
     return d <= maxD && this.w.los(p.x, p.y, this._eye(p), x, y, z + 40, false);
   }
 
-  // closest free teammate with the grenade near the lineup's release point, or with a direct throw
-  _thrower(kind, L) {
+  // closest free teammate with the grenade near the lineup's release point, or with a direct throw; a planned throw of the
+  // copied pro round goes to the bot who copies its thrower when he has the grenade
+  _thrower(kind, L, pid = null) {
     let best = null, bd = Infinity;
-    for (const p of this._mates()) {
+    const own = pid != null ? this.w.byPid.get(pid) : null;
+    const mates = own && own.alive && own.utility[kind] > 0 ? [own] : this._mates();
+    for (const p of mates) {
       if (!(p.utility[kind] > 0) || !this._free(p)) continue;
       const f = L.from;
       const dFrom = f ? Math.hypot(p.x - f.x, p.y - f.y) + (Math.abs(p.z - f.z) > 150 ? 500 : 0) : Infinity;
@@ -150,7 +151,6 @@ export class UtilityPlanner {
   // throw with 60 u + 6% of the distance
   _throw(p, kind, L, why) {
     const w = this.w, rng = this.rng;
-    if ((this.count[kind] || 0) >= this.cap[kind]) return false;
     const sd = L.spread != null ? Math.max(15, L.spread / 1.1774) : 60 + 0.06 * Math.hypot(L.x - p.x, L.y - p.y);
     const tx = L.x + rng.normal(0, sd), ty = L.y + rng.normal(0, sd);
     if (!w.throwGrenade(p, kind, { x: tx, y: ty, z: L.z }, why)) return false;
@@ -158,6 +158,17 @@ export class UtilityPlanner {
     this.lastThrow.set(p.pid, w.t);
     if (L.id) this.cool.set(L.id, w.t);
     this.stats.thrown++;
+    this.stats.why[kind + ':' + why] = (this.stats.why[kind + ':' + why] || 0) + 1;
+    // [ct-plans] the pro definition of a reactive throw (validation): it lands within the kind's radius of an enemy the
+    // thrower located (information <= 5 s old); counted per round for tools/simulate.mjs
+    if (this.TM && this.TM.doc.radius[kind]) {
+      const R = this.TM.doc.radius[kind].radius, A = this.TM.doc.info_age_s;
+      for (const e of viewOf(w.memory[this.team], p.pid).values()) {
+        if (e.dead || e.source === 'none' || w.t - e.t > A || Math.hypot(e.x - tx, e.y - ty) >= R) continue;
+        this.stats.reactive_def[kind] = (this.stats.reactive_def[kind] || 0) + 1;
+        break;
+      }
+    }
     const m = this.b.mind(p.pid);
     m.lastNade = { kind, why, t: w.t, at: L.id || null };
     return true;
@@ -191,52 +202,40 @@ export class UtilityPlanner {
     return out;
   }
 
-  // chance per check of a reactive throw, scaled per side and kind so that the grenades thrown per round come close
-  // to the measured full-buy usage (utility.json usage.full_buy; docs/SIM.md "calibration")
-  _reactP(kind) { return REACT_P * ((REACT_SCALE[this.team] || {})[kind] ?? 1); }
-
-  // molotov / HE on known enemies: measured lineups landing near them, or a direct throw
-  _reactive() {
-    const w = this.w;
-    if (w.t - (this.cool.get('react') ?? -1e9) < REACT_TEAM_COOL) return;
-    const known = this._fresh(2.5);
-    if (!known.length) return;
-    for (const e of known) {
-      if (w.t - (this.cool.get('enemy' + e.pid) ?? -1e9) < 6) continue;
-      for (const kind of ['molotov', 'he']) {
-        let done = false;
-        for (const L of this.lineups) {
-          if (L.kind !== kind || (L.phase.post || 0) > 0.5) continue;
-          if (Math.hypot(L.x - e.x, L.y - e.y) > 500 || w.t - (this.cool.get(L.id) ?? -1e9) < 10) continue;
-          const p = this._thrower(kind, L);
-          if (p && this.rng() < this._reactP(kind) && this._throw(p, kind, L, 'reactive')) { done = true; break; }
-        }
-        if (!done) {
-          // direct throw at the known position by a free player 300-1300 u away with a line of sight to it
-          for (const p of this._mates()) {
-            if (!(p.utility[kind] > 0) || !this._free(p)) continue;
-            const d = Math.hypot(e.x - p.x, e.y - p.y);
-            if (d < 300 || !this._direct(p, e.x, e.y, e.z)) continue;
-            if (this.rng() < this._reactP(kind) && this._throw(p, kind, { x: e.x, y: e.y, z: kind === 'he' ? e.z + 20 : e.z, id: null }, 'reactive')) { done = true; break; }
-          }
-        }
-        if (done) { this.cool.set('enemy' + e.pid, w.t); this.cool.set('react', w.t); return; }
+  // [ct-plans] reactive throws: the measured hazard of each free player holding the grenade, on the enemy he would throw
+  // at (throws.js); thrown along a measured lineup landing within the kind's reactive radius of him from where the
+  // player stands, else directly (line of sight, 300-1300 u); flashes pop 70% of the way, 140 u up (_flashAt)
+  _reactive(dt) {
+    const w = this.w, TM = this.TM;
+    if (!TM || !w.nades) return;
+    const mem = w.memory[this.team];
+    const teamNades = w.nades.recent.filter((r) => r.team === this.team && w.t - r.t <= 10);
+    for (const p of this._mates()) {
+      const kinds = REACT_KINDS.filter((k) => p.utility[k] > 0);
+      if (!kinds.length || !this._free(p)) continue;
+      const R = reactiveTarget(TM, w, this.team, p, viewOf(mem, p.pid), this.lastThrow.get(p.pid) ?? -1e9, teamNades);
+      if (!R) continue;
+      for (const kind of kinds) {
+        if (this.rng() >= reactiveP(TM, kind, R.x, dt)) continue;
+        if (this._throwAt(p, kind, R.target)) break;
       }
     }
   }
 
-  _postPlant(bomb) {
+  _throwAt(p, kind, e) {
     const w = this.w;
-    const near = this._fresh(1.5).some((e) => Math.hypot(e.x - bomb.x, e.y - bomb.y) < 450);
-    if (!near) return;
-    if (w.nades.knownFires(this.team).some((f) => f.team === this.team && Math.hypot(f.x - bomb.x, f.y - bomb.y) < 150)) return;
-    if (w.t - (this.cool.get('bomb') ?? -1e9) < 3) return;
-    for (const kind of ['molotov', 'he']) {
-      const cands = this._mates().filter((p) => p.utility[kind] > 0 && this._free(p))
-        .map((p) => ({ p, d: Math.hypot(p.x - bomb.x, p.y - bomb.y) })).filter((o) => o.d <= 1600 && (o.d <= 900 || this._direct(o.p, bomb.x, bomb.y, bomb.z, 1600)))
-        .sort((a, c) => a.d - c.d);
-      if (cands.length && this._throw(cands[0].p, kind, { x: bomb.x, y: bomb.y, z: kind === 'he' ? bomb.z + 20 : bomb.z, id: null }, 'post')) { this.cool.set('bomb', w.t); return; }
+    if (kind === 'flash') return this._flashAt(p, e, 'reactive');
+    const rad = this.TM.doc.radius[kind].radius;
+    let best = null, bd = Infinity;
+    for (const L of this.lineups) {
+      if (L.kind !== kind || !L.from || Math.hypot(p.x - L.from.x, p.y - L.from.y) > FROM_R) continue;
+      const d = Math.hypot(L.x - e.x, L.y - e.y);
+      if (d < rad && d < bd) { bd = d; best = L; }
     }
+    if (best) return this._throw(p, kind, best, 'reactive');
+    const d = Math.hypot(e.x - p.x, e.y - p.y);
+    if (d < 300 || !this._direct(p, e.x, e.y, e.z)) return false;
+    return this._throw(p, kind, { x: e.x, y: e.y, z: kind === 'he' ? e.z + 20 : e.z, id: null }, 'reactive');
   }
 
   _retake(bomb) {
@@ -276,35 +275,14 @@ export class UtilityPlanner {
     }
   }
 
-  // CT info play: a measured CT flash lineup thrown from near here that lands within 1300 u of the forward spot,
-  // else a pop flash 250 u past the spot (180 u up). Returns the time of the pop, or null.
-  infoFlash(p, spot) {
-    const w = this.w;
-    if (!this._free(p) || !(p.utility.flash > 0)) return null;
-    let best = null;
-    for (const L of this.lineups) {
-      if (L.kind !== 'flash' || !L.from || Math.hypot(p.x - L.from.x, p.y - L.from.y) > FROM_R) continue;
-      if (Math.hypot(L.x - spot.x, L.y - spot.y) > 1300) continue;
-      if (!best || (L.per_round_full_buy ?? L.per_round) > (best.per_round_full_buy ?? best.per_round)) best = L;
-    }
-    let ok;
-    if (best) ok = this._throw(p, 'flash', best, 'info');
-    else {
-      const d = Math.hypot(spot.x - p.x, spot.y - p.y) || 1;
-      ok = this._throw(p, 'flash', { x: spot.x + (spot.x - p.x) / d * 250, y: spot.y + (spot.y - p.y) / d * 250, z: spot.z + 180, id: null }, 'info');
-    }
-    if (!ok) return null;
-    return w.t + 0.5 + w.nades.R.flash.fuse;
-  }
-
   // pop flash toward a known enemy: 70% (else 55%, 85%) of the way, 140 u up, line of sight from the pop to him
-  _flashAt(p, e) {
+  _flashAt(p, e, why = 'retake') {
     const w = this.w, d = Math.hypot(e.x - p.x, e.y - p.y);
     if (d < 300 || d > 1600) return false;
     for (const f of [0.7, 0.55, 0.85]) {
       const x = p.x + (e.x - p.x) * f, y = p.y + (e.y - p.y) * f, z = p.z + (e.z - p.z) * f + 140;
       if (!w.los(x, y, z, e.x, e.y, e.z + 64, false)) continue;
-      return this._throw(p, 'flash', { x, y, z, id: null, spread: 30 }, 'retake');
+      return this._throw(p, 'flash', { x, y, z, id: null, spread: 30 }, why);
     }
     return false;
   }
