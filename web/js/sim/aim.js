@@ -291,7 +291,7 @@ export class AimController {
     this.thr = this.m.corrThreshold(this.rng);
     if (Math.hypot(h, v) <= this.m.aimedDeg) {
       // already aimed: one small adjustment toward the aim point with the measured pre-aimed gain and scatter; the
-      // engagement counts as aimed (no flick), so the first shot keeps the measured reaction given aimed
+      // engagement counts as aimed (no flick), so the trigger uses its measured readiness and hazard of an aimed appearance
       this._plan(t, h, v, 'adjust');
       this.flickEnd = t;
       this.nextCheck = Infinity;
