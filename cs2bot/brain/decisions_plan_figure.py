@@ -65,6 +65,7 @@ def km_p_commit(R):
 def pool(files):
     """Pool the 4 Hz phase mixes and the per-round lists of several check chunks."""
     S = [json.loads(Path(f).read_text()) for f in files]
+    S = [x for x in S if x.get("kind") == "cs2bot-plan-decisions-check"]      # skip runner summaries matched by the glob
     out = dict(rounds=sum(s["rounds"] for s in S), by_phase={})
     for _, key, _ in PHASES:
         mix, n = np.zeros(len(C.INTENTS)), 0
