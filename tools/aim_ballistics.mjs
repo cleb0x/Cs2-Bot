@@ -442,9 +442,14 @@ if (pullRowsPath) {
     const yaw = s.yaw[2] + bp.yaw, pitch = s.pitch[2] + bp.pitch;
     const eh = (((yaw - ty + 540) % 360) - 180) * Math.cos(tp * D2R), ev = pitch - tp;
     const killed = s.hits.some((h) => h[4] === 1 && h[0] === q.pid);
-    rows.push([s.split === 'train' ? 0 : s.split === 'val' ? 1 : 2, s.cat, r4(eh), r4(ev), r4(hd), r4(inacc), q.duck > 0.5 ? 1 : 0, pullIndex(s), s.cont ? 1 : 0, killed ? 1 : 0, s.hit ? 1 : 0, r4(s.speed / (s.scoped && s.w.max_speed_alt ? s.w.max_speed_alt : s.w.max_speed))]);
+    // view_*: the recorded view alone (no punch); annotated_visible: the target is the annotated-visible enemy of the cone
+    // (the state of the shot tick, build_aim.py's selection)
+    const vh = (((s.yaw[2] - ty + 540) % 360) - 180) * Math.cos(tp * D2R), vv = s.pitch[2] - tp;
+    rows.push([s.split === 'train' ? 0 : s.split === 'val' ? 1 : 2, s.cat, r4(eh), r4(ev), r4(hd), r4(inacc), q.duck > 0.5 ? 1 : 0, pullIndex(s), s.cont ? 1 : 0, killed ? 1 : 0, s.hit ? 1 : 0, r4(s.speed / (s.scoped && s.w.max_speed_alt ? s.w.max_speed_alt : s.w.max_speed)),
+      r4(vh), r4(vv), s.vis ? 1 : 0, r4(Math.hypot(q.vx || 0, q.vy || 0))]);
   }
-  await fs.writeFile(pullRowsPath, JSON.stringify({ columns: ['split', 'cat', 'bullet_h_err_head_deg', 'bullet_v_err_head_deg', 'hdist', 'inacc_rad', 'target_crouched', 'bullet_of_pull', 'next_bullet', 'killed_target', 'hit', 'speed_frac'], rows }));
+  await fs.writeFile(pullRowsPath, JSON.stringify({ columns: ['split', 'cat', 'bullet_h_err_head_deg', 'bullet_v_err_head_deg', 'hdist', 'inacc_rad', 'target_crouched', 'bullet_of_pull', 'next_bullet', 'killed_target', 'hit', 'speed_frac',
+    'view_h_err_head_deg', 'view_v_err_head_deg', 'annotated_visible', 'target_speed'], rows }));
   console.log(`pull rows: ${rows.length} -> ${pullRowsPath}`);
 }
 
@@ -464,7 +469,7 @@ for (const s of pop) {
   const eh = (((s.yaw[2 + best] - ty + 540) % 360) - 180);
   const g = s._gun || (s._gun = gunAt(s));
   const bp = g.bulletPunch();
-  comp.rifle.push([ev, -bp.pitch, eh, -bp.yaw, pullIndex(s)]);
+  comp.rifle.push([ev, -bp.pitch, eh, -bp.yaw, pullIndex(s), s.split]);
 }
 const regress = (pts) => {
   const n = pts.length; if (n < 10) return null;
@@ -479,6 +484,35 @@ const compensation = {
   vertical: regress(cv.map((x) => [x[1], robustClip(x[0])])), horizontal: regress(cv.map((x) => [x[3], robustClip(x[2])])),
   by_shot: [],
 };
+// The modelled kick is a reconstruction (the CS2 spray patterns are not public), so its error toward the real kick
+// attenuates the least-squares slope (r2 0.65). The bullet of the pull moves the real kick and is independent of that
+// reconstruction error: as an instrument it gives the compensation without the attenuation (Wald / IV estimate over
+// all bullets of the pulls, the eye error clipped as above); the simulator uses it (aim.js compV).
+const ivFit = (z) => {
+  const n = z.length, mz = z.reduce((a, x) => a + x[4], 0) / n, mk = z.reduce((a, x) => a + x[1], 0) / n, me = z.reduce((a, x) => a + robustClip(x[0]), 0) / n;
+  let cez = 0, ckz = 0;
+  for (const x of z) { cez += (robustClip(x[0]) - me) * (x[4] - mz); ckz += (x[1] - mk) * (x[4] - mz); }
+  const b = cez / ckz;
+  return { slope: r4(b), intercept: r4(me - b * mk), n };
+};
+// The same instrument with medians: per bullet of the pull (1..30), the median eye error against the median modelled
+// kick, weighted least squares over the bullets (robust to the skewed tails that the clipped means keep)
+const ivMedFit = (z) => {
+  const pts = [];
+  const med = (a) => { const s = a.slice().sort((p, q) => p - q); return s[Math.floor(s.length / 2)]; };
+  for (let k = 1; k <= 30; k++) { const g = z.filter((x) => x[4] === k); if (g.length >= 30) pts.push([med(g.map((x) => x[1])), med(g.map((x) => x[0])), g.length]); }
+  const W = pts.reduce((a, p) => a + p[2], 0), mx = pts.reduce((a, p) => a + p[2] * p[0], 0) / W, my = pts.reduce((a, p) => a + p[2] * p[1], 0) / W;
+  let sxy = 0, sxx = 0; for (const [x, y, w] of pts) { sxy += w * (x - mx) * (y - my); sxx += w * (x - mx) ** 2; }
+  return { slope: r4(sxy / sxx), intercept: r4(my - (sxy / sxx) * mx), bullets: pts.length, n: W };
+};
+{
+  const z = comp.rifle.filter((x) => x[4] >= 1 && x[4] <= 30);
+  compensation.vertical_iv_median = { ...ivMedFit(z.filter((x) => x[5] === 'train')), fitted_on: 'train', val_test: ivMedFit(z.filter((x) => x[5] !== 'train')),
+    note: 'per bullet of the pull: median eye error against the median modelled kick, weighted least squares over the bullets' };
+  compensation.vertical_iv = { ...ivFit(z.filter((x) => x[5] === 'train')), fitted_on: 'train', val_test: ivFit(z.filter((x) => x[5] !== 'train')), all: ivFit(z),
+    instrument: 'bullet of the pull (1-30)',
+    note: 'eye vertical error to the head = intercept + slope x modelled kick, the slope estimated with the bullet of the pull as the instrument (no attenuation by the error of the reconstructed kick)' };
+}
 for (const [lo, hi] of [[1, 1], [2, 2], [3, 4], [5, 7], [8, 12], [13, 30]]) {
   const z = comp.rifle.filter((x) => x[4] >= lo && x[4] <= hi);
   if (z.length < 20) continue;
