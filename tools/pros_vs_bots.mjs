@@ -325,6 +325,16 @@ function aggShots(rows) {
 // victims at 64 Hz moved back 4 ticks along their velocity, teammates included, the annotated cone distance), the
 // replay population (an enemy within 10 deg of the view, no wallbang hurt), 48 draws per shot, the replay's seeds; and
 // shot by shot against the Pros vs bots path (validateShots rows, joined by match, tick and shooter).
+// E|X / n - Y / m| for X ~ Bin(n, p), Y ~ Bin(m, p): the per-shot difference of two Monte Carlo estimates of the same p
+const binom = (n, p) => { const out = new Array(n + 1).fill(0); out[0] = 1; for (let i = 0; i < n; i++) for (let k = i + 1; k >= 0; k--) out[k] = out[k] * (1 - p) + (k ? out[k - 1] * p : 0); return out; };
+function mcAbsDiff(p, n, m) {
+  if (p <= 0 || p >= 1) return 0;
+  const a = binom(n, p), b = binom(m, p);
+  let e = 0;
+  for (let i = 0; i <= n; i++) for (let j = 0; j <= m; j++) e += a[i] * b[j] * Math.abs(i / n - j / m);
+  return e;
+}
+
 async function replayCheck(rows, splits) {
   let doc;
   try { doc = JSON.parse(await fs.readFile(SHOTS, 'utf8')); } catch { console.log(`replay check skipped: no ${SHOTS}`); return null; }
@@ -379,7 +389,7 @@ async function replayCheck(rows, splits) {
       // actual: the hits of shots.json (build_aim.py attributes a hurt only to a shot of the same weapon id);
       // actual_pvb: the real hits of the Pros vs bots validation (any gun hurt by the shooter at the shot's tick)
       joined: { shots: j.length, actual: mj((x) => x.hit), actual_pvb: mj((x) => x.pvb[2]), replay: mj((x) => x.p), pvb: mj((x) => x.pvb[5]),
-        mean_abs_diff: mj((x) => Math.abs(x.p - x.pvb[5])),
+        mean_abs_diff: mj((x) => Math.abs(x.p - x.pvb[5])), mean_abs_diff_mc_only: mj((x) => mcAbsDiff(x.p, SHOT_DRAWS, N)),
         hits_only_in_pvb: j.filter((x) => x.pvb[2] && !x.hit).length, of_them_other_weapon_id: j.filter((x) => x.pvb[2] && !x.hit && x.pvb[9]).length,
         hits_only_in_shots_json: j.filter((x) => !x.pvb[2] && x.hit).length } };
   };
