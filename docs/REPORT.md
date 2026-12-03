@@ -19,7 +19,7 @@ and "do everything that way" (PR #13). In practice ([DESIGN.md](DESIGN.md), "Pri
 - Where a player makes a choice (what to buy, whether to push), the bot draws from what pros chose in the same full situation.
 - A bot uses only what its player could know. Every number has a source: the game files, the pro data, or a proxy that is listed as a proxy.
 
-**The data.** Only the 40 annotated pro matches on Dust2 of the [CounterStrike-Dataset](https://huggingface.co/datasets/ArnieRamesh/CounterStrike-Dataset) (its "1k release"). They are split by match: 30 for training, 5 for validation and 5 for testing ([DATA.md](DATA.md)). Models are fitted on the 30 training matches and judged on the 10 held-out ones. The dataset has 200 more matches, but they have no visibility annotations and no official split, so they are used only on request (`--extra`). The data are licensed CC BY-NC 4.0, which means non-commercial use only.
+**The data.** Only the 40 annotated pro matches on Dust2 of the [CounterStrike-Dataset](https://huggingface.co/datasets/ArnieRamesh/CounterStrike-Dataset) (its "1k release"). They are split by match: 30 for training, 5 for validation and 5 for testing ([DATA.md](DATA.md)). Fitted models are trained on the 30 training matches and judged on the 10 held-out ones; a few measured distributions (for example some of the aim controller's) pool all 40 matches ([STATS.md](STATS.md)). The dataset has many more Dust2 matches outside its releases; the project can download 200 of them, but they have no visibility annotations and no official split, so they are used only on request (`--extra`). The data are licensed CC BY-NC 4.0, which means non-commercial use only.
 
 **The machines.** Everything was built and run on a shared 4-CPU machine with no GPU ([FEASIBILITY.md](FEASIBILITY.md): "Blocked: ... any GPU"; [RESULTS.md](RESULTS.md): run times on "the 4-CPU development machine"). The one part that needs a GPU, the full training of the learned brain, is for the owner to run on his PC (AMD Ryzen 7 7800X3D, 32 GB RAM, AMD Radeon RX 9070 XT; [BRAIN.md](BRAIN.md#train-it-on-your-machine)).
 
@@ -41,7 +41,7 @@ Every bot input goes through a model of what the player knows ([BRAIN.md](BRAIN.
 
 - **Seeing.** An enemy is seen if part of his body is inside the 106° field of view, with a clear line of sight and no smoke in the way. On the pro data this rule agrees with the dataset's visibility annotations for 99.90% of player pairs (F1 0.915). A fully flashed player sees nobody.
 - **Hearing.** Shots are heard within 3,000 u (1,000 u for the silenced M4A1-S and USP-S) and running footsteps within 1,100 u. These radii are choices, not measurements.
-- **Callouts.** A player knows what he sees or hears at once. What a teammate perceives reaches him **0.8125 s** later. This delay is measured. When a pro first sees an enemy his team did not know about, teammates who cannot see that enemy turn toward him with a median onset of 0.91 s (2,322 responses in the training matches). The 0.8125 s is that median minus the brain's mean wait for its next decision ([SIM.md](SIM.md#callouts-cs2botstatsbuild_commspy--webdatastatscommsjson)).
+- **Callouts.** A player knows what he sees or hears at once. What a teammate perceives reaches him **0.8125 s** later. This delay is measured. When a pro first sees an enemy his team did not know about, teammates who cannot see that enemy turn toward him with a median onset of 0.91 s (2,322 new sightings in the training matches). The 0.8125 s is that median minus the brain's mean wait for its next decision ([SIM.md](SIM.md#callouts-cs2botstatsbuild_commspy--webdatastatscommsjson)).
 - **The test.** `tests/sim_engine.mjs` watches every read of enemy state while the bots think and act. Over 6 rule-brain rounds and one learned-brain round (501,404 brain and body turns) it found 0 violations. It also catches each of six wallhacks injected on purpose. During the project it found three real leaks, and all three were fixed ([SIM.md](SIM.md#perception-and-knowledge-no-wallhack)).
 
 ### 2.3 The measured mechanisms, layer by layer
@@ -66,7 +66,7 @@ The default brain is the **Pro-stats rule brain**. Each layer below replaced a h
 
 The design's main brain is a small transformer (1,001,562 parameters). It reads the situation as the team knows it. It outputs an intent, a movement, a look direction, a survival chance, a round-win chance and a map of where the enemies probably are ([BRAIN.md](BRAIN.md)). The whole pipeline is built and tested: features, labels, training, evaluation, export to the browser, and parity tests between Python and JavaScript.
 
-The model in the repository is a **smoke test**: 6.5 minutes of CPU training on 6 training matches (170,108 samples). It shows that the pipeline learns. On the test matches it predicts the pros' intent with 79.3% accuracy; always guessing "hold" gets 65.8% (macro-F1 0.595 against 0.113). It is not a usable brain. Its look direction does not beat "keep the current view" (top-1 0.453 against 0.585), and its answers in the scenario probes are not meaningful. Section 6 covers the full run, which uses about 1.08 M samples from all 40 matches.
+The model in the repository is a **smoke test**: 6.5 minutes of CPU training on 6 training matches (170,108 samples). It shows that the pipeline learns. On two of the test matches it predicts the pros' intent with 79.3% accuracy; always guessing "hold" gets 65.8% (macro-F1 0.595 against 0.113). It is not a usable brain. Its look direction does not beat "keep the current view" (top-1 0.453 against 0.585), and its answers in the scenario probes are not meaningful. Section 6 covers the full run, which uses about 1.08 M samples from all 40 matches.
 
 ### 2.5 The simulator
 
@@ -134,7 +134,7 @@ All numbers in this section are for the rule brains on the final code (main `36a
 
 ### 3.2 How rounds end
 
-Shares of all rounds. The distance is the total variation: half the summed differences, in points.
+Shares of all rounds. The distance is the total variation: half the summed absolute differences, in points.
 
 | Round end | Bots, 300 rounds | Pros, full buy | Bots, 40 matches | Pros, all rounds |
 |---|---|---|---|---|
@@ -187,6 +187,7 @@ The two learned runs play only 4 rounds with the smoke model. They check that th
 The **Pro or bot?** tab plays 30 clips of 25-40 s: 15 from pro rounds and 15 from simulated full matches (`web/data/blindtest/answers.json`). Clips from both sources are drawn the same way ([SCORECARD.md](SCORECARD.md#pro-or-bot-blind-test)). PR #15 closed a leak that exposed the answer through the fetched file path, the file size and a global variable of the page. The repository records no viewers' scores, so there is no blind-test result yet.
 
 [SCORECARD.md](SCORECARD.md#tells-that-remain-do-not-read-the-blind-test-score-as-a-realism-score-without-them) lists the tells that remain:
+- the two bot teams are equally strong, and the T side wins more pistol rounds;
 - bot rounds end on time more often;
 - bots hold areas longer and never jump;
 - bot flashes blind fewer players;
@@ -237,7 +238,7 @@ This section summarises both. Nothing was tuned to close any gap, and each gap c
 
 1. **The fights before the plant go to the Ts.** The numbers are in 3.7. The CTs stand where pros stood, so the difference lies in who wins the fights from those spots. Located so far: the copied set-ups raised CT deaths at mid doors from 0.54 to 0.74 per round (PR #26). *Measured fix:* compare, place by place, the pros' fight outcome from the first sight (who damages first, kills per death, what each side knew) with the bots'. Then fix the mechanism that differs (peek timing, pre-aim, trade distance).
 2. **Headshots and time to kill.** There are two located causes and one data issue.
-   - The hitbox pose is a proxy. Replaying the pros' own shots predicts 16.4% headshots where they got 23.6%. Standing targets show 14.4% against 23.1%; crouched targets are right.
+   - The hitbox pose is a proxy. Replaying the pros' own shots puts 16.4% of the predicted hits on the head, where 23.6% of the recorded hits were. On standing targets it is 14.4% against 23.1%; on crouched targets it is right.
    - During sprays, the bots' sideways crosshair error is 1.3 times the pros' at bullets 3-7.
    - The data issue is documented in [PROS_VS_BOTS.md](PROS_VS_BOTS.md#recorded-shots). In the data, hits of the silenced M4A1-S and USP-S (and of the MP5-SD and R8) carry another weapon's id. The aim data therefore count all of them as misses, and the hitbox placement and recoil scales were fitted on those records.
 

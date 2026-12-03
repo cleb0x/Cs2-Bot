@@ -1,6 +1,6 @@
 # cs2bot
 
-cs2bot is a bot that plays Counter-Strike 2 the way professional players do, on one map, de_dust2. It is built from 40 annotated pro matches: every part of a bot (what it sees, how fast it reacts, how it aims, moves, decides and buys) is a mechanism whose numbers were measured on those matches. The bots play in a top-down Dust2 simulator that runs in a web browser and in Node. A static web demo shows real pro rounds, the bots playing, and how close the bots are to the pros.
+cs2bot is a bot that plays Counter-Strike 2 the way professional players do, on one map, de_dust2. It is built from 40 annotated pro matches: every part of a bot (what it sees, how fast it reacts, how it aims, moves, decides and buys) is a mechanism whose numbers were measured on those matches wherever the data allow (the rules that are still hand-set are listed, see below). The bots play in a top-down Dust2 simulator that runs in a web browser and in Node. A static web demo shows real pro rounds, the bots playing, and how close the bots are to the pros.
 
 The full story, with all results, the open gaps and the history of the build, is in [docs/REPORT.md](docs/REPORT.md).
 
@@ -68,7 +68,7 @@ There are two brains. The default, the **Pro-stats rule brain**, is the one desc
 
 ## How close to pros
 
-From [docs/RESULTS.md](docs/RESULTS.md): 300 simulated rounds of 5 v 5 with rifles, against the 364 pro rounds in which both teams had a full buy, and 40 simulated full matches against all 803 pro rounds. A share over 300 rounds has a standard error of about 2.9 points.
+From [docs/RESULTS.md](docs/RESULTS.md): 300 simulated rounds of 5 v 5 with rifles, against the 364 pro rounds in which both teams had a full buy, and 40 simulated full matches against all 803 pro rounds. Shots per kill and time to kill exist for the pros only over all 803 rounds, so those two rows compare with that group. A share over 300 rounds has a standard error of about 2.9 points.
 
 | Measure | Bots | Pros |
 |---|---|---|
@@ -109,11 +109,11 @@ Set up Python 3.13 in a venv, Node 22 and, for the browser tests, Playwright wit
 
 ```bash
 python -m pytest tests/ -q                          # 88 tests, under a minute with the data (the data tests skip without it)
-export NODE_PATH=$(npm root -g)                     # global Playwright, for the six browser tests
+export NODE_PATH=$(npm root -g)                     # global Playwright, for the five browser tests
 for t in tests/*.mjs; do echo "== $t"; node "$t" || break; done   # every node test, about 7 min on a 4-CPU machine
 ```
 
-One file runs alone with `node tests/<name>.mjs`. The browser tests time their frames on the wall clock, so they can fail on a busy machine.
+One file runs alone with `node tests/<name>.mjs`. `los_parity` needs the line-of-sight cases of the data set-up in docs/SETUP.md (without them it fails, which stops the loop). The browser tests time their frames on the wall clock, so they can fail on a busy machine.
 
 ## Data and licence
 
