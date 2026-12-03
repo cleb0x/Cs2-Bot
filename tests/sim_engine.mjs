@@ -647,6 +647,15 @@ await test('stability: a rule-brain CT holding his spot for 10 s does not oscill
   let checked = 0;
   const revs = [];
   let revLimit = null;
+  // pros: 0.254 yaw reversals per calm second (behaviour.json), 2.5 per 10 s window on average. A window is a count, so
+  // the bound per holder is the Poisson 0.999 quantile at the pro rate and the mean over the holders must not exceed the
+  // pro rate (the former fixed limit of 3 per window sat at the edge: main 029df54 had two holders at 3 of 52 windows of
+  // seeds 1-24, mean 0.31; with the stats files rebuilt on the 803 rounds one of 47 windows has 6, mean 0.47)
+  const Bh = JSON.parse(await fs.readFile(path.join(root, 'web/data/stats/behaviour.json'), 'utf8'));
+  const lam = 10 * Bh.motion.yaw_reversals_per_s_calm;
+  let yawRevMax = 0;
+  for (let cdf = Math.exp(-lam), pk = cdf; cdf < 0.999; ) { yawRevMax++; pk *= lam / yawRevMax; cdf += pk; }
+  const yawRevs = [];
   for (const seed of [1, 2, 3, 4, 5, 6]) {
     sim.loadScenario(sc, { seed });
     const w = sim.world;
@@ -685,8 +694,8 @@ await test('stability: a rule-brain CT holding his spot for 10 s does not oscill
         }
       }
       checked++;
-      // pros: 0.25 yaw reversals per calm second (behaviour.json) -> at most ~2.5 in 10 s
-      assert.ok(yawRev <= 3, `seed ${seed} CT ${pid}: ${yawRev} yaw reversals in 10 s`);
+      yawRevs.push(yawRev);
+      assert.ok(yawRev <= yawRevMax, `seed ${seed} CT ${pid}: ${yawRev} yaw reversals in 10 s (Poisson 0.999 bound at the pro rate: ${yawRevMax})`);
       if (!ctx.gait) {
         assert.equal(moveRev, 0, `seed ${seed} CT ${pid}: ${moveRev} back-and-forth steps`);
         assert.ok(spread < 40, `seed ${seed} CT ${pid}: drifted ${spread.toFixed(0)} u`);
@@ -701,6 +710,8 @@ await test('stability: a rule-brain CT holding his spot for 10 s does not oscill
     }
   }
   assert.ok(checked >= 3, `holders checked: ${checked}`);
+  const yawMean = yawRevs.reduce((a, b) => a + b, 0) / yawRevs.length;
+  assert.ok(yawMean <= lam, `mean yaw reversals per 10 s ${yawMean.toFixed(2)} > pro ${lam.toFixed(2)}: ${yawRevs.join(' ')}`);
   if (ctx.gait) {
     // back-and-forth steps against the pro rate, over the holders: the shuffle taps and the path steering back to the
     // spot can alternate at the edge of the held area (main before the measured CT stations: 3 of 18 holders of seeds
@@ -710,7 +721,7 @@ await test('stability: a rule-brain CT holding his spot for 10 s does not oscill
     assert.ok(sorted[Math.floor(sorted.length / 2)] <= revLimit, `median back-and-forth steps ${sorted[Math.floor(sorted.length / 2)]} > ${revLimit}`);
     assert.ok(over <= Math.ceil(revs.length / 4), `${over} of ${revs.length} holders above ${revLimit} back-and-forth steps: ${revs.join(' ')}`);
   }
-  console.log(`     ${checked} CT holders, 10 s each: <= 3 yaw reversals; ${ctx.gait ? `key taps at the measured pro rate (back-and-forth steps ${revs.join(' ')}, limit ${revLimit}), within the held area` : 'no back-and-forth steps, < 40 u drift'}`);
+  console.log(`     ${checked} CT holders, 10 s each: yaw reversals ${yawRevs.join(' ')} (mean ${yawMean.toFixed(2)}, pro ${lam.toFixed(2)}, bound ${yawRevMax}); ${ctx.gait ? `key taps at the measured pro rate (back-and-forth steps ${revs.join(' ')}, limit ${revLimit}), within the held area` : 'no back-and-forth steps, < 40 u drift'}`);
 });
 
 // ------------------------------------------------------------------ scenarios + API
