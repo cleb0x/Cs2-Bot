@@ -665,10 +665,10 @@ if (others.length) {
 md.push('![scorecard](img/scorecard_desktop.png)', '![scorecard on a phone](img/scorecard_mobile.png)', '![blind test](img/blindtest.png)', '');
 md.push(blindTestSection(await tryJSON('web/data/sim_replays/index.json'), await tryJSON('web/data/replays/index.json')));
 md.push('## Regenerate', '', '```',
-  'node tools/simulate.mjs --scenario full_round_rifles --rounds 100 --seed 1 --out web/data/sim/sim_rules.json --quiet   # and the learned runs, see docs/SIM.md',
+  'node tools/simulate.mjs --scenario full_round_rifles --rounds 100 --seed 1 --out web/data/sim/sim_rules.json --quiet   # and the learned and match runs: docs/SIM.md, docs/RESULTS.md',
   'node tools/scorecard.mjs',
   'node tools/export_sim_replays.mjs',
-  'python tools/export_blindtest.py                     # web/data/blindtest/ (the clips the tab plays)',
+  'python tools/export_blindtest.py --seed 20261202     # web/data/blindtest/ (the clips the tab plays; the committed seed)',
   'NODE_PATH=/opt/node22/lib/node_modules node tests/scorecard_smoke.mjs [--shots docs/img]', '```', '');
 await fs.writeFile(resolve(root, 'docs/SCORECARD.md'), md.join('\n'));
 for (const r of runs) console.log(`${r.id}: ${r.counts.close} close, ${r.counts.off} off, ${r.counts.far} far (${r.counts.total})`);
