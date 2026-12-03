@@ -244,7 +244,7 @@ await test('recorded shots: ballistics.js trace from the recorded view against t
     return shoot(yawW - yaw0, -Math.atan2(LONG_CT[2] + 49 - (T[2] + 64), Math.hypot(LONG_CT[0] - T[0], LONG_CT[1] - T[1])) * 180 / Math.PI, 9, { from: T });
   })();
   assert.equal(wall.hurts.length, 0, 'walls stop bullets');
-  // with the replay's fitted settings (aim.json): the same AWP head shot, 12 seeds, hits sometimes (8 u Gaussian at the
+  // with the replay's fitted settings (aim.json): the same AWP head shot, 12 seeds, hits sometimes (0.3 deg and 4 u Gaussian at the
   // target: about 43% hit something at 775 u)
   const settings = replaySettings(ctx.aim);
   let n = 0, hits = 0;

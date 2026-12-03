@@ -108,6 +108,19 @@ def test_hit_flags():
     hit = M.hit_flags([1], [100], [1], [100], 4, f_weapon=[7], h_weapon=[44])
     assert not hit[0]
     assert M.hit_flags([1], [100], [1], [100], 4, f_weapon=[7], h_weapon=[7])[0]
+    # the silenced / variant guns' hurts carry their base gun's id (measure.HURT_WEAPON_ID, docs/DATA.md quirk 11):
+    # an M4A1-S (60) shot is hit by a hurt with the M4A4's id 16, USP-S 61 by 32, MP5-SD 23 by 33, R8 64 by 1
+    for fw, hw in ((60, 16), (61, 32), (23, 33), (64, 1)):
+        assert M.hit_flags([1], [100], [1], [100], 4, f_weapon=[fw], h_weapon=[hw])[0]
+        assert not M.hit_flags([1], [100], [1], [100], 4, f_weapon=[hw], h_weapon=[fw])[0]
+    # but not by another gun's hurt, and an M4A4 shot keeps its own id
+    assert not M.hit_flags([1], [100], [1], [100], 4, f_weapon=[60], h_weapon=[7])[0]
+    assert M.hit_flags([1], [100], [1], [100], 4, f_weapon=[16], h_weapon=[16])[0]
+    assert list(M.hurt_weapon_id([60, 61, 23, 64, 7, 16])) == [16, 32, 33, 1, 7, 16]
+    # attribute_hurts: the shot index per hurt (-1 when none), the same rule; no shots at all -> all -1
+    j = M.attribute_hurts([1, 1, 2], [100, 103, 100], [60, 60, 7], [1, 2, 1], [104, 100, 100], [16, 7, 32])
+    assert list(j) == [1, 2, -1]
+    assert list(M.attribute_hurts([], [], [], [1], [100], [7])) == [-1]
 
 
 def test_shot_runs_and_classes():

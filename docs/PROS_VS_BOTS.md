@@ -14,13 +14,13 @@ python -m cs2bot.data.export_pvb --rounds    # val+test rounds -> $CS2_PROCESSED
 python -m cs2bot.data.export_pvb --shipped   # web/data/pvb/extras.json (exact shot fields and kits of the 24 shipped replays)
 ```
 
-With `--cache <dir> --budget <s>` each round's results are kept in `<dir>`, and no new round starts after `<s>` seconds; the same command, run again, continues and writes the summary once every round is done (the results do not depend on how the run is split; clear `<dir>` after a code or data change). Without `--cache` it is one run. The shot validation's comparison with the ballistics replay reads `$CS2_PROCESSED/stats/aim_v2/shots.json` (`python -m cs2bot.stats.build_aim`); without it that part is skipped.
+With `--cache <dir> --budget <s>` each round's results are kept in `<dir>`, and no new round starts after `<s>` seconds; the same command, run again, continues and writes the summary once every round is done (the results do not depend on how the run is split; clear `<dir>` after a code or data change). Without `--cache` it is one run. The shot validation's comparison with the ballistics replay reads `$CS2_PROCESSED/stats/aim_v3/shots.json` (`python -m cs2bot.stats.build_aim`); without it that part is skipped.
 
 The web app has a **Pros vs bots** tab: pick one of the 24 shipped pro rounds, the side the bots play, the start moment and the brain, and watch the bots next to the ghosts of the real players.
 
 ![The Pros vs bots tab](img/pvb_tab.png)
 
-The image shows round `16d22dd71d_r00` with the bots as CT, 13 s in. Recorded Ts are normal orange dots. The bots are blue dots with a white diamond. The faint dashed blue rings with trails are the real CTs the bots replaced (their last 6 s), and a dotted line joins each bot to his real player. The side panel lists each bot's distance to his real player, both callouts, and the intents of the last 2 s (label rules of docs/BRAIN.md) for the bot and the real player. At this moment three bots hold within 150-280 u of their real players (Catwalk, MidDoors, B doors against B site), P1 holds ShortStairs while the real P1 held MidDoors (920 u), and P2 is rotating through ExtendedA while the real P2 held B site (2,724 u). Below the panel, the tab repeats the medians over all 176 val+test rounds from `summary.json`.
+The image shows round `16d22dd71d_r00` with the bots as CT, 13 s in. Recorded Ts are normal orange dots. The bots are blue dots with a white diamond. The faint dashed blue rings with trails are the real CTs the bots replaced (their last 6 s), and a dotted line joins each bot to his real player. The side panel lists each bot's distance to his real player, both callouts, and the intents of the last 2 s (label rules of docs/BRAIN.md) for the bot and the real player. At this moment three bots hold within 145-280 u of their real players (Catwalk, MidDoors, B doors against B site), P1 holds ShortStairs while the real P1 held MidDoors (921 u), and P2 is rotating through ExtendedA while the real P2 held B site (2,726 u). Below the panel, the tab repeats the medians over all 176 val+test rounds from `summary.json`.
 
 ## How a round is built
 
@@ -97,7 +97,7 @@ The bots perceive the pros only through the normal knowledge model:
 
 ## Results
 
-`node tools/pros_vs_bots.mjs --cache <dir> --budget 540` (seed 1, 2 worker processes, nice) ran on the code of main `36a77f8` (PR #31, aim accuracy) in two invocations of 543 s and 151 s (1,179 s of worker time) on the shared 4-CPU machine. Runs are deterministic: a second run on byte-identical code, split differently between the invocations, gave the same summary in every field but the timing. All numbers below are from `web/data/pvb/summary.json`.
+`node tools/pros_vs_bots.mjs --cache <dir> --budget 540` (seed 1, 2 worker processes, nice) ran on the code of the silenced-weapon pass (PR #35, on main `3de4d1d`: the hitboxes and replay settings refitted on the corrected shot records) in two invocations of 542 s and 112 s (1,114 s of worker time) on the shared 4-CPU machine. Runs are deterministic: a second run on byte-identical code, split differently between the invocations, gave the same summary in every field but the timing. All numbers below are from `web/data/pvb/summary.json`.
 
 ![Pros vs bots comparison](img/pvb_compare.png)
 
@@ -109,21 +109,21 @@ Val+test, 176 rounds, 1,160 windows, 4,817 bot-windows (352 round-start windows,
 |---|---|---|---|---|
 | Round start: distance at +2 s | 403 (89-701) | 429 (392-448) | 388 (67-707) | 282 (61-697) |
 | Round start: +5 s | 914 (320-1,664) | 1,013 (756-1,118) | 823 (299-1,656) | 887 (358-1,488) |
-| Round start: +10 s | 1,355 (677-2,167) | 1,505 (1,056-1,856) | 1,290 (625-2,080) | 1,315 (719-1,951) |
-| Round start: +15 s | 1,394 (787-2,170) | 1,615 (1,138-2,063) | 1,329 (797-2,082) | 1,331 (807-1,940) |
+| Round start: +10 s | 1,351 (676-2,163) | 1,505 (1,056-1,856) | 1,286 (627-2,079) | 1,316 (721-1,951) |
+| Round start: +15 s | 1,392 (782-2,161) | 1,615 (1,138-2,063) | 1,329 (796-2,088) | 1,336 (812-1,943) |
 | Mid-round: distance at the hand-over | 0 | 0 | 849 (380-1,529) | 34 (15-61) |
-| Mid-round: +2 s | 194 (99-304) | 133 (33-224) | 898 (430-1,556) | 163 (71-298) |
-| Mid-round: +5 s | 387 (185-624) | 264 (84-479) | 986 (507-1,611) | 345 (161-601) |
-| Mid-round: +10 s | 590 (307-937) | 427 (151-780) | 1,070 (585-1,698) | 563 (264-949) |
-| Mid-round: +15 s | 700 (389-1,110) | 578 (241-1,001) | 1,172 (635-1,802) | 738 (383-1,172) |
+| Mid-round: +2 s | 195 (99-306) | 134 (33-224) | 892 (424-1,554) | 163 (72-296) |
+| Mid-round: +5 s | 389 (186-624) | 263 (85-480) | 981 (502-1,595) | 345 (161-600) |
+| Mid-round: +10 s | 590 (307-941) | 439 (153-785) | 1,063 (580-1,696) | 549 (261-939) |
+| Mid-round: +15 s | 703 (394-1,114) | 588 (242-1,007) | 1,149 (627-1,801) | 733 (374-1,160) |
 | Same callout: round start / mid-round | 27% / 54% | 13% / 61% | 29% / 20% | 28% / 55% |
 | Same intent label (2 s windows) | 62% | 66% | 59% | 57% |
-| View yaw difference p50 / share within 30° | 48° / 36% | 47° / 38% | 53° / 33% | 47° / 37% |
-| Survived the window | 99.5% (the real players: 88%) | 99.6% (84%) | 87% | 88% |
-| Damage dealt / taken per player and window | 11.4 / 2.3 | 4.4 / 1.5 | | |
-| ... the real players they replaced, same windows | 17.9 / 19.2 | 23.9 / 24.9 | | |
+| View yaw difference p50 / share within 30° | 48° / 36% | 47° / 38% | 53° / 33% | 48° / 37% |
+| Survived the window | 99.5% (the real players: 88%) | 99.4% (84%) | 87% | 88% |
+| Damage dealt / taken per player and window | 11.3 / 2.2 | 4.3 / 1.6 | | |
+| ... the real players they replaced, same windows | 17.7 / 18.8 | 23.8 / 25.0 | | |
 
-The stand-still windows end at their own first kill, so their real-player numbers cover other stretches of the real round than the bots' windows. Distance at +5 s / +10 s by start moment (bots / stand still / nearest-spot pro): +20 s 407 / 290 / 375 and 619 / 458 / 594; +45 s 375 / 222 / 286 and 566 / 379 / 505; 2 s after the plant 319 / 286 / 367 and 528 / 411 / 575.
+The stand-still windows end at their own first kill, so their real-player numbers cover other stretches of the real round than the bots' windows. Distance at +5 s / +10 s by start moment (bots / stand still / nearest-spot pro): +20 s 411 / 288 / 373 and 620 / 465 / 585; +45 s 379 / 222 / 292 and 566 / 389 / 504; 2 s after the plant 323 / 283 / 369 and 528 / 416 / 555.
 
 Intent labels of the 2 s windows (docs/BRAIN.md label rules on both trajectories):
 
@@ -132,17 +132,17 @@ Intent labels of the 2 s windows (docs/BRAIN.md label rules on both trajectories
 | Bots as T | 67% | 3% | 5% | 2% | 23% |
 | The real Ts they replaced | 64% | 3% | 5% | 3% | 25% |
 | Bots as CT | 67% | 3% | 4% | 2% | 24% |
-| The real CTs they replaced | 66% | 4% | 3% | 3% | 25% |
+| The real CTs they replaced | 66% | 3% | 3% | 3% | 25% |
 
 The first kill involving the bot side in the window, against the first kill involving the replaced side in the real round within the same horizon:
 
 | | Bots | Stand still | Real round |
 |---|---|---|---|
 | Windows with such a kill | 26% | 9% | 62% |
-| Won by the bots' side (real: by the replaced side) | 91% | 79% | 50% |
-| Time to it, p50 | 10.4 s | 5.3 s | 7.8 s |
-| When both had one: same two players / same killer and victim | 23% / 11% (n 231) | 45% / 18% (n 89) | |
-| When both had one: same side won | 52% | 43% | |
+| Won by the bots' side (real: by the replaced side) | 92% | 75% | 50% |
+| Time to it, p50 | 10.3 s | 5.5 s | 7.8 s |
+| When both had one: same two players / same killer and victim | 23% / 13% (n 230) | 49% / 21% (n 97) | |
+| When both had one: same side won | 53% | 44% | |
 
 ### Full rounds
 
@@ -150,17 +150,17 @@ The first kill involving the bot side in the window, against the first kill invo
 
 | | Bots (rule brain) | Stand still |
 |---|---|---|
-| Bots won / pros won / undecided | 59 / 4 / 289 | 6 / 13 / 333 |
-| How the decided rounds ended | bots: all Ts killed 32, bomb exploded 12, all CTs killed 11, bomb defused 2, time 2; pros: time 3, bomb exploded 1 | pros: bomb exploded 7, time 6; bots: time 6 |
-| Kills: bots on pros / pros on bots / other deaths | 936 / 19 / 8 | 54 / 2 / 4 |
-| K/D of the bots against the pros | 49.3 | 27 |
-| Drop-outs per round | 2.3 | 4.8 |
-| Bot deaths per round (the real players they replaced: 3.3) | 0.07 | 0.01 |
-| Damage per round: bots on pros / pros on bots | 289 / 16 | 35 / 1 |
+| Bots won / pros won / undecided | 61 / 4 / 287 | 6 / 13 / 333 |
+| How the decided rounds ended | bots: all Ts killed 35, bomb exploded 12, all CTs killed 10, bomb defused 3, time 1; pros: time 3, bomb exploded 1 | pros: bomb exploded 7, time 6; bots: time 6 |
+| Kills: bots on pros / pros on bots / other deaths | 952 / 20 / 12 | 53 / 2 / 3 |
+| K/D of the bots against the pros | 47.6 | 26.5 |
+| Drop-outs per round | 2.2 | 4.8 |
+| Bot deaths per round (the real players they replaced: 3.3) | 0.09 | 0.01 |
+| Damage per round: bots on pros / pros on bots | 292 / 16 | 36 / 1 |
 
-By side (rule brain): as T the bots won 23 of the 26 decided rounds (all CTs killed 11, bomb exploded 12; the pros won 3 on time), as CT 36 of 37 (all Ts killed 32, defuse 2, time 2; the pros won 1 by the explosion). Where they died (top callouts): bots LongA 7, UpperTunnel 4, LongDoors 4, MidDoors 3 (26 deaths in all); the real players they replaced MidDoors 133, BombsiteB 129, ExtendedA 108, LongA 103, LongDoors 102, UpperTunnel 85. The bots die too rarely for a per-callout comparison.
+By side (rule brain): as T the bots won 22 of the 25 decided rounds (all CTs killed 10, bomb exploded 12; the pros won 3 on time), as CT 39 of 40 (all Ts killed 35, defuse 3, time 1; the pros won 1 by the explosion). Where they died (top callouts): bots LongA 8, LongDoors 5, UpperTunnel 4, Catwalk 3 (31 deaths in all); the real players they replaced MidDoors 133, BombsiteB 129, ExtendedA 108, LongA 103, LongDoors 102, UpperTunnel 85. The bots die too rarely for a per-callout comparison.
 
-**The 24 shipped replays** (164 windows, 701 bot-windows) show the same picture. Round start, +5 / +10 s: bots 943 / 1,494 u, another pro 882 / 1,341, nearest-spot pro 907 / 1,357. Mid-round, +5 / +10 s: bots 377 / 585 u, nearest-spot pro 412 / 637, stand still 272 / 461. Same callout mid-round: bots 57%, nearest-spot pro 50%, stand still 61%. Full rounds: bots won 8, pros 0, undecided 40; kills 138 against 0.
+**The 24 shipped replays** (164 windows, 701 bot-windows) show the same picture. Round start, +5 / +10 s: bots 943 / 1,494 u, another pro 882 / 1,341, nearest-spot pro 907 / 1,357. Mid-round, +5 / +10 s: bots 371 / 585 u, nearest-spot pro 413 / 637, stand still 267 / 461. Same callout mid-round: bots 56%, nearest-spot pro 51%, stand still 61%. Full rounds: bots won 10, pros 0, undecided 38; kills 145 against 0.
 
 ### Recorded shots
 
@@ -168,27 +168,29 @@ Every real gun shot of the 176 val+test rounds goes through the Pros vs bots sho
 
 | Gun shots (176 rounds) | shots | real hits / shot | traced hits / shot | traced / real | traced hit, given a real hit | real hit, given a traced hit | same victim, given both | head share of hits: real / traced |
 |---|---|---|---|---|---|---|---|---|
-| Rifle | 13,199 | 0.181 | 0.124 | 69% | 39% | 57% | 98% | 20% / 15% |
-| Pistol | 3,560 | 0.193 | 0.165 | 85% | 39% | 46% | 98% | 35% / 19% |
-| SMG | 1,387 | 0.217 | 0.157 | 72% | 40% | 56% | 99% | 24% / 17% |
-| Sniper | 498 | 0.454 | 0.230 | 51% | 39% | 77% | 99% | 14% / 11% |
-| All | 18,645 | 0.193 | 0.137 | 71% | 39% | 55% | 98% | 23% / 16% |
+| Rifle | 13,199 | 0.181 | 0.138 | 76% | 45% | 59% | 98% | 20% / 16% |
+| Pistol | 3,560 | 0.193 | 0.184 | 95% | 45% | 48% | 98% | 35% / 21% |
+| SMG | 1,387 | 0.217 | 0.176 | 81% | 48% | 60% | 99% | 24% / 18% |
+| Sniper | 498 | 0.454 | 0.244 | 54% | 42% | 79% | 99% | 14% / 12% |
+| All | 18,645 | 0.193 | 0.153 | 79% | 46% | 58% | 99% | 23% / 17% |
 
-**Against the ballistics replay.** The same shots, in the replay's population (an enemy within 10° of the view, no wallbang hurt), are joined shot by shot with the ballistics replay of `tools/aim_ballistics.mjs` (48 draws per shot) computed from the 64 Hz shot records of `$CS2_PROCESSED/stats/aim_v2/shots.json`. Recomputed here, the replay gives 0.175 hits per shot on the 13,992 val+test shots of its population, as `aim.json` `ballistics.calibration.val_test` does (0.1757).
+Before the silenced-weapon pass (the hitboxes and replay settings fitted on records without the M4A1-S, USP-S, MP5-SD and R8 hits) the traced rate was 0.137 per shot (71% of the real one; rifle 69%, pistol 85%), and a traced hit matched 39% of the real hits.
+
+**Against the ballistics replay.** The same shots, in the replay's population (an enemy within 10° of the view, no wallbang hurt), are joined shot by shot with the ballistics replay of `tools/aim_ballistics.mjs` (48 draws per shot) computed from the 64 Hz shot records of `$CS2_PROCESSED/stats/aim_v3/shots.json`. Recomputed here, the replay gives 0.195 hits per shot on the 13,992 val+test shots of its population, as `aim.json` `ballistics.calibration.val_test` does (0.1950).
 
 | Replay population, joined | shots | ballistics replay, hits / shot | Pros vs bots path, hits / shot | mean \|difference\| per shot | ... from Monte Carlo noise alone | real hits / shot | hits in shots.json / shot |
 |---|---|---|---|---|---|---|---|
-| Rifle | 9,271 | 0.167 | 0.173 | 0.059 | 0.049 | 0.252 | 0.179 |
-| Pistol | 3,115 | 0.179 | 0.188 | 0.068 | 0.058 | 0.221 | 0.154 |
-| SMG | 1,046 | 0.202 | 0.208 | 0.071 | 0.060 | 0.287 | 0.272 |
-| Sniper | 465 | 0.244 | 0.246 | 0.084 | 0.062 | 0.486 | 0.486 |
-| All | 13,898 | 0.175 | 0.182 | 0.063 | 0.052 | 0.255 | 0.190 |
+| Rifle | 9,271 | 0.185 | 0.194 | 0.059 | 0.046 | 0.252 | 0.252 |
+| Pistol | 3,115 | 0.199 | 0.210 | 0.070 | 0.056 | 0.221 | 0.221 |
+| SMG | 1,046 | 0.225 | 0.233 | 0.070 | 0.056 | 0.287 | 0.287 |
+| Sniper | 465 | 0.254 | 0.261 | 0.080 | 0.058 | 0.486 | 0.486 |
+| All | 13,898 | 0.194 | 0.203 | 0.063 | 0.049 | 0.255 | 0.255 |
 
-- **The recorded pros hit at the replay's rate.** The Pros vs bots path gives 0.182 hits per shot where the replay gives 0.175 (+4%; rifle +4%, pistol +5%, SMG +3%, sniper +1%). Shot by shot the two differ by 0.063 on average, of which 0.052 is what two Monte Carlo estimates of the same probability (16 and 48 draws) differ by. The rest, and the 4%, come from the victims' poses: the Pros vs bots path places them at their 16 Hz poses interpolated to the lag-compensated moment, the replay at their 64 Hz poses moved back along their velocity.
-- **Both hit less often than the pros did.** On this population the real hit rate is 0.255 per shot: the replay reaches 69% of it and the recorded pros 71% (rifle 69%, pistol 85%, SMG 72%, sniper 51%). The causes are those of the replay (docs/SIM.md "Ballistics validation" and "Known gaps").
-- **shots.json misses the hits of the silenced weapons.** The M4A1-S, USP-S, MP5-SD and R8 hurts carry the weapon id of the M4A4, P2000, MP7 and Deagle in the data, and `build_aim.py` attributes a hurt only to a shot of the same weapon id. In the joined population all 902 real hits that shots.json misses are such hurts: its 2,651 M4A1-S shots have no hit (real 0.256 per shot) and its 970 USP-S shots none (real 0.213). So the "recorded" hit rate of the replay (0.190 here, 19.2% in docs/SIM.md on val+test, 18.8% on all matches) counts every M4A1-S and USP-S hit as a miss, and the replay's hitbox placement, recoil axis scales and replay settings were fitted on those records. The Pros vs bots validation counts any gun hurt by the shooter at the shot's tick, whatever its weapon id.
+- **The recorded pros hit at the replay's rate.** The Pros vs bots path gives 0.203 hits per shot where the replay gives 0.194 (+5%; rifle +5%, pistol +6%, SMG +4%, sniper +3%). Shot by shot the two differ by 0.063 on average, of which 0.049 is what two Monte Carlo estimates of the same probability (16 and 48 draws) differ by. The rest, and the 5%, come from the victims' poses: the Pros vs bots path places them at their 16 Hz poses interpolated to the lag-compensated moment, the replay at their 64 Hz poses moved back along their velocity.
+- **Both hit less often than the pros did.** On this population the real hit rate is 0.255 per shot: the replay reaches 76% of it and the recorded pros 80% (rifle 77%, pistol 95%, SMG 82%, sniper 54%). The causes are those of the replay (docs/SIM.md "Ballistics validation" and "Known gaps").
+- **shots.json now has every hit.** The M4A1-S, USP-S, MP5-SD and R8 hurts carry the weapon id of the M4A4, P2000, MP7 and Deagle in the data (docs/DATA.md quirk 11). Until the silenced-weapon pass `build_aim.py` attributed a hurt only to a shot of the same weapon id, so in this joined population 902 real hits were missing from shots.json, all of them such hurts (the 2,690 M4A1-S shots of the population had no hit in shots.json, real 0.256 per shot; the 973 USP-S shots none, real 0.213), and the replay's hitbox placement, recoil check and replay settings had been fitted on those records. Since the aim cache v3 the hits of shots.json and the real hits of this validation agree shot for shot (no hit in one and not the other); per gun the real rate is M4A1-S 0.256, AK-47 0.246, M4A4 0.255, USP-S 0.213, Glock 0.195 per shot.
 
-The 24 shipped replays give the same picture: rifle 0.159 real against 0.114 traced hits per shot, pistol 0.181 against 0.149; their replay events carry no hitgroup, so there is no real head share for them.
+The 24 shipped replays give the same picture: rifle 0.159 real against 0.132 traced hits per shot, pistol 0.181 against 0.171; their replay events carry no hitgroup, so there is no real head share for them.
 
 ### Check of the simulator's flash rule on real players
 
@@ -203,23 +205,23 @@ The pros' grenades are real simulator grenades, so the simulator's flash rule ca
 | Enemy blind duration p50 (s) | 3.10 | 2.65 | 3.40 | 3.03 |
 | Teammate blind duration p50 (s) | 0.98 | 0.97 (both sides) | 0.94 | |
 
-With real throws and real views, the rule blinds 77% (T) and 79% (CT) as many enemies as the real flashes did, 85% / 81% of the blinds over 1 s, and 48% / 68% of the teammates; its enemy blinds last longer (p50 3.1-3.4 s against 2.7-3.0 s). The bots in the simulator blind 0.75 (T) and 0.42 (CT) enemies per flash (docs/SCORECARD.md, 100 full-buy rounds; pros in full-buy rounds 0.87 / 0.74). So the T bots blind about as many enemies per flash as the rule does with the real T throws: their gap to the pros is the rule itself, which misses short blinds and most teammate blinds. The CT bots blind 0.42 where the rule gives 0.64 on real CT throws, so about half of their gap is where, when and how often the CT flashes are thrown (docs/SIM.md "Known gaps", "CT plan layer (measured), what is left": planned throws need a thrower in place, and the CT bots throw about half the pros' reactive flashes). The match sets and buy groups differ, so these are rough splits. The 24 shipped replays (130 flashes): enemies 0.67 (T) / 1.00 (CT), teammates 0.43 / 0.61.
+With real throws and real views, the rule blinds 77% (T) and 79% (CT) as many enemies as the real flashes did, 85% / 81% of the blinds over 1 s, and 48% / 68% of the teammates; its enemy blinds last longer (p50 3.1-3.4 s against 2.7-3.0 s). The bots in the simulator blind 0.77 (T) and 0.41 (CT) enemies per flash (docs/SCORECARD.md, 100 full-buy rounds; pros in full-buy rounds 0.87 / 0.74). So the T bots blind about as many enemies per flash as the rule does with the real T throws: their gap to the pros is the rule itself, which misses short blinds and most teammate blinds. The CT bots blind 0.41 where the rule gives 0.64 on real CT throws, so about half of their gap is where, when and how often the CT flashes are thrown (docs/SIM.md "Known gaps", "CT plan layer (measured), what is left": planned throws need a thrower in place, and the CT bots throw about half the pros' reactive flashes). The match sets and buy groups differ, so these are rough splits. The 24 shipped replays (130 flashes): enemies 0.67 (T) / 1.00 (CT), teammates 0.43 / 0.61.
 
 ### What it shows about how the bots play
 
-- **From the round start, the bots' routes are about as different from the real player's as another pro's.** At +5 / +10 / +15 s the bots are 914 / 1,355 / 1,394 u from the real player. A real pro from another round is 823 / 1,290 / 1,329 u away (nearest-spot pro: 887 / 1,315 / 1,331), and the same-callout rate is 27% against 28-29%. Pros themselves vary this much from round to round, so position alone hardly separates the bots from a pro in the first 15 s; the bots are 30-90 u further away than the two pro baselines.
-- **Mid-round the bots now stay about where a pro stays.** Taken over at +20 s, +45 s or after the plant, the bots are 387 u from the real player after 5 s and 590 u after 10 s. A real pro who stood at about the same spot (34 u median at the hand-over) is 345 / 563 u away, and a bot that does not move at all 264 / 427 u. The bots keep the real player's callout 54% of the time, the nearest-spot pro 55%, standing still 61%. At the take-over the T bots continue the pro round whose Ts stood closest (`tplan.js`) and each CT copies a pro CT of his zone (`ctplan.js`), so they carry on from where pros stood at that moment. (In the first version of this comparison, on 162 rounds with the hand-set T plans that restarted from their first stop, the bots were 574 / 902 u away.)
-- **They hold, peek, push and rotate in the pros' proportions.** As T the bots hold in 67% of the 2 s windows and rotate in 23% (the real Ts 64% / 25%), peek 3% (3%) and push 5% (5%); as CT hold 67% (66%), peek 3% (4%), push 4% (3%), rotate 24% (25%). The window-by-window agreement (62%) says less: a bot that never moves agrees 66% of the time, because pros hold most of the time.
-- **They look about as differently as two pros do.** The median view difference is 48° for the bots and 47° for the nearest-spot pro; 36% and 37% are within 30°.
-- **They meet the enemy later and less often.** The bots' side had a kill in 26% of the windows and the real players in 62%; the median first kill came at 10.4 s against 7.8 s. When both had one, it involved the same two players in 23% of cases. Much of this is the method: the pros keep playing against opponents who are no longer there and never come looking for the bots. These numbers cannot separate that from the bots' own movement.
-- **Fights are not a fair test.** The bots' side won 91% of these first fights, and the real replaced side won 50%. A bot that only stands still also wins 79%. The bots took 2.3 damage per window against 19.2 for the real players. Over full rounds the bots killed 936 pros and lost 19 to them, and won 59 of the 63 decided rounds. This measures bots against opponents who cannot see or react to them, and who hit 71% as often as they really did. It does not show that the bots out-aim pros.
+- **From the round start, the bots' routes are about as different from the real player's as another pro's.** At +5 / +10 / +15 s the bots are 914 / 1,351 / 1,392 u from the real player. A real pro from another round is 823 / 1,286 / 1,329 u away (nearest-spot pro: 887 / 1,316 / 1,336), and the same-callout rate is 27% against 28-29%. Pros themselves vary this much from round to round, so position alone hardly separates the bots from a pro in the first 15 s; the bots are 30-90 u further away than the two pro baselines.
+- **Mid-round the bots now stay about where a pro stays.** Taken over at +20 s, +45 s or after the plant, the bots are 389 u from the real player after 5 s and 590 u after 10 s. A real pro who stood at about the same spot (34 u median at the hand-over) is 345 / 549 u away, and a bot that does not move at all 263 / 439 u. The bots keep the real player's callout 54% of the time, the nearest-spot pro 55%, standing still 61%. At the take-over the T bots continue the pro round whose Ts stood closest (`tplan.js`) and each CT copies a pro CT of his zone (`ctplan.js`), so they carry on from where pros stood at that moment. (In the first version of this comparison, on 162 rounds with the hand-set T plans that restarted from their first stop, the bots were 574 / 902 u away.)
+- **They hold, peek, push and rotate in the pros' proportions.** As T the bots hold in 67% of the 2 s windows and rotate in 23% (the real Ts 64% / 25%), peek 3% (3%) and push 5% (5%); as CT hold 67% (66%), peek 3% (3%), push 4% (3%), rotate 24% (25%). The window-by-window agreement (62%) says less: a bot that never moves agrees 66% of the time, because pros hold most of the time.
+- **They look about as differently as two pros do.** The median view difference is 48° for the bots and 48° for the nearest-spot pro; 36% and 37% are within 30°.
+- **They meet the enemy later and less often.** The bots' side had a kill in 26% of the windows and the real players in 62%; the median first kill came at 10.3 s against 7.8 s. When both had one, it involved the same two players in 23% of cases. Much of this is the method: the pros keep playing against opponents who are no longer there and never come looking for the bots. These numbers cannot separate that from the bots' own movement.
+- **Fights are not a fair test.** The bots' side won 92% of these first fights, and the real replaced side won 50%. A bot that only stands still also wins 75%. The bots took 2.2 damage per window against 18.8 for the real players. Over full rounds the bots killed 952 pros and lost 20 to them, and won 61 of the 65 decided rounds. This measures bots against opponents who cannot see or react to them, and who hit 80% as often as they really did. It does not show that the bots out-aim pros.
 
 ## Limits
 
 - **The pros cannot react.** The recording is fixed. Pros walk into bots they never see, keep shooting at where their real opponent was, and drop out when their real life ended. So the fight numbers (kills, first fight won, survival) measure the bots against a blind opponent. They are an upper bound on how well the bots fight; the stand-still baseline shows how much of that is the blindness. The movement, position, view and intent numbers before the first kill are the fair part of the comparison.
 - **One bullet mechanism, two crosshairs.** Both sides' bullets go through `ballistics.traceShot`. The pros' crosshair is their recorded view; the bots' crosshair is the aim controller and trigger measured from pro view angles. The fights therefore compare the bots' measured aim with the recorded aim, under one bullet model.
-- **The recorded pros hit less often than they did.** On the replay's population the ballistics replay, and with it the recorded shots, give 71% of the pros' real hits (rifle 69%, pistol 85%, SMG 72%, sniper 51%; all gun shots 71%), and head shots are 16% of the traced hits against 23% of the real ones. So in Pros vs bots the pros shoot worse than they did in reality, which favours the bots. The causes are those of the replay (docs/SIM.md "Ballistics validation" and "Known gaps"): proxy hitbox pose and recoil table, the scope state of snipers, no wall penetration, the 64 Hz view of a sub-tick shot. Its hitbox placements, recoil scales and replay settings were also fitted on shot records in which every M4A1-S and USP-S hit counts as a miss (Results, "Recorded shots").
-- **Shot by shot** the recorded path reproduces 39% of the real hits, and 55% of its hits are real hits; when both hit, it is the same victim 98% of the time. The validation puts the victims at their 16 Hz poses interpolated to the lag-compensated moment; the replay uses their 64 Hz poses.
+- **The recorded pros hit less often than they did.** On the replay's population the recorded shots give 80% of the pros' real hits (rifle 77%, pistol 95%, SMG 82%, sniper 54%; all gun shots 79%), and head shots are 17% of the traced hits against 23% of the real ones. So in Pros vs bots the pros shoot worse than they did in reality, which favours the bots. The causes are those of the replay (docs/SIM.md "Ballistics validation" and "Known gaps"): proxy hitbox pose and recoil table, the scope state of snipers, no wall penetration, the 64 Hz view of a sub-tick shot.
+- **Shot by shot** the recorded path reproduces 46% of the real hits, and 58% of its hits are real hits; when both hit, it is the same victim 99% of the time. The validation puts the victims at their 16 Hz poses interpolated to the lag-compensated moment; the replay uses their 64 Hz poses.
 - **16 Hz recording.** Positions and views between frames are interpolated. Shots use the exact 64 Hz eye, view, view change, speed, stance and scope of the fire tick.
 - **Drop-outs.**
   - A round becomes undecided as soon as the remaining pros' recordings end. This happens to most full rounds, because the bots rarely kill every pro before the real deaths and the real round end.
@@ -227,7 +229,7 @@ With real throws and real views, the rule blinds 77% (T) and 79% (CT) as many en
 - **Mid-round take-over.**
   - The T plan is the library pro round whose living Ts stood closest to the bots at the take-over, continued from that moment (`tplan.js`); it is another team's round, so the bots walk that team's remaining route.
   - Each CT copies a pro CT whose station at that moment lay in the zone where the bot stands (`ctplan.js` with the zones of `rulebrain.js` `CT_ZONES`), from that station on.
-  - Both start from where other pros stood, not from the replaced player's own intentions; the bots still move a little more than the nearest-spot pro (387 / 590 u against 345 / 563 u at +5 / +10 s).
+  - Both start from where other pros stood, not from the replaced player's own intentions; the bots still move a little more than the nearest-spot pro (389 / 590 u against 345 / 549 u at +5 / +10 s).
 - **Baselines.** The real-pro baselines come from other matches (other teams). The nearest-spot pro still starts 34 u (median) away mid-round. The stand-still baseline also shoots, so its fight numbers are not zero.
 - **The learned brain** is the smoke-test model, so its numbers are not reported. It can be watched in the tab.
 - **Grenades.** Recorded grenades detonate where they did in reality even if a bot now stands in the way (no bounces). Decoys are not thrown.

@@ -3,7 +3,7 @@
 // cast from the recorded eye along the recorded view (plus the reconstructed aim punch of the shot sequence) with
 // the CS spread model (Monte Carlo), and the predicted hit / hitgroup is compared with the player_hurt events.
 //
-//   node tools/aim_ballistics.mjs [--shots $CS2_PROCESSED/stats/aim_v2/shots.json] --out <ballistics.json>
+//   node tools/aim_ballistics.mjs [--shots $CS2_PROCESSED/stats/aim_v3/shots.json] --out <ballistics.json>
 //        [--samples 48] [--fit]             (run by `python -m cs2bot.stats.build_aim`, merged into aim.json)
 // --fit re-runs the search of the replay settings and the hitbox-geometry variants (about 2 min) and reports them;
 // without it the settings below (the result of --fit) are used and only the calibration is computed.
@@ -22,14 +22,17 @@ import * as BL from '../web/js/sim/ballistics.js';
 const root = path.join(path.dirname(fileURLToPath(import.meta.url)), '..');
 const argv = process.argv.slice(2);
 const arg = (k, d) => { const i = argv.indexOf('--' + k); return i >= 0 ? argv[i + 1] : d; };
-// default: $CS2_PROCESSED/stats/aim_v2/shots.json ($CS2BOT_DATA/processed, ~/cs2-data/processed; cs2bot/paths.py)
+// default: $CS2_PROCESSED/stats/aim_v3/shots.json ($CS2BOT_DATA/processed, ~/cs2-data/processed; cs2bot/paths.py)
 const processed = process.env.CS2_PROCESSED || path.join(process.env.CS2BOT_DATA || path.join(os.homedir(), 'cs2-data'), 'processed');
-const shotsPath = arg('shots', path.join(processed, 'stats', 'aim_v2', 'shots.json'));
+const shotsPath = arg('shots', path.join(processed, 'stats', 'aim_v3', 'shots.json'));
 const outPath = arg('out', null);
 const NS = +arg('samples', 48);
 
 const t0 = performance.now();
 const doc = JSON.parse(await fs.readFile(shotsPath, 'utf8'));
+// shots.json version 2 (aim cache v3) attributes the M4A1-S, USP-S, MP5-SD and R8 hits (their hurts carry the M4A4,
+// P2000, MP7 and Deagle ids; cs2bot/stats/measure.py HURT_WEAPON_ID); version 1 counts every one of them as a miss
+if (!(doc.version >= 2)) throw new Error(`aim_ballistics: ${shotsPath} is shots.json version ${doc.version}; rebuild it with python -m cs2bot.stats.build_aim (aim cache v3)`);
 const weapons = JSON.parse(await fs.readFile(path.join(root, 'web/assets/weapons.json'), 'utf8'));
 const los = await loadLOS(null, { buffer: await fs.readFile(path.join(root, 'web/assets/de_dust2/geometry.bin')) });
 const HG = doc.hitgroups;
@@ -183,8 +186,8 @@ const evalCfg = (name, cfg, set = sub) => {
   console.log(`variant ${name}: ${JSON.stringify(v)}`);
   return v;
 };
-// default replay settings (chosen by --fit on the train matches; see docs/SIM.md "Ballistics validation")
-let REPLAY = { offset: 0, subtick: true, sigma: 0, sigmaPos: 8, shift: 4 / 64 };
+// default replay settings (chosen by --fit on the train matches of the aim cache v3; see docs/SIM.md "Ballistics validation")
+let REPLAY = { offset: 0, subtick: true, sigma: 0.3, sigmaPos: 4, shift: 4 / 64 };
 const fit = argv.includes('--fit');
 const bestOf = (names, key = 'll_hit') => names.reduce((a, b) => (variants[b][key] > variants[a][key] ? b : a));
 if (fit) {
@@ -228,7 +231,7 @@ if (fit) {
   ];
   const arms = BL.BONES.filter((b) => b.group === 'arm');
   const armC = Object.fromEntries(arms.map((b) => [b.bone, [b.stand.c.slice(), b.crouch.c.slice()]]));
-  const cur = { spine_1_group: 'chest', spine_3_z: 59, spine_2_z: 52, neck_z: 58.4, head_z: 66, head_r: 4.2, arms_dx: 0, arms_dz: 0 };   // = ballistics.js (arms relative); the anatomical guess was stomach / 53 / 48
+  const cur = { spine_1_group: 'chest', spine_3_z: 59, spine_2_z: 52, neck_z: 58.4, head_z: 66, head_r: 4.2, arms_dx: 0, arms_dz: 0 };   // the start of the search (the placements before the trigger pass; the arms relative to ballistics.js); the anatomical guess was stomach / 53 / 48
   const setAll = (c) => { const keep = { ...cur }; Object.assign(cur, c); for (const [k, , f] of params) f(c[k]); Object.assign(cur, keep); };
   const geomFit = [];
   for (let pass = 0; pass < 2; pass++) {

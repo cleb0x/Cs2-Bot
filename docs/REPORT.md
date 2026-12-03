@@ -25,7 +25,7 @@ and "do everything that way" (PR #13). In practice ([DESIGN.md](DESIGN.md), "Pri
 
 ## 2 How it was built
 
-A team of AI agents (Claude Code) built the project in 33 pull requests. They were merged between 2 December 2026, 01:18 UTC (PR #1) and 3 December 2026, 11:15 UTC (PR #33); section 5 lists them.
+A team of AI agents (Claude Code) built the project in 33 pull requests. They were merged between 2 December 2026, 01:18 UTC (PR #1) and 3 December 2026, 11:15 UTC (PR #33); section 5 lists them, with the later ones (this report, and the silenced-weapon data fix of PR #35 that the results below use).
 
 ### 2.1 The data pipeline
 
@@ -54,7 +54,7 @@ The default brain is the **Pro-stats rule brain**. Each layer below replaced a h
 | Grenade reactions (PR #18) | Sees a flash in flight, reacts after a delay, and turns away only if the blind would last longer than he tolerates | Reaction delay (median 0.553 s) and tolerance fitted on 4,810 reconstructed pro flash flights |
 | Aim (PR #20, #25, #31) | The crosshair: a delay, a flick, corrections, tracking noise, recoil compensation | 21,425 enemy appearances in the 803 rounds, at 64 Hz |
 | Trigger (PR #25) | Pulls when the crosshair error makes a pull likely, then holds and releases as pros do | Fitted on the first shots of 11,939 training appearances. Run on the pros' own held-out crosshair paths, it gives a median head error at the first shot of 1.44°. The pros' own is 1.36°; pulling at the measured time wherever the crosshair is gives 2.49° |
-| Ballistics (PR #20) | Every bullet is traced with CS2 spread and recoil against 19 hitbox capsules and the map | Replaying 63,310 recorded pro shots predicts 16.1% hits; 18.8% were recorded |
+| Ballistics (PR #20) | Every bullet is traced with CS2 spread and recoil against 19 hitbox capsules and the map | Replaying 63,310 recorded pro shots predicts 17.8% hits; 25.0% were recorded (18.8% before the silenced-weapon hits were counted, PR #35) |
 | Movement (PR #21) | Walk or run, small steps at a hold, ducking, stopping to shoot, corner lines, peeks, the move after a kill | The pros' 64 Hz positions and key inputs (8.42 M samples, [STATS.md](STATS.md)) |
 | Team decisions and callouts (PR #22, #27) | In a fight, hold / peek / push / fall back / rotate is drawn from what pros chose in the same situation; a measured commitment decides whether a pick is kept or changed | A small neural network (29,191 parameters, 91 inputs) trained on 1,692,565 pro decisions from the training matches. When it decides, and how long a pick is kept, were both chosen by held-out likelihood |
 | T plans (PR #24) | The Ts copy a whole pro T round: routes, holds, timing, who plants where | A library of 464 training rounds ([STATS.md](STATS.md), `web/data/stats/tplans.json`), re-timed by a measured commit hazard |
@@ -91,7 +91,7 @@ The demo is a static site in `web/`, with no build step and no outside dependenc
 
 ## 3 Results
 
-All numbers in this section are for the rule brains on the final code (main `36a77f8`) and come from [RESULTS.md](RESULTS.md) unless another file is named.
+All numbers in this section are for the rule brains on the code of the silenced-weapon pass (PR #35, on main `3de4d1d`) and come from [RESULTS.md](RESULTS.md) unless another file is named. Since that pass the pros' hit rates count the hits of the M4A1-S, USP-S, MP5-SD and R8, which the data file under another weapon's id ([DATA.md](DATA.md), quirk 11).
 
 - **Single rounds:** 300 rounds of 5 v 5 with rifles from the spawns (seeds 1-300), compared with the 364 pro rounds in which both teams had a full buy ("full buy").
 - **Pro group:** some aim numbers exist for the pros only over all 803 rounds ("all").
@@ -102,35 +102,35 @@ All numbers in this section are for the rule brains on the final code (main `36a
 
 | Measure | Bots | Pros | Pro rounds | Scorecard status |
 |---|---|---|---|---|
-| T win | 55.3% | 50.8% | full buy (364) | close |
+| T win | 57.7% | 50.8% | full buy (364) | off |
 | Plant rate | 47.7% | 56.6% | full buy (364) | off |
-| A share of the plants | 57.3% | 57.8% | full buy (364) | close |
-| Plant time p10 / p25 / p50 / p75 / p90 (s) | 56.3 / 68.1 / 78.4 / 94.8 / 105.0 | 46.8 / 60.9 / 84.1 / 96.7 / 105.7 | full buy (364) | close (calibration) |
-| Round duration mean (s) | 98.9 | 95.2 | full buy (364) | close |
-| Kills per round | 6.59 | 6.69 | full buy (364) | close |
-| Deaths per round before the plant, T / CT | 2.75 / 3.06 | 3.02 / 2.43 | full buy (364) | close / off |
-| Deaths per round after the plant, T / CT | 0.36 / 0.43 | 0.55 / 0.69 | full buy (364) | off / far |
-| Deaths in the C4 blast per 100 rounds, T / CT (after the round end) | 6.3 / 4.7 | 1.7 / 0.5 | full buy (364) | off / off |
-| Deaths traded within 5 s, T / CT victims | 23.3% / 10.1% | 23.7% / 19.8% | full buy (364) | close / off |
-| Reaction p10 / p25 / p50 / p75 / p90 (ms) | 125 / 188 / 297 / 516 / 859 | 156 / 234 / 297 / 406 / 641 | full buy (364) | off |
-| Reaction p50 already aimed / after a flick (ms) | 250 / 422 | 281 / 352 | full buy (364) | off / off |
-| Already aimed at the appearance | 56.6% | 64.2% | full buy (364) | off |
-| Head error at the first shot p50, all / already aimed / after a flick (°) | 1.61 / 1.29 / 2.62 | 1.55 / 1.19 / 3.55 | all (803) | off (pro: all rounds) |
-| Shots per kill | 16.8 | 16.7 | all (803) | close (pro: all rounds) |
-| Rifle headshot kills | 44.7% | 54.9% | full buy (364) | off |
-| Head share of rifle bullet hurts | 15.4% | 20.9% | full buy (364) | off |
-| Rifle hit rate, target within 10° of the crosshair | 24.6% | 28.4% | full buy (364) | close |
-| Rifle hit rate by bullet of the pull 1 / 2 / 3-4 / 5-7 / 8-12 / 13+ | 27 / 26 / 24 / 22 / 20 / 17% | 25 / 30 / 33 / 31 / 25 / 26% | all (803) |  |
-| Time to kill p25 / p50 / p75 (s) | 0.22 / 0.44 / 0.73 | 0.00 / 0.19 / 0.41 | all (803) | far (pro: all rounds) |
-| Rifle shots below 34% of the max speed (counter-strafed) | 89.9% | 86.0% | full buy (364) | close |
-| Still / walk / run / crouched share of alive time | 0.270 / 0.274 / 0.394 / 0.005 | 0.207 / 0.235 / 0.453 / 0.046 | full buy (364) | off |
-| Engaged yaw reversals per s | 0.393 | 0.562 | full buy (364) | off |
-| Unexplained big turns per min | 1.81 | 1.57 | full buy (364) | off |
-| CT rotations per round; rounds with one | 0.86; 53.0% | 1.07; 61.0% | full buy (364) | off / off |
-| T grenades per round: smoke / flash / HE / molotov | 2.98 / 3.40 / 0.56 / 1.62 | 3.55 / 5.32 / 0.87 / 2.68 | full buy (364) |  |
-| CT grenades per round: smoke / flash / HE / molotov | 2.40 / 1.75 / 2.05 / 2.20 | 3.60 / 3.29 / 3.01 / 3.25 | full buy (364) |  |
-| Enemies blinded per flash, T / CT | 0.71 / 0.50 | 0.87 / 0.74 | full buy (364) | off / off |
-| Planted rounds defused | 14.0% | 19.9% | full buy (364) | off |
+| A share of the plants | 55.2% | 57.8% | full buy (364) | close |
+| Plant time p10 / p25 / p50 / p75 / p90 (s) | 53.5 / 66.7 / 79.0 / 97.1 / 108.3 | 46.8 / 60.9 / 84.1 / 96.7 / 105.7 | full buy (364) | close (calibration) |
+| Round duration mean (s) | 97.1 | 95.2 | full buy (364) | close |
+| Kills per round | 6.77 | 6.69 | full buy (364) | close |
+| Deaths per round before the plant, T / CT | 2.75 / 3.19 | 3.02 / 2.43 | full buy (364) | close / off |
+| Deaths per round after the plant, T / CT | 0.42 / 0.42 | 0.55 / 0.69 | full buy (364) | off / far |
+| Deaths in the C4 blast per 100 rounds, T / CT (after the round end) | 2.7 / 6.3 | 1.7 / 0.5 | full buy (364) | close / off |
+| Deaths traded within 5 s, T / CT victims | 23.2% / 9.7% | 23.7% / 19.8% | full buy (364) | close / off |
+| Reaction p10 / p25 / p50 / p75 / p90 (ms) | 125 / 188 / 312 / 516 / 844 | 156 / 234 / 297 / 406 / 641 | full buy (364) | off |
+| Reaction p50 already aimed / after a flick (ms) | 250 / 438 | 281 / 352 | full buy (364) | off / off |
+| Already aimed at the appearance | 55.9% | 64.2% | full buy (364) | off |
+| Head error at the first shot p50, all / already aimed / after a flick (°) | 1.56 / 1.27 / 2.49 | 1.55 / 1.19 / 3.55 | all (803) | off (pro: all rounds) |
+| Shots per kill | 16.5 | 16.7 | all (803) | close (pro: all rounds) |
+| Rifle headshot kills | 42.5% | 54.9% | full buy (364) | far |
+| Head share of rifle bullet hurts | 14.6% | 20.9% | full buy (364) | off |
+| Rifle hit rate, target within 10° of the crosshair | 25.2% | 41.2% (28.4% with the M4A1-S hits missing) | full buy (364) | far |
+| Rifle hit rate by bullet of the pull 1 / 2 / 3-4 / 5-7 / 8-12 / 13+ | 27 / 27 / 25 / 22 / 21 / 18% | 34 / 43 / 47 / 43 / 34 / 33% (25 / 30 / 33 / 31 / 25 / 26%) | all (803) | far (pro: all rounds) |
+| Time to kill p25 / p50 / p75 (s) | 0.22 / 0.44 / 0.66 | 0.00 / 0.20 / 0.42 (0.00 / 0.19 / 0.41) | all (803) | far (pro: all rounds) |
+| Rifle shots below 34% of the max speed (counter-strafed) | 90.1% | 86.0% | full buy (364) | close |
+| Still / walk / run / crouched share of alive time | 0.268 / 0.275 / 0.396 / 0.006 | 0.207 / 0.235 / 0.453 / 0.046 | full buy (364) | close |
+| Engaged yaw reversals per s | 0.379 | 0.562 | full buy (364) | off |
+| Unexplained big turns per min | 1.74 | 1.57 | full buy (364) | close |
+| CT rotations per round; rounds with one | 0.87; 53.0% | 1.07; 61.0% | full buy (364) | off / off |
+| T grenades per round: smoke / flash / HE / molotov | 2.99 / 3.35 / 0.56 / 1.62 | 3.55 / 5.32 / 0.87 / 2.68 | full buy (364) |  |
+| CT grenades per round: smoke / flash / HE / molotov | 2.39 / 1.76 / 2.07 / 2.22 | 3.60 / 3.29 / 3.01 / 3.25 | full buy (364) |  |
+| Enemies blinded per flash, T / CT | 0.74 / 0.49 | 0.87 / 0.74 | full buy (364) | off / off |
+| Planted rounds defused | 16.8% | 19.9% | full buy (364) | close |
 
 ### 3.2 How rounds end
 
@@ -138,35 +138,35 @@ Shares of all rounds. The distance is the total variation: half the summed absol
 
 | Round end | Bots, 300 rounds | Pros, full buy | Bots, 40 matches | Pros, all rounds |
 |---|---|---|---|---|
-| CTs eliminated (T win) | 32.7% | 31.0% | 35.7% | 33.9% |
-| Ts eliminated (CT win) | 22.3% | 32.4% | 28.6% | 34.5% |
-| bomb exploded (T win) | 22.7% | 19.8% | 19.2% | 16.3% |
-| bomb defused (CT win) | 6.7% | 11.3% | 6.9% | 12.2% |
-| time ran out (CT win) | 15.7% | 5.5% | 9.5% | 3.1% |
-| Distance from the pros' mix | 14.8 points | 0 | 11.1 points | 0 |
+| CTs eliminated (T win) | 38.0% | 31.0% | 36.4% | 33.9% |
+| Ts eliminated (CT win) | 22.3% | 32.4% | 27.9% | 34.5% |
+| bomb exploded (T win) | 19.7% | 19.8% | 21.8% | 16.3% |
+| bomb defused (CT win) | 8.0% | 11.3% | 4.5% | 12.2% |
+| time ran out (CT win) | 12.0% | 5.5% | 9.4% | 3.1% |
+| Distance from the pros' mix | 13.5 points | 0 | 14.3 points | 0 |
 
 ### 3.3 Full matches
 
-40 simulated MR12 matches (911 rounds) with the CS2 economy, against all 803 pro rounds:
+40 simulated MR12 matches (890 rounds) with the CS2 economy, against all 803 pro rounds:
 
 | Metric | Bots | Pros (all rounds) |
 |---|---|---|
-| Rounds per match, mean (p10-p90); matches with overtime | 22.8 (19-28); 12% | 20.4 (17-23); - |
-| T win; first / second half | 54.9%; 55.0% / 55.8% | 50.2%; 49.6% / 51.2% |
-| Plant rate | 42.6% | 54.2% |
-| Kills per round | 6.75 | 6.70 |
-| Pistol round: T win; the pistol winner wins round 2 | 58.8%; 80.0% | 47.9%; 76.7% |
-| Eco / force against full: win rate | 17.2% / 29.1% | 12.5% / 30.1% |
-| Round 2 of a half, T buy: eco / force / full | 28% / 18% / 55% | 29% / 18% / 54% |
-| Rounds 4-12, T buy: eco / force / full | 5% / 8% / 87% | 10% / 7% / 83% |
-| Round 2 of a half, CT buy: eco / force / full | 35% / 25% / 40% | 26% / 22% / 51% |
-| Rounds 4-12, CT buy: eco / force / full | 8% / 9% / 83% | 7% / 7% / 86% |
+| Rounds per match, mean (p10-p90); matches with overtime | 22.3 (18-24); 10% | 20.4 (17-23); - |
+| T win; first / second half | 58.2%; 59.8% / 56.3% | 50.2%; 49.6% / 51.2% |
+| Plant rate | 42.4% | 54.2% |
+| Kills per round | 6.67 | 6.70 |
+| Pistol round: T win; the pistol winner wins round 2 | 57.5%; 88.8% | 47.9%; 76.7% |
+| Eco / force against full: win rate | 11.4% / 15.4% | 12.5% / 30.1% |
+| Round 2 of a half, T buy: eco / force / full | 22% / 21% / 56% | 29% / 18% / 54% |
+| Rounds 4-12, T buy: eco / force / full | 5% / 7% / 89% | 10% / 7% / 83% |
+| Round 2 of a half, CT buy: eco / force / full | 34% / 25% / 41% | 26% / 22% / 51% |
+| Rounds 4-12, CT buy: eco / force / full | 7% / 8% / 84% | 7% / 7% / 86% |
 | Money at the buy start p50; left at freeze end p50 | $4,400; $1,450 | $4,200; $1,200 |
-| Survivors per lost round, T / CT | 0.41 / 0.46 | 0.10 / 0.60 |
-| Team saves per round, T / CT | 0.064 / 0.241 | 0.080 / 0.232 (`save_models.json`) |
-| Drops per team-round; weapon pickups per round | 0.45; 0.89 | 0.53; 1.04 |
-| Reaction p50 (ms); shots per kill | 312; 16.9 | 297; 16.7 |
-| Rifle headshot kills | 43.9% | 54.0% |
+| Survivors per lost round, T / CT | 0.44 / 0.49 | 0.10 / 0.60 |
+| Team saves per round, T / CT | 0.060 / 0.255 | 0.080 / 0.232 (`save_models.json`) |
+| Drops per team-round; weapon pickups per round | 0.45; 0.90 | 0.53; 1.04 |
+| Reaction p50 (ms); shots per kill | 312; 16.6 | 297; 16.7 |
+| Rifle headshot kills | 43.5% | 54.0% |
 
 ### 3.4 Scorecard counts
 
@@ -174,17 +174,17 @@ Close / off / far over all compared measures. The headline counts only the indep
 
 | Run | Independent rows: close / off / far (of) | Calibration checks | Other pro group | All rows |
 |---|---|---|---|---|
-| 300 rounds, seeds 1-300 (the reference run above; not committed) | 44 / 56 / 19 (119) | 7 / 12 / 7 (26) | 3 / 6 / 1 (10) | 54 / 74 / 27 (155) |
-| Committed rules run, 100 rounds (`sim_rules.json`) | 46 / 52 / 21 (119) | 8 / 11 / 7 (26) | 4 / 5 / 2 (11) | 58 / 68 / 30 (156) |
-| Committed 40 matches (`sim_match.json`) | 46 / 52 / 18 (116) | 8 / 7 / 7 (22) | 0 / 0 / 0 (0) | 54 / 59 / 25 (138) |
-| Learned brains, 4 rounds (smoke model) | 10 / 18 / 65 (93) | 2 / 0 / 18 (20) | 2 / 2 / 4 (8) | 14 / 20 / 87 (121) |
-| Learned T against rule CT, 4 rounds (smoke model) | 20 / 21 / 57 (98) | 5 / 6 / 11 (22) | 1 / 3 / 4 (8) | 26 / 30 / 72 (128) |
+| 300 rounds, seeds 1-300 (the reference run above; not committed) | 46 / 51 / 22 (119) | 7 / 12 / 7 (26) | 2 / 6 / 2 (10) | 55 / 69 / 31 (155) |
+| Committed rules run, 100 rounds (`sim_rules.json`) | 45 / 52 / 22 (119) | 9 / 11 / 6 (26) | 2 / 6 / 3 (11) | 56 / 69 / 31 (156) |
+| Committed 40 matches (`sim_match.json`) | 39 / 55 / 22 (116) | 10 / 5 / 7 (22) | 0 / 0 / 0 (0) | 49 / 60 / 29 (138) |
+| Learned brains, 4 rounds (smoke model) | 8 / 20 / 63 (91) | 2 / 0 / 18 (20) | 2 / 1 / 6 (9) | 12 / 21 / 87 (120) |
+| Learned T against rule CT, 4 rounds (smoke model) | 21 / 16 / 59 (96) | 5 / 4 / 13 (22) | 0 / 6 / 3 (9) | 26 / 26 / 75 (127) |
 
 The two learned runs play only 4 rounds with the smoke model. They check that the learned brain runs in the simulator, and their statuses mean little.
 
 ### 3.5 The blind test
 
-The **Pro or bot?** tab plays 30 clips of 25-40 s: 15 from pro rounds and 15 from simulated full matches (`web/data/blindtest/answers.json`). Clips from both sources are drawn the same way ([SCORECARD.md](SCORECARD.md#pro-or-bot-blind-test)). PR #15 closed a leak that exposed the answer through the fetched file path, the file size and a global variable of the page. The repository records no viewers' scores, so there is no blind-test result yet.
+The **Pro or bot?** tab plays 32 clips of 25-40 s: 16 from pro rounds and 16 from simulated full matches (`web/data/blindtest/answers.json`). Clips from both sources are drawn the same way ([SCORECARD.md](SCORECARD.md#pro-or-bot-blind-test)). PR #15 closed a leak that exposed the answer through the fetched file path, the file size and a global variable of the page. The repository records no viewers' scores, so there is no blind-test result yet.
 
 [SCORECARD.md](SCORECARD.md#tells-that-remain-do-not-read-the-blind-test-score-as-a-realism-score-without-them) lists the tells that remain:
 - the two bot teams are equally strong, and the T side wins more pistol rounds;
@@ -197,13 +197,13 @@ The **Pro or bot?** tab plays 30 clips of 25-40 s: 15 from pro rounds and 15 fro
 
 For each of 176 held-out pro rounds, bots take over one side and play against the recording of the other side ([PROS_VS_BOTS.md](PROS_VS_BOTS.md#results)):
 
-- **From the round start, the bots' routes differ from the real player's about as much as another pro's do.** After 5 / 10 / 15 s, a bot is 914 / 1,355 / 1,394 u from the real player he replaced. A pro from another round, at the same moment, is 823 / 1,290 / 1,329 u away.
-- **Taken over mid-round, the bots stay about where a pro would.** After 5 / 10 s they are 387 / 590 u from the real player. A pro who stood at about the same spot ends up 345 / 563 u away, and a bot that does not move at all 264 / 427 u.
-- **They hold, peek, push and rotate in the pros' proportions.** As T, the bots hold in 67% of 2 s windows and rotate in 23% (the real Ts: 64% / 25%). As CT: 67% / 24% (real: 66% / 25%). Their view direction differs from the real player's by a median 48°; a pro from about the same spot differs by 47°.
+- **From the round start, the bots' routes differ from the real player's about as much as another pro's do.** After 5 / 10 / 15 s, a bot is 914 / 1,351 / 1,392 u from the real player he replaced. A pro from another round, at the same moment, is 823 / 1,286 / 1,329 u away.
+- **Taken over mid-round, the bots stay about where a pro would.** After 5 / 10 s they are 389 / 590 u from the real player. A pro who stood at about the same spot ends up 345 / 549 u away, and a bot that does not move at all 263 / 439 u.
+- **They hold, peek, push and rotate in the pros' proportions.** As T, the bots hold in 67% of 2 s windows and rotate in 23% (the real Ts: 64% / 25%). As CT: 67% / 24% (real: 66% / 25%). Their view direction differs from the real player's by a median 48°; a pro from about the same spot differs by 48°.
 - **The fights are not a fair test.**
-  - The recording cannot react, so the pros walk into bots they never see. The bots killed 936 pros and lost 19 bots to them, and won 59 of the 63 decided rounds.
-  - A bot that only stands still still wins 79% of the first fights.
-  - The recorded pros' shots, traced through the simulator's bullet model, hit only 71% as often as the pros really did.
+  - The recording cannot react, so the pros walk into bots they never see. The bots killed 952 pros and lost 20 bots to them, and won 61 of the 65 decided rounds.
+  - A bot that only stands still still wins 75% of the first fights.
+  - The recorded pros' shots, traced through the simulator's bullet model, hit only 79% as often as the pros really did (71% before the silenced-weapon pass refitted the bullet model on the corrected shots).
   - These numbers show that the opponents were blind, not that the bots out-aim pros.
 
 ### 3.7 What is close and what is not
@@ -211,20 +211,20 @@ For each of 176 held-out pro rounds, bots take over one side and play against th
 **Close to the pros:**
 
 - **Where the bots stand and go.** CT position heatmaps correlate with the pros' at r 0.89-0.96 before 75 s ([SIM.md](SIM.md#known-gaps), item 1). The Pros vs bots routes above match the variation between pros.
-- **The pace of the game.** Kills per round 6.59 against 6.69, mean round length 98.9 s against 95.2 s, A share of the plants 57.3% against 57.8%.
-- **Shooting volume and discipline.** Median reaction time 297 ms against 297 ms, shots per kill 16.8 against 16.7, rifle shots fired after a counter-strafe 89.9% against 86.0%.
-- **The economy's choices.** T buys in rounds 4-12 are eco / force / full 5% / 8% / 87% against 10% / 7% / 83%. Median money at the buy start is $4,400 against $4,200.
+- **The pace of the game.** Kills per round 6.77 against 6.69, mean round length 97.1 s against 95.2 s, A share of the plants 55.2% against 57.8%.
+- **Shooting volume and discipline.** Median reaction time 312 ms against 297 ms, shots per kill 16.5 against 16.7, rifle shots fired after a counter-strafe 90.1% against 86.0%.
+- **The economy's choices.** T buys in rounds 4-12 are eco / force / full 5% / 7% / 89% against 10% / 7% / 83%. Median money at the buy start is $4,400 against $4,200.
 
 **Not close:**
 
-- **The Ts win the fights before the plant.** CTs die 3.06 times per round before the plant (pros 2.43). All Ts die in 22.3% of rounds (pros 32.4%). The T side wins 55.3% against 50.8%. That is inside the scorecard's 5-point "close" line, but it is 4.5 points toward the Ts.
-- **Too few plants, too many time-outs.** Plants in 47.7% of rounds against 56.6%. Rounds that end on time: 15.7% against 5.5%.
-- **Aim quality.** Rifle headshot kills 44.7% against 54.9%; median time to kill 0.44 s against 0.19 s. The reaction time is right on average but split wrong: 250 ms when already aimed (pros 281 ms) and 422 ms after a flick (pros 352 ms).
-- **Team play.** CT deaths traded within 5 s: 10.1% against 19.8%. CT rotations: 0.86 per round against 1.07.
-- **Grenades.** Every kind is thrown less: for example T flashes 3.40 per round against 5.32, and CT flashes 1.75 against 3.29. Enemies blinded per flash: 0.71 / 0.50 (T / CT) against 0.87 / 0.74.
-- **Stance.** Crouched 0.5% of the time against 4.6%; standing still 27.0% against 20.7%.
-- **After the plant.** Defuses in 14.0% of planted rounds against 19.9%. Deaths in the C4 blast: 6.3 / 4.7 per 100 rounds (T / CT) against 1.7 / 0.5.
-- **Matches.** The T side wins 54.9% of match rounds (pros 50.2%) and 58.8% of pistol rounds (47.9%). After a lost round, 0.41 Ts survive (pros 0.10). Matches last 22.8 rounds against 20.4.
+- **The Ts win the fights before the plant.** CTs die 3.19 times per round before the plant (pros 2.43). All Ts die in 22.3% of rounds (pros 32.4%). The T side wins 57.7% against 50.8%, 6.9 points toward the Ts (55.3% before the silenced-weapon pass; the change is within the noise of 300 rounds).
+- **Too few plants, too many time-outs.** Plants in 47.7% of rounds against 56.6%. Rounds that end on time: 12.0% against 5.5%.
+- **Aim quality.** With a visible enemy within 10° of the crosshair, 25.2% of the bots' rifle shots hit against 41.2% of the pros' (before the silenced-weapon pass the pros' rate was 28.4%: every M4A1-S hit was a miss in the data). Rifle headshot kills 42.5% against 54.9%; median time to kill 0.44 s against 0.20 s. The reaction time is close on average but split wrong: 250 ms when already aimed (pros 281 ms) and 438 ms after a flick (pros 352 ms).
+- **Team play.** CT deaths traded within 5 s: 9.7% against 19.8%. CT rotations: 0.87 per round against 1.07.
+- **Grenades.** Every kind is thrown less: for example T flashes 3.35 per round against 5.32, and CT flashes 1.76 against 3.29. Enemies blinded per flash: 0.74 / 0.49 (T / CT) against 0.87 / 0.74.
+- **Stance.** Crouched 0.6% of the time against 4.6%; standing still 26.8% against 20.7%.
+- **After the plant.** Defuses in 16.8% of planted rounds against 19.9%. Deaths in the C4 blast: 2.7 / 6.3 per 100 rounds (T / CT) against 1.7 / 0.5.
+- **Matches.** The T side wins 58.2% of match rounds (pros 50.2%) and 57.5% of pistol rounds (47.9%). A force buy beats a full buy in 15.4% of the rounds against 30.1%, but the same code on other match seeds gives 27.6%: one 40-match run does not pin the buy-matchup rates ([SIM.md](SIM.md#known-gaps), item 10). After a lost round, 0.44 Ts survive (pros 0.10). Matches last 22.3 rounds against 20.4.
 
 ## 4 What is still hand-set, and the known gaps
 
@@ -237,19 +237,19 @@ This section summarises both. Nothing was tuned to close any gap, and each gap c
 ### 4.1 Known gaps, by impact
 
 1. **The fights before the plant go to the Ts.** The numbers are in 3.7. The CTs stand where pros stood, so the difference lies in who wins the fights from those spots. Located so far: the copied set-ups raised CT deaths at mid doors from 0.54 to 0.74 per round (PR #26). *Measured fix:* compare, place by place, the pros' fight outcome from the first sight (who damages first, kills per death, what each side knew) with the bots'. Then fix the mechanism that differs (peek timing, pre-aim, trade distance).
-2. **Headshots and time to kill.** There are two located causes and one data issue.
-   - The hitbox pose is a proxy. Replaying the pros' own shots puts 16.4% of the predicted hits on the head, where 23.6% of the recorded hits were. On standing targets it is 14.4% against 23.1%; on crouched targets it is right.
+2. **Hit rate, headshots and time to kill.** The numbers are in 3.7. The silenced-weapon hits are counted since PR #35: the data file the hurts of the M4A1-S, USP-S, MP5-SD and R8 under the M4A4, P2000, MP7 and Deagle ids, so every hit of those guns had been a miss, and the pros' rifle hit rate had looked like 28.4% instead of 41.2%. The hitbox pose and the replay settings were refitted on the corrected training shots ([SIM.md](SIM.md#ballistics-validation-recorded-pro-shots-replayed)). Located causes of the rest:
+   - The hitbox pose is a proxy, and the 64 Hz record cannot show everything. Replaying the pros' own shots through the same bullet model predicts 17.8% hits where they got 25.0%: 3.1% of the shots on the head against 5.8%, 14.7% on the body against 19.3%.
    - During sprays, the bots' sideways crosshair error is 1.3 times the pros' at bullets 3-7.
-   - The data issue is documented in [PROS_VS_BOTS.md](PROS_VS_BOTS.md#recorded-shots). In the data, hits of the silenced M4A1-S and USP-S (and of the MP5-SD and R8) carry another weapon's id. The aim data therefore count all of them as misses, and the hitbox placement and recoil scales were fitted on those records.
+   - The pros' "visible" is the dataset's camera annotation, the bots' is a line of sight to any part of the body, so the two shot populations differ.
 
-   *Measured fix:* attribute those hits to their shots. Then refit the pose on the standing targets' hits, and split the spray error into its offset and its noise.
-3. **Reaction split.** The median is right (297 ms), but already-aimed reactions are too fast (250 against 281 ms) and post-flick ones too slow (422 against 352 ms). *Measured fix:* refit the trigger's readiness together with the pre-aimed adjustment on the same pro first shots, and make the post-flick trigger depend on the time since the flick ended.
-4. **Movement and stance.** Bots stand still 27% of the time (pros 20%), run 39% (pros 47%) and crouch 0.5% (pros 4.6%). They never crouch in fights and cannot jump, while 11.7% of pro exposures are jump peeks. *Measured fix:* hold durations from the copied plans, a duck rate that depends on whether the bot keeps his view, and jump physics from the game's settings with the measured jump-peek profile.
-5. **Trades and team play.** CT deaths are traded half as often as the pros' (10.1% against 19.8%). Every call reaches every teammate after exactly 0.8125 s. In the pro data the delay spreads from 0.19 to 2.53 s (p10-p90), and not every teammate acts on a call. *Measured fix:* draw the delay per teammate from the measured distribution, deliver calls at the measured response rate, and copy the pros' rotation paths.
-6. **Small view movements while engaged.** Yaw reversals are 0.393 per second against the pros' 0.562. The tracking noise has the pros' rhythm, but pros also make small corrections during holds. *Measured fix:* a correction hazard measured on the pros' tracking runs.
+   *Measured fix:* the bots' hit rate on the camera annotation's rule, the pose refitted on the standing targets' hits, and the spray error split into its offset and its noise.
+3. **Reaction split.** The median is close (312 against 297 ms), but already-aimed reactions are too fast (250 against 281 ms) and post-flick ones too slow (438 against 352 ms). *Measured fix:* refit the trigger's readiness together with the pre-aimed adjustment on the same pro first shots, and make the post-flick trigger depend on the time since the flick ended.
+4. **Movement and stance.** Bots stand still 27% of the time (pros 20%), run 40% (pros 47%) and crouch 0.6% (pros 4.6%). They never crouch in fights and cannot jump, while 11.7% of pro exposures are jump peeks. *Measured fix:* hold durations from the copied plans, a duck rate that depends on whether the bot keeps his view, and jump physics from the game's settings with the measured jump-peek profile.
+5. **Trades and team play.** CT deaths are traded half as often as the pros' (9.7% against 19.8%). Every call reaches every teammate after exactly 0.8125 s. In the pro data the delay spreads from 0.19 to 2.53 s (p10-p90), and not every teammate acts on a call. *Measured fix:* draw the delay per teammate from the measured distribution, deliver calls at the measured response rate, and copy the pros' rotation paths.
+6. **Small view movements while engaged.** Yaw reversals are 0.379 per second against the pros' 0.562. The tracking noise has the pros' rhythm, but pros also make small corrections during holds. *Measured fix:* a correction hazard measured on the pros' tracking runs.
 7. **After the plant.**
    - CT savers survive too often: pro Ts hunt them, while the bots only copy pro holds.
-   - Defuses end 6.7% of rounds against 11.3%. Fewer CTs are alive at the plant, and the retake starts later: the first CT is within 600 u a median 13 s after the plant, pros 8.5 s.
+   - Defuses end 8.0% of rounds against 11.3%. Fewer CTs are alive at the plant, and the retake starts later: the first CT is within 600 u a median 13 s after the plant, pros 8.5 s.
    - Both sides die in the C4 blast far more often than pros.
 
    *Measured fix:* a T hunt hazard, a team "go" term in the retake hazard, and a CT leave hazard once the defuse can no longer finish.
@@ -337,6 +337,8 @@ Every merged pull request, in order ([github.com/cleb0x/cs2-bot](https://github.
 | #31 | Integration: aim accuracy (killing shots back in combat.json, reaction timeline, first-bullet and spray accuracy) | The killing shots back in the aim data; the crosshair held until the enemy is noticed. Median reaction went from 375 ms to 297 ms (pros 297 ms). |
 | #32 | Final pass: Pros vs bots through the validated ballistics, re-run on the final code; stills redrawn | The recorded pros' shots go through the validated bullet model; Pros vs bots re-run on the final code. |
 | #33 | Final pass: every output regenerated, docs consolidated (one hand-set table, one gaps list), RESULTS.md, full-training guide for the owner's PC | Every output regenerated, the docs made consistent, [RESULTS.md](RESULTS.md), and the full-training guide for the owner's PC. |
+| #34 | README and project report | The README and this report. |
+| #35 | Aim data: M4A1-S, USP-S, MP5-SD and R8 hits counted (were misses); ballistics refit on train | The hurts of the silenced and variant guns carry another gun's id in the data; joined to their shots, the pros' rifle hit rate is 41.2% instead of 28.4%. Hitboxes and replay settings refitted on the training shots; every output regenerated. |
 
 The before and after numbers of each simulator pass are in [SIM.md, "Pass history"](SIM.md#pass-history).
 
@@ -358,7 +360,7 @@ The times in BRAIN.md are estimates (well under 30 minutes for 40 epochs on the 
 
 Work through section 4.1 in order:
 - the fights before the plant (a place-by-place comparison from the first sight);
-- the headshots (fix the silenced-weapon hits in the aim data, then refit the hitbox pose);
+- the hit rate and the headshots (the silenced-weapon hits are counted since PR #35; next, the bots' hit rate on the camera annotation's rule and the pose refitted on the standing targets' hits);
 - the reaction split;
 - ducking and jumps;
 - per-teammate callouts and trades;

@@ -38,9 +38,10 @@ DUEL_WINDOW = 4 * TPS
 # the shot tick through the default of pick_targets for its own cache).
 STATE_BEFORE_SHOT = True
 # cache versions: v2 round ids on every sample (reference groups), begin-plant / begin-defuse events, the time to aim stops
-# at a death; v3 the tick-before selection; v4 both (combat_v4)
-CACHE_VERSION = 4
-CACHE_DIR = "combat_v4"
+# at a death; v3 the tick-before selection; v4 both; v5 the hit flags join a hurt to a shot by the weapon id the shot's
+# hurts carry (measure.hurt_weapon_id: the M4A1-S, USP-S, MP5-SD and R8 hurts carry the M4A4, P2000, MP7 and Deagle ids)
+CACHE_VERSION = 5
+CACHE_DIR = "combat_v5"
 
 
 def load_vis(match_id, M):
@@ -723,7 +724,7 @@ NOTES = {
     "reaction_ms": "From visibility.parquet (32 Hz, pov_idx = player_id): an appearance is an enemy entry with visible=true after >= 16 frames (0.5 s) of not visible (absent or visible=false) with camera_known throughout, both players alive. Reaction = ticks (x15.625 ms) from the appearance frame to the POV player's first gun weapon_fire event within 1.5 s with the enemy visible in the frame at the shot. Appearances where the player already fired in the preceding 0.25 s are excluded (prefire, counted in share_prefired). Samples (<= 500) are a seeded random subset. Resolution is the 2-tick frame spacing; the quantiles are conditional on firing within 1.5 s (censoring).",
     "time_to_aim_ms": "Yaw error between the POV yaw and the direction to the enemy; time from appearance to first tick with error < 5 deg (0 if already aimed, reported as a share), within 1.5 s and before either player dies (the scan stops at a death, as the bots' recorder does). Shares and quantiles are over the appearances without a prefire. Only a yaw check, pitch ignored.",
     "hit_prob_by_bullet": "The hit_prob population (rifles, pistols; distance < 3000 u) by the bullet's position in its trigger pull (event runs as in 'burst'): hit rate overall and of standing shooters, and the share of moving shooters.",
-    "hit_prob": "Population: gun shots (weapon_fire events of pistol/smg/rifle/sniper/shotgun/mg by alive players) that have a visible (visibility.parquet visible=true), alive enemy within a 10 degree 3-D cone of the crosshair (view dir from yaw/pitch, target = feet+48 from eye = feet+64); distance = 3-D distance to that enemy. A shot is a hit if a player_hurt by the same attacker with the same weapon_id on an enemy occurs on the shot's tick or up to 4 ticks later and the shot is the attacker's latest shot at that time (in the data nearly all hurts are on the same tick). Moving = horizontal speed at the shot > 34% of the weapon's max_speed (max_speed_alt when scoped). Bins with < 20 shots are null. hits_outside_population in hit_prob_population counts hits without such a target (wallbangs, smoke, off-cone).",
+    "hit_prob": "Population: gun shots (weapon_fire events of pistol/smg/rifle/sniper/shotgun/mg by alive players) that have a visible (visibility.parquet visible=true), alive enemy within a 10 degree 3-D cone of the crosshair (view dir from yaw/pitch, target = feet+48 from eye = feet+64); distance = 3-D distance to that enemy. A shot is a hit if a player_hurt by the same attacker on an enemy, carrying the weapon id of that shot's hurts (the shot's own id; the M4A1-S, USP-S, MP5-SD and R8 hurts carry the M4A4, P2000, MP7 and Deagle ids in the data, measure.HURT_WEAPON_ID, cache v5), occurs on the shot's tick or up to 4 ticks later and the shot is the attacker's latest shot at that time (in the data nearly all hurts are on the same tick). Moving = horizontal speed at the shot > 34% of the weapon's max_speed (max_speed_alt when scoped). Bins with < 20 shots are null. hits_outside_population in hit_prob_population counts hits without such a target (wallbangs, smoke, off-cone).",
     "hs_rate": "Headshot kills / kills with that weapon category (attacker and victim on opposite sides). hs_detail also gives the hitgroup=head share of player_hurt events.",
     "burst": "Trigger pulls from weapon_fire events: consecutive shots by the same attacker with the same weapon form a run unless the gap exceeds 1.5x the weapon cycle_time (weapons.json). tap = 1 shot, burst = 2-4, spray = 5+. Distance = 3-D distance to the visible enemy of the run's first shot that has one in the 10 degree cone (runs without such a target are not in the bins but are in 'overall'). The event method was chosen over the fire button because weapon_fire is an exact shot log, while button runs include clicks with an empty magazine, knife/grenade pulls, held buttons and the 64 Hz sampling of a semi-auto tap; see burst_method_check for how they differ. Note for semi-auto weapons (AWP, deagle) consecutive clicks within 1.5 cycle times count as a burst.",
     "counter_strafe": "Horizontal speed (sqrt(vel_x^2+vel_y^2)) in the state at the tick of each rifle/pistol weapon_fire event. share_under_34pct_max_speed = share of shots below 34% of the weapon max_speed (the accuracy threshold used in hit_prob).",
@@ -740,7 +741,7 @@ def main():
     ap.add_argument("--limit", type=int)
     ap.add_argument("--no-cache", action="store_true")
     ap.add_argument("--state-at-shot", action="store_true",
-                    help="the former selection (alive and visible in the state of the shot tick; cache combat_v4_at) for comparison")
+                    help="the former selection (alive and visible in the state of the shot tick; cache combat_v5_at) for comparison")
     ap.add_argument("--out", default=str(C.OUT_DIR / "combat.json"))
     args = ap.parse_args()
     global STATE_BEFORE_SHOT

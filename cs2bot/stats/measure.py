@@ -71,28 +71,58 @@ def view_angle(yaw, pitch, dx, dy, dz):
     return np.degrees(np.arccos(c))
 
 
-def hit_flags(f_att, f_tick, h_att, h_tick, window: int = 4, f_weapon=None, h_weapon=None) -> np.ndarray:
-    """For every shot, True if a hurt event is attributed to it.
+# The weapon id a gun's player_hurt events carry, where it is not the gun's own id. In the dataset the `weapon_fire`
+# and `player_death` events (and the 64 Hz `active_weapon_id`) carry the gun's own item id, but the hurts of the
+# silenced and variant guns carry the id of their base gun. Measured over the 40 annotated matches (hurts by a player,
+# against the attacker's `active_weapon_id` in the state of the hurt tick): with the M4A1-S (60) in hand 3,152 hurts
+# carry the M4A4's id 16 and none 60; USP-S (61): 914 carry the P2000's 32, none 61; MP5-SD (23): 19 carry the MP7's
+# 33, none 23; R8 (64): 3 carry the Deagle's 1, none 64. No hurt of the 40 matches carries 60, 61, 23 or 64, while
+# their fire events do (17,660 / 4,415 / 51 / 17 with the same gun in hand). Every other gun's hurts carry its own id.
+# A shot and a hurt are joined on hurt_weapon_id(shot weapon) == hurt weapon (docs/DATA.md quirk 11).
+HURT_WEAPON_ID = {60: 16, 61: 32, 23: 33, 64: 1}
 
-    A hurt (attacker a at tick h) is attributed to the latest shot of the same attacker with tick <= h,
-    if h - tick <= window (and, when weapons are given, the weapon matches). Each hurt attributes to
-    exactly one shot; several hurts (shotgun pellets) may attribute to the same shot.
+
+def hurt_weapon_id(ids) -> np.ndarray:
+    """The weapon id that the player_hurt events of shots with weapon id `ids` carry (HURT_WEAPON_ID, else the id)."""
+    ids = np.asarray(ids, dtype=np.int64)
+    out = ids.copy()
+    for k, v in HURT_WEAPON_ID.items():
+        out[ids == k] = v
+    return out
+
+
+def attribute_hurts(f_att, f_tick, f_wid, h_att, h_tick, h_wid, window: int = 4) -> np.ndarray:
+    """Index of the shot each hurt is attributed to, or -1.
+
+    A hurt (attacker a at tick h) is attributed to the latest shot of the same attacker with tick <= h, if
+    h - tick <= window and, when weapons are given (f_wid / h_wid not None), the hurt carries the weapon id of that
+    shot's hurts (hurt_weapon_id). Each hurt attributes to at most one shot; several hurts (shotgun pellets, a bullet
+    through two players) may attribute to the same shot.
     """
     f_att, f_tick = np.asarray(f_att, dtype=np.int64), np.asarray(f_tick, dtype=np.int64)
+    h_att, h_tick = np.asarray(h_att, dtype=np.int64), np.asarray(h_tick, dtype=np.int64)
+    if len(f_att) == 0:
+        return np.full(len(h_att), -1, dtype=np.int64)
     big = 1 << 24
     order = np.argsort(f_att * big + f_tick, kind="stable")
     fk = (f_att * big + f_tick)[order]
-    hit = np.zeros(len(f_att), dtype=bool)
-    h_att, h_tick = np.asarray(h_att, dtype=np.int64), np.asarray(h_tick, dtype=np.int64)
     hk = h_att * big + h_tick
     idx = np.searchsorted(fk, hk, side="right") - 1
     ok = idx >= 0
-    idx_c = np.where(ok, idx, 0)
-    ok &= (fk[idx_c] // big == h_att) & ((hk - fk[idx_c]) <= window)
-    if f_weapon is not None and h_weapon is not None:
-        fw = np.asarray(f_weapon)[order]
-        ok &= fw[idx_c] == np.asarray(h_weapon)
-    hit[order[idx_c[ok]]] = True
+    ic = np.where(ok, idx, 0)
+    ok &= (fk[ic] // big == h_att) & ((hk - fk[ic]) <= window)
+    if f_wid is not None and h_wid is not None:
+        ok &= hurt_weapon_id(np.asarray(f_wid)[order][ic]) == np.asarray(h_wid, dtype=np.int64)
+    return np.where(ok, order[ic], -1)
+
+
+def hit_flags(f_att, f_tick, h_att, h_tick, window: int = 4, f_weapon=None, h_weapon=None) -> np.ndarray:
+    """For every shot, True if a hurt event is attributed to it (attribute_hurts: the latest shot of the same attacker
+    with tick <= the hurt, at most `window` ticks before, and, when weapons are given, the hurt carries the weapon id
+    of that shot's hurts, hurt_weapon_id)."""
+    hit = np.zeros(len(f_att), dtype=bool)
+    j = attribute_hurts(f_att, f_tick, f_weapon, h_att, h_tick, h_weapon, window)
+    hit[j[j >= 0]] = True
     return hit
 
 

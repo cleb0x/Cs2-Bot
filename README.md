@@ -23,7 +23,7 @@ The full story, with all results, the open gaps and the history of the build, is
 | **Heatmaps** | Where pros stand, die and kill, by side and round phase, measured on the 40 matches ([docs/STATS.md](docs/STATS.md)). |
 | **Sandbox** | The simulator. Pick one of 6 scenarios and a seed, watch the bots play, click a bot to read its "thoughts" (intent probabilities, what it knows about each enemy, its team's plan), move the HP or clock slider to ask it a what-if, or edit the set-up. **Full match (economy)**, at the end of the scenario list, plays a whole MR12 match with the CS2 money rules and shows each team's buy and each player's money ([docs/SANDBOX.md](docs/SANDBOX.md)). |
 | **Scorecard** | Every measured bot number next to the pro number with the same definition, marked close, off or far ([docs/SCORECARD.md](docs/SCORECARD.md)). |
-| **Pro or bot?** | A blind test: a 25-40 s clip plays, you guess whether pros or bots are playing, then the tab tells you. 30 clips, 15 of each ([docs/SCORECARD.md](docs/SCORECARD.md#pro-or-bot-blind-test)). |
+| **Pro or bot?** | A blind test: a 25-40 s clip plays, you guess whether pros or bots are playing, then the tab tells you. 32 clips, 16 of each ([docs/SCORECARD.md](docs/SCORECARD.md#pro-or-bot-blind-test)). |
 | **Pros vs bots** | Bots take over one side of a real pro round and play against the recording of the other side. Each bot is shown next to the "ghost" of the real player it replaced ([docs/PROS_VS_BOTS.md](docs/PROS_VS_BOTS.md)). |
 
 ![A simulated round between two bot teams at four moments](docs/img/sim_round.png)
@@ -72,18 +72,19 @@ From [docs/RESULTS.md](docs/RESULTS.md): 300 simulated rounds of 5 v 5 with rifl
 
 | Measure | Bots | Pros |
 |---|---|---|
-| T side wins the round | 55.3% | 50.8% |
+| T side wins the round | 57.7% | 50.8% |
 | Rounds with a bomb plant | 47.7% | 56.6% |
-| Rounds that end on time | 15.7% | 5.5% |
-| Kills per round | 6.59 | 6.69 |
-| Reaction time, median | 297 ms | 297 ms |
-| Shots per kill | 16.8 | 16.7 |
-| Rifle kills that are headshots | 44.7% | 54.9% |
-| Time to kill, median | 0.44 s | 0.19 s |
-| CT deaths traded within 5 s | 10.1% | 19.8% |
-| Full matches: pistol rounds won by the T side | 58.8% | 47.9% |
+| Rounds that end on time | 12.0% | 5.5% |
+| Kills per round | 6.77 | 6.69 |
+| Reaction time, median | 312 ms | 297 ms |
+| Shots per kill | 16.5 | 16.7 |
+| Rifle shots that hit a visible enemy within 10° of the crosshair | 25.2% | 41.2% |
+| Rifle kills that are headshots | 42.5% | 54.9% |
+| Time to kill, median | 0.44 s | 0.20 s |
+| CT deaths traded within 5 s | 9.7% | 19.8% |
+| Full matches: pistol rounds won by the T side | 57.5% | 47.9% |
 
-The scorecard of the 300 rounds puts 44 of 119 independent measures close to the pros, 56 off and 19 far. In plain words: the bots stand where pros stand, react as fast and need as many shots per kill, but the Ts win too many fights before the plant, the bots plant less and run out of time more often, they score fewer headshots and kill more slowly, CT deaths are traded half as often, and they throw fewer grenades. [docs/REPORT.md](docs/REPORT.md#3-results) explains each.
+The scorecard of the 300 rounds puts 46 of 119 independent measures close to the pros, 51 off and 22 far. In plain words: the bots stand where pros stand, react about as fast and need as many shots per kill, but the Ts win too many fights before the plant, the bots plant less and run out of time more often, they hit a visible enemy far less often (the pros' rate counts the M4A1-S and USP-S hits since a data fix; before it they were misses and the gap looked small), score fewer headshots and kill more slowly, CT deaths are traded half as often, and they throw fewer grenades. [docs/REPORT.md](docs/REPORT.md#3-results) explains each.
 
 ## Train the full learned brain
 
